@@ -375,7 +375,15 @@ are the captures of `tests/workspace-e2e.test.ts`, which need Pillow and
 found none on the runner; the workflow now installs it. The third is
 "a person talking to an agent mid-run does not have their answer taken for
 the step's result" in `tests/collab.test.ts`, which ran out of its five
-seconds there and passes on a Mac at hand. Not seen: the workflow passing.
+seconds there and takes four on a Mac at hand.
+
+A second run with Pillow ended at 1295 pass, 3 fail again: the same test of
+`tests/collab.test.ts`, and two captures whose program had not exited in
+the 5 and 8 seconds their steps give it after Ctrl+Q. Built from that: the
+workflow runs the suite with a limit of 30 seconds for a test that names
+none, and with `SHOT_SLOW=2`, which makes `tools/shot.ts` stretch every
+wait and time limit of its steps; and a capture whose program does not
+exit now prints the screen it showed. Not seen: the workflow passing.
 
 ### The noise of a measure and the computer's sleep, December 11
 

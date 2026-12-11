@@ -1,5 +1,10 @@
 # Rogue Scientist
 
+[![Checks](https://github.com/Venkat-RJ/RogueScientist/actions/workflows/macos-checks.yml/badge.svg)](https://github.com/Venkat-RJ/RogueScientist/actions/workflows/macos-checks.yml)
+[![Release](https://img.shields.io/github/v/release/Venkat-RJ/RogueScientist)](https://github.com/Venkat-RJ/RogueScientist/releases)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](#install-from-a-checkout)
+
 Rogue Scientist is a terminal workspace for running experiments with AI models. Open a
 project and choose a model to lead. It can bring in sub agents, give each a
 research path and a share of compute, and combine what they find. Rogue Scientist runs

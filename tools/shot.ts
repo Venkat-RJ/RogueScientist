@@ -24,6 +24,9 @@
  *   {"spawn": ["bun", "x.ts"]}       start a program in the working directory and go on; it is stopped at the end
  * Any step may carry "when": "text" (or "unless": "text"): it then runs only if the screen
  * shows (does not show) that text at that moment, for flows that depend on timing.
+ *
+ * SHOT_SLOW=n stretches every wait and every time limit n times, for a machine slower than the one the
+ * steps were timed on (the checks on GitHub run with it).
  */
 import { Terminal } from "@xterm/headless"
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs"
@@ -61,6 +64,8 @@ const pty = (proc as any).terminal as { write(d: string | Uint8Array): void; res
 term.onData(d => { if (!exited) pty.write(d) }) // answers capability queries the app sends
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+/** How many times longer this machine is given than the steps say. */
+const slow = Math.max(1, Number(process.env.SHOT_SLOW) || 1)
 const flush = () => new Promise<void>(r => term.write("", () => r()))
 const KEYS: Record<string, string> = {
   enter: "\r", esc: "\x1b", tab: "\t", "shift+tab": "\x1b[Z", backspace: "\x7f", space: " ",
@@ -135,19 +140,19 @@ let failed = false
 /** Programs a script started beside the application: something that writes files while the screen is watched. */
 const beside: Array<{ kill(): void }> = []
 // a capture run must never hang a suite: give up after two minutes
-setTimeout(() => { console.error("capture timed out"); try { proc.kill("SIGKILL") } catch {} process.exit(1) }, Number(process.env.SHOT_WATCHDOG_MS ?? 120_000)).unref?.()
+setTimeout(() => { console.error("capture timed out"); try { proc.kill("SIGKILL") } catch {} process.exit(1) }, Number(process.env.SHOT_WATCHDOG_MS ?? 120_000) * slow).unref?.()
 try {
   for (const s of steps) {
     if (exited && !("shot" in s) && !("waitExit" in s)) { console.error("process exited early"); failed = true; break }
     if ("when" in s || "unless" in s) { await flush(); const now = screenText(); if (("when" in s && !now.includes(s.when)) || ("unless" in s && now.includes(s.unless))) continue }
-    if ("wait" in s) await sleep(s.wait)
+    if ("wait" in s) await sleep(s.wait * slow)
     else if ("waitFor" in s) {
-      const until = Date.now() + (s.timeout ?? 8000)
+      const until = Date.now() + (s.timeout ?? 8000) * slow
       let ok = false
       while (Date.now() < until) { await flush(); const now = screenText(); if ([s.waitFor].flat().some((text: string) => now.includes(text))) { ok = true; break } await sleep(50) }
       if (!ok) { console.error(`waitFor timed out: ${JSON.stringify(s.waitFor)}`); failed = true; if (s.required !== false) { await shot("timeout"); break } }
     } else if ("waitGone" in s) {
-      const until = Date.now() + (s.timeout ?? 8000)
+      const until = Date.now() + (s.timeout ?? 8000) * slow
       while (Date.now() < until) { await flush(); if (!screenText().includes(s.waitGone)) break; await sleep(50) }
     } else if ("type" in s) { for (const ch of s.type as string) { pty.write(ch); await sleep(s.delay ?? 4) } await sleep(60) }
     else if ("paste" in s) { pty.write(`\x1b[200~${s.paste}\x1b[201~`); await sleep(80) }
@@ -170,7 +175,11 @@ try {
     } else if ("scroll" in s) { const [c, r, n] = s.scroll; for (let i = 0; i < Math.abs(n); i++) { pty.write(mouse(n < 0 ? 64 : 65, c, r, true)); await sleep(15) } await sleep(80) }
     else if ("resize" in s) { [cols, rows] = s.resize; term.resize(cols, rows); pty.resize(cols, rows); await sleep(250) }
     else if ("shot" in s) await shot(s.shot)
-    else if ("waitExit" in s) { await Promise.race([proc.exited, sleep(s.waitExit)]); if (!exited) { console.error("process did not exit"); failed = true } }
+    else if ("waitExit" in s) {
+      await Promise.race([proc.exited, sleep(s.waitExit * slow)])
+      // what the screen shows says why: a question still open, or a program that never drew
+      if (!exited) { await flush(); console.error(`process did not exit. The screen:\n${screenText()}`); failed = true }
+    }
     else if ("print" in s) { await flush(); console.log(screenText()) }
     else if ("spawn" in s) beside.push(Bun.spawn(s.spawn as string[], { cwd, env, stdout: "ignore", stderr: "ignore" }))
   }

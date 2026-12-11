@@ -35,5 +35,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Check types
         run: bun run check
+      # the runner has a fifth of the cores the waits of the tests were timed on
       - name: Run the regression suite
-        run: bun test
+        run: bun test --timeout 30000
+        env:
+          SHOT_SLOW: "2"
