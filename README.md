@@ -1,6 +1,5 @@
 # Rogue Scientist
 
-[![Checks](https://github.com/Venkat-RJ/RogueScientist/actions/workflows/macos-checks.yml/badge.svg)](https://github.com/Venkat-RJ/RogueScientist/actions/workflows/macos-checks.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](#install-from-a-checkout)
 
@@ -110,7 +109,7 @@ repository" button gives the same entry in other formats.
 
 ```bibtex
 @software{roguescientist,
-  author  = {Reddy, Venkateshwar},
+  author  = {Jambula, Venkateshwar Reddy},
   title   = {Rogue Scientist: a laboratory for AI agents},
   year    = {2026},
   version = {0.1.0},

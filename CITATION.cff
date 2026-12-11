@@ -3,8 +3,8 @@ message: "If you use Rogue Scientist in your work, please cite it as below."
 title: "Rogue Scientist: a laboratory for AI agents"
 type: software
 authors:
-  - given-names: Venkateshwar
-    family-names: Reddy
+  - given-names: Venkateshwar Reddy
+    family-names: Jambula
 version: 0.1.0
 date-released: 2026-12-11
 license: MIT

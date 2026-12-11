@@ -383,7 +383,17 @@ the 5 and 8 seconds their steps give it after Ctrl+Q. Built from that: the
 workflow runs the suite with a limit of 30 seconds for a test that names
 none, and with `SHOT_SLOW=2`, which makes `tools/shot.ts` stretch every
 wait and time limit of its steps; and a capture whose program does not
-exit now prints the screen it showed. Not seen: the workflow passing.
+exit now prints the screen it showed.
+
+A third run with these ended at 1295 pass, 3 fail. The test of
+`tests/collab.test.ts` passed. The two captures failed again, and the
+screen they printed was empty: the interface had closed, and the program
+had not exited 10 and 16 seconds after Ctrl+Q, where on a Mac at hand it
+exits at once. What it waits for there after the screen is given back is
+not found. The third was "an agent asks for helpers" in
+`tests/e2e.test.ts`, whose picture of a stopped agent's pane did not hold
+the task line; it had passed in the first two runs. Not seen: the workflow
+passing.
 
 ### The noise of a measure and the computer's sleep, December 11
 
