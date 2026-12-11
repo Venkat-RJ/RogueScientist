@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use Rogue Scientist in your work, please cite it as below."
+title: "Rogue Scientist: a laboratory for AI agents"
+type: software
+authors:
+  - given-names: Venkateshwar
+    family-names: Reddy
+version: 0.1.0
+date-released: 2026-12-11
+license: MIT
+repository-code: "https://github.com/Venkat-RJ/RogueScientist"
+url: "https://venkat-rj.github.io/RogueScientist/"
+abstract: >-
+  A terminal workspace in which one AI model leads research: it brings in
+  other models as sub agents, runs experiments on the computer and on free
+  compute, and keeps every attempt and score on a Board.
+keywords:
+  - AI agents
+  - automated research
+  - machine learning
+  - terminal

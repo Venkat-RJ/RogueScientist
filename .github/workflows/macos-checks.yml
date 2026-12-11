@@ -25,6 +25,12 @@ jobs:
         run: echo "ROGUESCIENTIST_HOME=$RUNNER_TEMP/roguescientist-checks" >> "$GITHUB_ENV"
       - name: Install Python for the research checks
         run: uv python install 3.12
+      # the capture tool draws its pictures with python3 and Pillow, which the runner does not bring
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Pillow for the captures
+        run: python3 -m pip install pillow
       - name: Install Rogue Scientist
         run: bun install --frozen-lockfile
       - name: Check types

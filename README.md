@@ -99,6 +99,21 @@ artifacts. [Known issues](docs/known-issues.md)
 | Report a security problem | [Security](SECURITY.md) |
 | Run checks, package a local Mac app or see what has been verified | [Testing](docs/testing.md) · [Benchmarks](bench/README.md) |
 
+## Cite
+
+If you use Rogue Scientist in your work, cite it. GitHub's "Cite this
+repository" button gives the same entry in other formats.
+
+```bibtex
+@software{roguescientist,
+  author  = {Reddy, Venkateshwar},
+  title   = {Rogue Scientist: a laboratory for AI agents},
+  year    = {2026},
+  version = {0.1.0},
+  url     = {https://github.com/Venkat-RJ/RogueScientist}
+}
+```
+
 ## Licence
 
 [MIT](LICENSE). Other tools Rogue Scientist works with keep their own terms: see the [notice](NOTICE.md).

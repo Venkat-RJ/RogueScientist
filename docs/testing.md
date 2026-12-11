@@ -366,6 +366,17 @@ Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
 
+### The checks on GitHub, December 11
+
+The checks workflow (`.github/workflows/macos-checks.yml`) ran for the
+first time, on a `macos-15` runner: the type check passed and the suite
+ended at 1295 pass, 2 skip, 3 fail of 1300 in 10 minutes. Two of the three
+are the captures of `tests/workspace-e2e.test.ts`, which need Pillow and
+found none on the runner; the workflow now installs it. The third is
+"a person talking to an agent mid-run does not have their answer taken for
+the step's result" in `tests/collab.test.ts`, which ran out of its five
+seconds there and passes on a Mac at hand. Not seen: the workflow passing.
+
 ### The noise of a measure and the computer's sleep, December 11
 
 One run on the ShareChat task with GPT via Codex leading (gpt-6.2-astra) and
