@@ -1,0 +1,1096 @@
+# Known issues and remaining work
+
+## Research with several models
+
+Observations from the December 7 to 10, 2026 Squares in Squares runs led
+by GPT via Codex.
+
+**Not good enough yet**
+
+- **A run spent a day and almost none of its gain came from its
+  experiments.** Both cost and time were spent for little. Read from the record of
+  the run on Squares in Squares (8 December 20:48 to 9 December 18:45), its
+  score file and its job records.
+
+  What it cost: 134 conversations of research paths with 111.6 hours of
+  work between them (GPT via Codex 63.6, Claude 42.1), 7,362 jobs with 148
+  hours of compute (this computer 118, Kaggle 23, Colab 10; half the jobs
+  ran under 7 seconds), 72,359 rows in the score file of which 145 hold a
+  full score, and more than a third of a ChatGPT plan's weekly allowance.
+  What it took of a Claude plan is not measured.
+
+  What it brought: the score went from 22.07874111, the published layouts
+  five minutes in, to 22.07714512, a gain of 0.001596, which is 3.7% of
+  the gap to the first place. Three merges of layouts other people had
+  published (00:00, 10:14 and 16:20) brought 0.001499 of it, 93.9%.
+  Everything the run found itself brought 0.000097: 0.2% of the gap. The
+  ten paths that wrote most rows wrote 54,187 of them, three quarters, and
+  gained 0.0000032 together; five of the ten gained nothing
+  (`paired-137-ends` 8,586 rows, `exchange15` 6,378, `disorder-compression`
+  6,219, `grain-boundary-flip` 4,952, `seed730` 4,405). Of the 84 paths
+  that wrote rows, 17 moved the best.
+
+  Why, as far as the record shows:
+
+  1. Where the gap lies was not asked until hour 19. The host's table of
+     the best side of every count, and the discussion threads in which
+     teams ahead say how they work, were public from the start. The one
+     that leads read them at 16:21 and 16:28 on 9 December, at the
+     person's word. The table: 498 counts with a gap, 80 of them holding
+     half of it, each of those 0.0002 to 0.0006 behind.
+  2. The method was too small for the gap. The run's best result of its
+     own on one count was about 0.00004 and most were 0.0000001 to
+     0.000001. By their names and notes nearly every path bent, relaxed or
+     spliced a layout that existed, where paths of another kind were asked
+     for.
+  3. Nothing ended a line of work that brought nothing. A path has its
+     hour whatever its attempts bring, and more of the same kind were
+     started after it. "New best" was said 52 times, many for a gain of
+     0.00000001. How new paths stand beside earlier ones was first said to
+     the one that leads at 14:44, 18 hours in.
+  4. What was cheap was looked at seldom. Each merge of published layouts
+     took minutes and brought more than all the search between two of
+     them. They came 10 and 6 hours apart, the last after the person said
+     the list of public notebooks was 19 hours old.
+  5. Part of the plan went to a fault of Rogue Scientist's: in the first night Codex
+     was started anew for every reply, 263 million input tokens with
+     nothing read from cache. Cured in that run.
+
+  How it was counted: a path's hours are from its first step to its last,
+  so time it stood still inside counts. The 93.9% is of the three rows
+  whose notes say they merge published layouts; the layouts themselves
+  were not checked. Nothing is built against any of this yet. What Rogue Scientist
+  has that bears on it and was not there from the start of that run: other
+  minds before the first path, how alike new paths are to
+  earlier ones (`alikeSaid`), and the plateau said by the way still to go
+ .
+
+- **The conversation did not say who speaks to whom: folded on 2026-12-10, seen in the window of a run at rest.** In the conversation pane of a
+  real run it could not be told what the conversation was and who spoke to
+  whom. Read from the run's database, the leading conversation of that run has 3,881
+  rows over 26 hours. Of the 683 messages the agent was given, the person
+  wrote 27. 437 are reports of research paths and 27 are their requests for
+  compute, passed on by Rogue Scientist, and 192 are Rogue Scientist's own (compute that
+  stands unused, paths started, a path ended or failed, "go on", the
+  plateau). All 656 are drawn alike, as "from Rogue Scientist" in the grey band a
+  message of the person has. Of the agent's 410 replies 23 came after a
+  message of the person, 244 after a report of a path and 143 after
+  something else from Rogue Scientist or a path, and 2 of them begin by naming the
+  path they answer. Rogue Scientist wrote 723,000 characters into that conversation,
+  the agent 403,000 and the person 12,500. The reports stopped at 09:08 on
+  December 9, when reports were no longer sent to the lead, and the six hours after hold 45 replies
+  where the six before held 114. Built on 2026-12-10: the
+  person's message and the answer to it whole, all that passed between two
+  of the person's messages as one row that opens, and what has passed
+  since the last as one line for each message and each reply. Drawn alone
+  from that run's record it reads as the person's 27 questions and their
+  answers with a row between, and in the window of that run, restarted
+  at 00:15, a stretch was one row and opened into its lines at a click.
+  "Since then" has not been seen in a run that is at work. Still
+  so: the answer to the person is taken to be the agent's first words
+  after their message, a line is the first words of a message and no
+  summary, and a reply still does not say which message it answers.
+
+- **What a run uses of a ChatGPT plan: the cause is fixed, and a
+  run of hours has not been measured since.** In the run of the night of
+  December 8 to 9 the conversations on GPT via Codex made 2,040 model
+  replies in 3.4 hours and sent about 263 million input tokens, none read
+  from cache, because Rogue Scientist started Codex anew for every reply with the
+  whole conversation. That took about 5% of the plan's weekly allowance in
+  an hour. Each conversation is now one thread of Codex (see
+  "Written, and not yet seen in a real run"). What is left and not built:
+  one that leads still begins a turn for every report of a path (172
+  reports in that run, 134 of them given whole), and a conversation still
+  grows to what the model takes at once before anything is cut.
+- **A score checked locally was not the score Kaggle gave.** On December 9
+  the best file of a run, 22.0773 by the run's own check with all 1,000
+  puzzles accepted, scored 28.5113 on Kaggle. The check read the numbers as
+  the text they were written in, up to 66 digits; Kaggle's entry reads the
+  file as a table of numbers, and 517 puzzles no longer held. The one that
+  leads found it within minutes of being told Kaggle's score, and wrote the
+  file to 13 decimals with a clearance. Nothing in Rogue Scientist says that a check
+  goes the way the competition's own entry goes: the row was marked as
+  checked for three hours of work built on it.
+- **A message the person had queued dropped a request for research paths.**
+  In the same run the one that leads asked for two paths at the end of a
+  turn, a queued message was sent first, the request was not acted on and
+  only the screen said so. Paths asked for by the one that leads are now
+  started all the same (`src/collab/helpers.ts`, held by a test, not yet in
+  a run). Until then a fact for a running agent is better said with
+  `/steer`.
+- **A limit that named no time shut a service out for the rest of a run.**
+  Z.ai, NVIDIA and the Gemini API each answered "too many requests" once in
+  the first half hour of the run of December 8. None named a time, Rogue Scientist
+  held each as "usage limit reached" until the agent said otherwise, and
+  told the one that leads so with every request for paths: no path was given
+  to them again in more than four hours. Such a limit is now said with how
+  long ago it was said and that whether it holds is not known
+  (`limitWords` in `src/providers/limits.ts`), on the screen as "said a
+  limit 4 h ago". Held by a test; the command line says it so at once, the
+  rest after the next start of Rogue Scientist.
+- **Claude read nothing of a conversation from its cache.** The Claude
+  route was built as the Codex route was: Claude Code is started for each
+  reply and given the whole conversation as one message of one text.
+  Measured on December 9, 2026 with two requests on Haiku: the second, the
+  first with 30 lines more, read 0 of 24,980 input tokens from cache and
+  wrote all of them to it again. So every reply of a path on Claude was
+  paid in full and more, for the whole run of that night (in one hour of
+  it a path on Opus made 37 replies, and two on Fable at xhigh 9 and 3).
+  The conversation is
+  now sent as parts that stay as they were, one more with each reply
+  (`claudeParts` in `src/providers/claude-model.ts`), and a real
+  conversation through Rogue Scientist read 97% of its second and third reply from
+  cache. See "What Claude reads from its cache" in
+  [testing.md](testing.md). Each reply says it in the line Rogue Scientist records
+  ("The whole conversation was sent: N input tokens, M of them read from
+  cache", `claudeSent`). Held by `tests/adapters.test.ts` and
+  `tests/model-harness.test.ts`, and seen in the run of December 9 after
+  it was restarted on the same home at 05:57: a path on Haiku read 92% of
+  its input from cache and a path on Fable 80%. Two things to know. Claude's
+  command keeps its cache for 5 minutes by itself, and the replies of a
+  path that asks for many steps at once came 7 to 20 minutes apart, so
+  Rogue Scientist starts it with the cache kept for an hour
+  (`ENABLE_PROMPT_CACHING_1H`; measured, a request 7 minutes after the one
+  before read 24,684 of 25,084 tokens from cache). Writing to that cache
+  costs more than to the one of 5 minutes, and only what is new is written.
+  A reply more than an hour after the one before is still paid in full.
+- **An attempt with no score was said to have failed.** A row of the score
+  file with a note and no score is a trial that gave none. Rogue Scientist counted
+  it with the attempts whose score is NaN or infinite, and told every path
+  that started so: "5,043 of them failed: their scores are NaN or
+  infinite" (the run of December 9, 2026, 06:54), when hardly one had. The
+  Board said the same number as "failed", as a warning. Such rows are now
+  counted apart ("5,043 of them have no score", and on the Board "no
+  score" beside "failed"; `unscored` in `readScore`, `src/ui/kit/board.ts`).
+  Held by `tests/board.test.tsx` and `tests/attempts.test.ts`, and not in
+  the window of that run: it was not restarted for it.
+- **A score file that grows by a row for every small trial.** In the same
+  run two paths wrote a row with no score for each layout they tried: the
+  file went from 3,853 rows to 10,003 in half an hour, 3,305 of them from
+  one path in five minutes, and stood at 5.8 MB. Nothing broke then. Rogue Scientist
+  read the score file whole up to 32 MB (`FEED_LIMITS.score`); past that
+  a Board that opens read its last 8 MB, and the judge and what keeps a
+  goal read nothing of it. The run passed 32 MB at row 70,571, after 19
+  hours: `roguescientist lines` then said "0 attempts by paths" of 113 paths, and
+  `roguescientist paths` said "No row of its own is in the score file" of a path
+  that had written 8,586 rows. The limit is now 256 MB, and the file is
+  read once and then only where it grew (`heldScore` in
+  `src/board/judge.ts`): every part of Rogue Scientist read all of it anew, several
+  of them every few seconds. On a copy of that run's file (34 MB, 72,360
+  rows) the first reading took 66 ms, a later one with a row added 11 ms,
+  and one with nothing added under a millisecond. Held by
+  `tests/judge.test.ts`, and `roguescientist lines` read on that run's record said
+  "72,110 attempts by paths". Not in the window of a run yet. Above 256 MB
+  the file is still not read, and still nothing says so. Not changed: what
+  Rogue Scientist should say to a path that writes thousands of rows, and whether it
+  should say anything, is not decided.
+- **A best score that stood still was said nowhere where sub agents work.**
+  Where an agent leads sub agents, what to do about a score that stands
+  still is its own choice (decision of December 7, 2026), and how long it
+  has stood is meant to be there for it in `roguescientist goal`. It was not:
+  Rogue Scientist counted only the turns it opened itself, and the turns of one
+  that leads are opened by the reports of its paths. In the run of
+  December 9, 2026 the best had not moved for five hours and 13,000
+  attempts and `roguescientist goal` said nothing of it. It now says when the best
+  was written and how many attempts were written since ("The best was
+  written at 01:42, 6h 56m ago: 13,703 attempts were written since, and
+  none is better", `goalStands` in `src/board/keep.ts`). Held by
+  `tests/keep.test.ts` and read from the command in that run's folder; no
+  agent has been seen to read it yet. Rogue Scientist now also says it unasked to
+  the one that leads, when the best has stood as long as it took to reach
+  and then each time it has stood twice as long (`stoodSaid`, decision
+  20). That is held by `tests/keep.test.ts` and not yet seen in a run: it
+  needs Rogue Scientist started again. Still open: what the one that leads does
+  with the fact, and whether a goal that the paths' own bounds put out of
+  reach should be put to the person.
+- **A Colab job whose machine was given back at the end of its time.** A
+  job is stopped when the time of its machine is over, and the machine is
+  given back at the same moment. Where the machine went first, the job
+  could not be asked any more and stood as "disconnected" with "Session
+  not found", as if its end were unknown (once in 85 Colab jobs of the run
+  of December 9, 2026, for a job started 145 seconds before the end). It
+  now reads as stopped at the time limit, with the time
+  (`src/compute/colab.ts`). Held by `tests/colab-compute.test.ts`, not yet
+  seen in a run.
+- **A reply spent on nothing but waiting.** One command of an agent is cut
+  at 120 seconds, so an agent that waits for a job of twenty minutes asks
+  again and again. In the run of December 9, 2026 a path on Claude Opus made
+  53 replies an hour, and 27 of its 36 tool calls in one hour were waits;
+  each of those replies was sent its whole conversation. Two paths on Fable
+  put several waits into one reply and made 7 and 9 replies an hour. What
+  such a waiting reply uses of the person's plan is not known until the
+  count above is seen in a run. Not built: a wait that lasts until the job
+  ends and is broken off when something is said to the agent.
+- **The score.** The best result from Rogue Scientist's own search is 22.83, from a
+  grid baseline of 28.94. Published packings reach about 22.08.
+- **Results taken from outside count like results that were found.** In one
+  run a path imported published packings and logged them as an attempt of
+  its own. The Board showed the name the path gave it ("Published records
+  import") and counted it as the best. Rogue Scientist does not tell the two apart.
+- **Wider work has not yet meant a score reached sooner.** On December 8
+  the first 12 minutes held 42 experiments where the run before held 17,
+  with four times the compute time, and the best score at that point was
+  24.29 against 23.40. One run each proves nothing either way. The time to
+  reach a score is the measure the product is held to
+  ([product.md](product.md#how-to-tell-whether-it-works)), and no run has
+  yet shown it improved.
+- **Light models think long with their compute unused.** A path on a light
+  model can spend minutes on an idea before its first experiment. The lead
+  is told once, and again after twice as long, and it then tends to take
+  cores from that path. Whether that is right is left to the lead.
+- **An experiment's score counts only from the score file.** An experiment
+  that prints a score and writes no row shows its last line in the tree and
+  is not an attempt on the Board.
+- **When the service of the one that leads runs out, the goal stands
+  still.** On December 8 the ChatGPT allowance was used up 40 minutes into
+  a run: four paths and the lead failed within a minute, one Claude path
+  worked on alone, and nothing took the goal on until the person wrote 17
+  minutes later that the service was back. Rogue Scientist now reads that answer of
+  Codex as a limit with its time; it does not yet hand the goal to another
+  model.
+- **A path can fill the score file with rows that have no number.** In the
+  same run a path wrote a row for every trial, 404 of the first 451 rows.
+  The list of attempts now folds them into one row; the count of attempts
+  ("tried") still counts each.
+- **Matching the published packings is not beating them.** From one
+  sentence and a target of 22.03 the lead took the best public bank
+  (22.0787) as its start within 13 minutes, and in two hours and 470
+  experiments the paths tightened it by 0.00000004.
+- **The lead does not always refill the swarm.** When paths end it sometimes
+  works on alone while models stand without a path. It is told which models
+  have no path with the result of every request for paths, and a path's
+  failure now reaches it at once: on December 8 a failed path was replaced
+  within 20 seconds. Paths that end one by one over a long run have not been
+  watched since.
+- **A project can come to hold two Pythons** (the computer's own and a new
+  environment) with different packages, and agents start scripts with the
+  wrong one: most of the failed jobs of one run. A failed job on this
+  computer is now told which programs the project's other jobs ended well
+  with. That line has not yet been seen to change what an agent does.
+- **Memory in the window of a long run: 4.0 GB after 4 hours.** Read on
+  2026-12-09 from the Rogue Scientist of the run of that day (started 14:38, a score
+  file of 34 MB), against 450 to 690 MB the night before with a file of 732
+  rows. Not looked into. Until that day every pane read the whole score
+  file anew every two to five seconds, which is now read only where it
+  grew; whether that was the cause is not measured.
+- **Restarting Rogue Scientist ends the research paths at work.** The goal is taken up
+  again and the lead starts new paths; what the ended paths had in mind is
+  lost unless they logged it.
+
+**Written, and not yet seen in a real run**
+
+- Three abilities of the start of a run: other minds asked before the first path (a run
+  begun anew is needed to see it, and whether the first request for paths
+  is then refused once and made again), the view across fields in their
+  question, and the lines of work said with the result of a request for
+  paths. Whether what the one that leads starts next is of another kind for
+  any of them is the thing to look for.
+- The noise of a measure, the gate while the best stands, and what a
+  plateau is said with (2026-12-10). All three are tested and none was used
+  by a real agent. They were tried on a copy of the record of the ShareChat
+  run of that day, read only. What that showed, and what stays open:
+  - The plateau's facts read, for that run: "1,093 jobs ended since then:
+    half of them ran 1.4 s or less, and the longest ran 25 min. 6 of them
+    asked for a GPU. 16 research paths were started since then, with 16 to
+    45 minutes each: a path may have 60. ... Kaggle: 28.4 of its 30 GPU
+    hours of this week are left." Whether a lead that reads this runs
+    longer experiments is the thing to look for.
+  - The gate while the best stands reads the words of a task. Of that
+    run's 17 later paths it takes 3 as joining the most worked line, and
+    not the four whose task was to explore on their own, which the
+    Analytics page put into one line afterwards. A path with an open task
+    is alike in what it does, and that is not known when it is asked for.
+    The groups of the page were tried as the measure and taken out: they
+    are relative, and held a path that read the published records.
+  - The noise is the lead's own figure and nothing checks it. A lead may
+    write 0 for a measure that is not exact, and every best is a gain
+    again. The first real lead to read the instruction did (2026-12-11,
+    three minutes into a run): "noise": 0 beside an ROC-AUC on a holdout of
+    421,164 rows, with the note "deterministic repeated fit and checker".
+    The instruction had said "0 where the measure is exact (the same input
+    always gives the same number)". It now says that a score worked out on
+    a sample has noise also when the program repeats itself, and that 0 is
+    only for a score with no sample in it. Whether a lead then writes a
+    figure it has measured is the thing to look for.
+  - The second wording asked how far one score differs on another sample.
+    The lead of the next run (2026-12-11) wrote the standard error of each
+    ROC-AUC, 0.0013, into every row, while its own paired interval for a
+    gain between two models on the same rows gave a noise of about 0.0002.
+    Read against 0.0013, a gain of 0.00098 with a paired standard error of
+    0.00014 was "within the noise" and a standstill was announced. The
+    instruction now asks for the difference below which two scores cannot
+    be told apart, between two methods on the same rows and between two
+    seeds, and a row is read against the noise it says itself. Told so by
+    the person, that lead took back all 23 rows and wrote them again with
+    the paired noise of each: the record has no lighter way to correct
+    what a row said beside its score, and the attempts were counted twice.
+    It wrote one standard error as the noise, so a gain of little more
+    than one is a gain: in the next half hour two bests of 0.00003 and
+    0.00001 were counted, at 1.5 and 1.4 standard errors, among 115 rows of
+    which half were blends into the best. The lead itself judged better
+    than its rows ("about the same size as the variation across seeds",
+    "neither result warrants another look at the confirmation labels").
+    The instruction now says that the noise is a threshold and more than
+    one standard error. That lead was not told: the window it ran in could
+    not be typed into.
+  - A path wrote its own rows with the paired figure in the note and no
+    "noise". Such a row is read against the noise of the measure.
+  - Noise says how far two measurements of one thing differ. It does not
+    say how much a best gains from being the best of many tries on one
+    holdout. In that run the lead said itself that it had scored about 80
+    attempts on one holdout and asked for a fresh one.
+  - The lead's own experiments are held back by neither gate.
+  - Of a score file too long to be held whole, a row that says the noise
+    stays (as a row with a score does), but where the rows with a score are
+    themselves too many the earliest go, and the noise with them: the
+    Board then lists every best as a new best. The goal and the gate read
+    the whole file and are not affected.
+- A direction the lead looked at itself (2026-12-11):
+  `roguescientist directions done NAME "what it showed"`. Written after a
+  lead worked five of 24 directions itself and could only set them aside
+  ("set aside: Executed centrally: 768 paired replicates"). Tested, and
+  not yet used by a real agent: a lead learns of it from the last line of
+  `roguescientist directions` and from what it is told when it starts.
+- Keeping the computer awake, and time slept left out of the counts
+  (2026-12-11). Written after a Mac went to idle sleep 22 minutes into a
+  run and slept for 1h 51m: four paths were ended "after the 60 minutes
+  their task gave them" having worked about 15, two before any report, and
+  the lead's turn was stopped for 20 quiet minutes. Tested, and not yet
+  seen over a night. Open: a closed lid on battery still sleeps the
+  computer (the time is then left out and said); a job's own deadline still
+  runs on the clock; a job on Kaggle or Colab that ended while the computer
+  slept is read when it wakes; nothing keeps a Linux computer awake.
+- **A submission is hard to find and to tell apart when it is approved**
+  (2026-12-11, the first one a real agent prepared and a person had sent:
+  see the live checks in [testing](testing.md)). The lead wrote "ready for
+  approval in the Inbox"; the Inbox has no such row. The request is in the
+  Research library under "Review requests", which opens from the word
+  "Research" in the top bar or from the command "Browse Kaggle and Hugging
+  Face": no command is found by "submission", "request" or "research".
+  Six requests were pending, five of them prepared in the night at the
+  lead's own exports, and each row read "sharechat · predictions.csv ·
+  pending" with only the last six letters of its id to tell it by: not the
+  folder the file came from, not its job's name, not when. The score came
+  back through `roguescientist research scores ID`; nothing said it to the
+  lead, which was told by the person.
+  Built the same day: a command "Review submission and publication
+  requests"; the library opens on its requests while one is pending; each
+  request has a second row with its job's name and when it was prepared;
+  the answer of `research prepare` says where the person approves and that
+  it is not the Inbox; and Kaggle's score is said to the one that leads,
+  once, when it is final. Tested, and not seen in a run. Open: a pending
+  request is no row of the Inbox.
+- **Nothing makes a notebook of a result for a reader** (2026-12-11, the
+  close of the same run). A job on Kaggle is a private script that
+  Rogue Scientist wraps and runs; no command puts a notebook on the
+  person's account for others to read, and nothing says to the lead what
+  such a notebook is. Asked for "each solution as a Kaggle notebook", the
+  lead packed code and trained model into one compressed block inside a
+  script, 161 MB for one of them, which Kaggle ran and no person could
+  read. It wrote readable ones when told who reads them. The notebooks of
+  that run were put on Kaggle by hand, outside Rogue Scientist. Open:
+  whether a release of the kind "notebook" belongs beside the submission,
+  the model and the dataset, with the same request and the same yes from
+  the person.
+- **A rule of the task is not a limit on what is tried** (2026-12-11). The
+  run above held itself to the competition's rule that a prediction reads
+  only its own row, took the first prize among eligible entries as the best
+  known of others and never showed the person the leaderboard's 0.92658. A
+  write-up it read in its first minutes says such a model stops at about
+  0.841, where the run stood for nine hours. The person who ran it: some scores are
+  legitimate and some are not, and that is no reason not to attempt them.
+  Now the one that leads is told at its start that such a rule decides
+  which results count and not what is tried, that the brief names both
+  bests, and that a result which breaks the rule goes under a measure of
+  its own with `"breaks"` in each row; the reader keeps what the best row
+  says and a line under the chart says it. Tested, and not seen in a run.
+  Open: a request to submit does not say whether its file keeps the rule,
+  since no request is tied to a row of the score file; nothing checks that
+  a row which breaks a rule says so.
+- A real gain is seen when its row is written (2026-12-11). The score was
+  looked at every five minutes, so "A real gain" came up to five minutes
+  after the row. Now the look comes with the next half minute in which the
+  score file was written. Not seen in a run.
+- A research path cannot change what the score file measures (2026-12-11).
+  The rule was "the measure is what the last row with a number calls it".
+  In the same run a path wrote the difference between two models, 0.000033,
+  as a score under a name of its own, beside 409 scores of the development
+  measure. The file was read as that measure at once: the chart and the
+  best were of one row; the lead was woken with "A real gain: path
+  "shared-residual" wrote a score of 0.0000330716618"; what had been said
+  of the standstill ten minutes before was forgotten, so that the sentence
+  and its round of eight minds came a second time at 09:06, fifteen minutes
+  after the first; and the lead wrote
+  rows to bring its measure back, the best row twice more, and took rows
+  back to undo them, about eight rows in all. The path did it twice more. Now the measure
+  is what the last row with a number of the one that leads calls it, a
+  first score of a measure is never said as a gain, and a path is told
+  where a number that is no score belongs. Tested, and not seen in a run.
+  Open: a row that named a measure and was taken back still names it; an
+  agent that works alone and writes a diagnostic as a score still changes
+  its own measure with it.
+- The time a best score has stood is time worked (2026-12-11). In the same
+  run a gain came 4h 21m after the goal began, of which the Mac had slept
+  or the program had been closed for 2h 38m. The sentence about a best that
+  has hardly moved is due when the best has stood as long as it took to
+  reach, so by the clock it was due at 08:49 and by the work at 06:11: in
+  those 2h 38m more than 200 attempts were written, and no view from
+  outside had been asked since 03:35. The
+  time slept and the time closed are now kept with the home and left out of
+  both lengths, of the hour before a further round, and of the minutes of a
+  view from outside. Tested, and not seen in a run: a home that was open
+  before this has no record of its earlier nights. Open: `roguescientist
+  goal` and the Board still say how long a best has stood by the clock.
+  A question this leaves, not decided: the time a gain "took" is counted
+  from when the goal began, so the later a gain comes, the longer the
+  wait before a standstill is said (a gain in the fifth hour: five hours).
+- Directions, the line against itself and the spread (2026-12-10). Seen
+  once with real models (see the live checks in [testing](testing.md)):
+  minds ended their answers with the lines asked for, and the one that led
+  took every direction up with a path. Not seen in a run: two minds naming
+  one direction in other words, a direction set aside, a path held back
+  because directions had no answer, the spread and a line's own tally with
+  real attempts (the run was stopped before a path wrote one), and an
+  attempt written with no score. The spread and the directions with no
+  answer are on the Board, under the heading of the Attempts card; the
+  rest is said by `roguescientist lines` and `roguescientist directions`, and none of it is on
+  the Analytics page yet.
+- The Analytics page. `roguescientist lines` was run on the record of
+  the run of 2026-12-09 (86 paths, 42,805 attempts, 0.3 seconds). The page
+  itself was seen only on a throwaway home with that run's tasks, drawn in
+  coloured halves of characters. Not seen: the page in Ghostty with the map
+  in pixels, a click on a dot there, and the page standing open for hours
+  beside a run. It reads the whole score file again whenever the file was
+  written and the page looks (every five seconds), as the Sub agents pane
+  does every two; what that costs beside a file of 40,000 rows is not
+  measured. The groups change when a path is added: on the run as it grew
+  they agreed 0.79 of 1 from one size to the next.
+- Sub agents starting sub agents of their own. They are told they can; none
+  did, in any run.
+- A conversation on GPT via Codex kept as one thread
+  (`src/providers/codex-thread.ts`). Seen on December 9 in one real
+  conversation of eight replies through Rogue Scientist's own tools: the whole
+  conversation went once, each later call carried only what was new, and
+  the last reply had 20,352 of its 20,504 input tokens read from cache. Not
+  Then seen in the run of that night, started again on the same home: the
+  first 28 replies had 95% of their 1.3 million input tokens read from
+  cache. Not yet
+  seen: a run of hours with many conversations on the one server, a thread
+  begun anew because Rogue Scientist shortened a conversation, and Codex shortening a
+  thread on its own. The fall back to the old way was seen once, when the
+  server did not start.
+- A goal that waits for the person. When the one that leads ends a reply
+  with "Need from you: ...", the goal stays, the paths go on and Rogue Scientist asks
+  it to go on again after the person has written. Written after the run of
+  December 8, 2026, in which that line ended the goal and two paths with it;
+  held by `tests/keep.test.ts`.
+- A reasoning effort for one path (`effort="LEVEL"` in the request), taken
+  by GPT via Codex and Claude, and "fable" in the list of Claude's models.
+  In the run of December 8, 2026 a path ran on `claude-fable-5-2` when the
+  lead was told the name, at Rogue Scientist's own effort. The effort of a path is
+  kept while Rogue Scientist runs and not across a restart.
+- Refusals that pass in seconds. A service reached through the shared model
+  loop that answers "too many requests" (HTTP 429) or "overloaded" (502,
+  503, 504, 529) is asked again: after the time it names when that is two
+  minutes or less, and after 5, 10, 20 and 40 seconds when it names none. A
+  time further off ends the turn as a usage limit, as before. Written after
+  five paths ended this way in the run of December 8, 2026; held by
+  `tests/adapters.test.ts`. Seen in the run of December 9, 2026: paths on
+  Groq, Z.ai, the Gemini API and NVIDIA waited and went on.
+- A refusal for size. A service reached through the shared model loop that
+  answers that the request is too large (HTTP 413, or 400 with words about
+  the context length) gets the conversation again with its oldest parts cut,
+  to the share of its size the service names ("Limit 8000, Requested 13463")
+  or by three tenths where it names none, and the conversation is kept under
+  that size from then on. The turn ends with the service's words only when
+  nothing is left to cut. Written after a path on Groq's
+  `openai/gpt-oss-20b` ended on that answer in the run of December 9, 2026;
+  held by `tests/adapters.test.ts`. Not cut: the task that began the
+  conversation and what the model has not read yet, so one command output
+  that is larger than the service takes at once still ends the turn.
+- A Colab machine that is slow to come. Colab's command waits 120 seconds
+  for one request for a machine, then looks whether the machine came all the
+  same, and asks up to four times. Rogue Scientist stopped that command at 120
+  seconds, the moment of its first look: in the run of December 9, 2026 a T4
+  came after the cut with no name, stood unused on the person's account, and
+  the path that was to use it was kept from Colab. The command now has up
+  to 10 minutes. Seen in that run after the change: a T4 asked for and ready
+  in 11 seconds. A machine that takes longer than 120 seconds has not been
+  seen since.
+- A notebook that waits in Kaggle's queue. Kaggle takes a notebook and may
+  start it much later, and it counts the time limit from that start. Rogue Scientist
+  showed such a job as running from the moment it was sent, counted its time
+  from then, and gave it up as lost 60 seconds after that time: in the run
+  of December 9, 2026 two notebooks that asked for a GPU stood in Kaggle's
+  queue for more than 25 minutes, the path that sent them was told it ran
+  two experiments there, and one was given up before it began. A job now
+  reads "queued" while Kaggle has not started it, its log says so, and its
+  time limit runs from the first look that finds it started. Seen in that
+  run after the change: the job that was given up, looked at again, read
+  "queued"; Kaggle started both notebooks 2 hours 4 minutes after they were
+  sent, they read "running" from then with their time counted from that
+  start, ended well after 12 and 20 minutes, and what they wrote came back.
+  Rogue Scientist looks every four seconds, so the start it names can be that
+  much late. Why Kaggle kept them waiting is not known to Rogue Scientist, and no
+  time is set after which waiting ends: whoever sent the job stops it.
+  Kaggle counts the looks, and after an hour of them it answered "429 Too
+  Many Requests": both watches ended as lost on that one answer. A look
+  Kaggle does not answer (429, a 5xx, a broken connection) is now made again
+  after a wait that grows from 15 seconds to two minutes, and a notebook in
+  the queue is looked at every 20 seconds and not every 4. Seen in that
+  run after the change: Kaggle answered 429 to a look once more, the log
+  said so, and the watch went on.
+- Kaggle's sign-in running out in the middle of a run. A sign-in made with
+  `kaggle auth login` holds an access token of 12 hours, and Kaggle's
+  library (2.2.5) asks for a new one 30 minutes after it has run out, not
+  before. For that half hour Kaggle refuses every call: in the run of
+  December 9, 2026, from 02:46, jobs ended on "401 Unauthorized" and four
+  notebooks that were being watched were given up on "Permission
+  'kernels.get' was denied". The watcher (`sign_in` in
+  `src/compute/kaggle-job.py`) now asks the library to renew the token when
+  it is within five minutes of its time, and once more when Kaggle refuses a
+  look for the sign-in. It writes the person's `~/.kaggle/credentials.json`
+  as the library itself does when it renews. Seen in that run: Kaggle
+  answered again at 02:59, 17 minutes before the library would have renewed.
+  Not seen yet: a watch that outlives a token and signs in anew by itself. A
+  sign-in by key does not run out and is left alone.
+- A request Colab answers with "HTTP 503", which it gives when it has no
+  such machine (a free T4, twice ended by Colab before its time and then
+  not given again, 05:00 on December 9, 2026). The lease stood as "Rogue Scientist
+  will keep checking the session list" for the 45 minutes of its time and
+  read as a machine that might still come. Where Colab's list, read after
+  that answer, holds nothing that was not there before, the lease now ends
+  at once as failed with Colab's words. Held by
+  `tests/colab-compute.test.ts`, and seen in that run: the next two
+  requests, answered the same way, ended at once.
+- A lease on Colab whose request was cut, when its time is over and Colab
+  lists nothing that came of it, ends as failed. Before, Rogue Scientist went on
+  asking Colab's list every 15 seconds without end. The words about an
+  unnamed runtime now name it. Held by `tests/colab-compute.test.ts`, and
+  seen once in the run of December 9, 2026: the lease of the cut request
+  ended 45 seconds after its time was over. It ended as "released" and not
+  as "failed": a lease taken up again by a new worker no longer knows that
+  its machine was never given.
+- The summary of a long conversation, beyond one check with Codex and a
+  list of numbers to keep (see the live checks in
+  [testing](testing.md)). Not seen: what a model keeps of a research run,
+  where the reasons matter and not only the results, and the summary with
+  Claude, Grok or a plain endpoint. The words Claude and Grok refuse a
+  conversation with ("Prompt is too long", "maximum prompt length") are
+  read from what their services say and have not been met in a run.
+- The shortening of a long conversation for Codex at its real limit of
+  1,048,576 characters. It was seen working with the limit lowered for a
+  test (340,394 characters cut to 226,970, and the lead carried on).
+- Kaggle inputs above about 0.4 MiB travelling as a private dataset.
+- The two refusals before a job starts (a program that is not on this
+  computer, a script not named as an input for another machine). Both were
+  tried by hand in a scratch project.
+- `ROGUESCIENTIST_JOB_ID` on Colab and Hugging Face. It was checked on this computer
+  and with Kaggle's runner script run locally.
+- The message to a path whose turn ran nothing, with a real model.
+- "Too many requests" from an agent's service, said with the result of a
+  request for paths. The service did not answer so again after it was built.
+- The header of the Sub agents tree in a pane too narrow for it, where its
+  second half goes to a line of its own.
+- Which idea grew from which. Nothing records it, so the tree lists a
+  path's ideas and does not join them.
+
+**The operating system**
+
+- **A Mac with its screen locked for hours.** In one unattended run every
+  Rogue Scientist command hung after about three hours: programs started under
+  Terminal could no longer read `~/Documents`, where Rogue Scientist's code was, until
+  the screen was unlocked. Nothing was refused and nothing was logged by
+  Rogue Scientist. For a long unattended run, keep Rogue Scientist's code and the project
+  outside `~/Documents`. With the screen locked, Ghostty cannot open a
+  window either, so a run has to be started before the screen locks.
+
+## Gemini API models
+
+- **A limit of one model is held as a limit of the whole key.** Google counts
+  each model apart, and a free project has no allowance for the pro models:
+  they answer "over the quota" at the first request. Rogue Scientist records a
+  reached limit for an agent, not for one model of it, so after one request
+  to a pro model the Gemini API is shown as at its limit though its flash
+  models answer. The limit carries no time, so paths are still started.
+- **The list holds models a new project cannot use**: the 2.5 models
+  answered that they are no longer available to new users.
+- **"High demand" ended a path.** Four flash models answered HTTP 503 in
+  the check of December 8, 2026, and in the run of that evening a path on
+  `gemini-flash-latest` ended on it one second after it began. Since then
+  Rogue Scientist waits and asks again (see "Refusals that pass in seconds" under
+  "Written, and not yet seen in a real run"). Not seen in a run since.
+- **A path was started on a model Google no longer offers.** In the same run
+  one that leads named `gemini-2.5-flash`, which Google lists and answers
+  with HTTP 404 for a new project. The path failed and the lead heard it.
+
+## Z.ai models
+
+- **"Overloaded" and "no balance" read as a usage limit.** Z.ai answers both
+  with HTTP 429, and Rogue Scientist says "its usage limit is reached" before Z.ai's
+  own words. The words are right there, the heading is not. In the run of
+  December 8, 2026 a path on `glm-4.7-flash` ended on "temporarily
+  overloaded" in its first second. Rogue Scientist now waits and asks again four
+  times before it says so.
+- **The kind of key cannot be changed without pasting it again.** A key
+  said to be of a GLM Coding Plan by mistake goes to the wrong address until
+  `roguescientist zai login` is run again.
+- **Which models are free is written into Rogue Scientist** from Z.ai's price list of
+  December 8, 2026. When Z.ai changes it, `ZAI_FREE` in
+  `src/providers/zai.ts` has to follow.
+
+## Groq models
+
+- **A free organization's tokens by the minute are few for a long
+  conversation.** Groq's table of limits on December 8, 2026 gives a free
+  organization 8,000 tokens a minute on several models. A first request of
+  Rogue Scientist with its tools was about 2,150 tokens and was answered; a request
+  that carries a long record with it can be more than a minute's worth.
+  Groq's refusal of one was seen in the run of December 9, 2026 ("Request
+  too large ... Limit 8000, Requested 13463", HTTP 413) and ended the path;
+  Rogue Scientist now cuts the conversation to what Groq names and asks again (see
+  "Written, and not yet seen in a real run"). A path so cut holds about
+  7,000 tokens and goes at one request a minute. What was seen, in the run of
+  December 8, 2026: the second request of a path on `openai/gpt-oss-20b`,
+  seconds after the first, was refused with "Limit 8000, Used 4145,
+  Requested 4387. Please try again in 3.99s", and Rogue Scientist ended the path
+  there. It now waits the time Groq names and asks again, so a path on a
+  free organization goes at about one request in half a minute.
+- **Which listed models take tools is known for one.** `openai/gpt-oss-120b`
+  read a file through Rogue Scientist's tools on December 8, 2026. Groq's list does
+  not say it for the others. A path started on one that does not fails, and
+  the one that leads hears it.
+- **Not seen in a run:** a research path on a Groq model that got further
+  than its second request.
+
+## NVIDIA models
+
+- **The list holds models that do not answer.** NVIDIA's catalog says for few
+  of its models what they can do. On December 8, 2026 two listed models were
+  not found for a new account (HTTP 404) and one gave no answer in four
+  minutes. A path started on one of them fails or stands still, and the one
+  that leads hears it. Rogue Scientist does not yet drop a model from the list after
+  NVIDIA has refused it.
+- **NVIDIA's answer to too many requests names no time.** In the run of
+  December 8, 2026 a path on `minimaxai/minimax-m3.1-flash` worked for three
+  minutes and was then answered `{"status":429,"title":"Too Many
+  Requests"}`, with nothing about when to ask again. Rogue Scientist ended the path
+  there. It now asks again after 5, 10, 20 and 40 seconds and ends the turn
+  only when all four are refused.
+- **The key is given in a terminal** (`roguescientist nvidia login`). The model
+  picker cannot take a pasted key.
+
+## Not implemented
+
+- **No background service.** Agents run as children of Rogue Scientist. Quitting
+  Rogue Scientist stops them. Sessions can be resumed afterwards where the agent
+  supports it, but nothing keeps running while Rogue Scientist is closed.
+- **Keys inside command modes are fixed.** Global keys can be remapped; the
+  single letters inside the Ctrl+G menus cannot yet.
+- **No images or attachments** in prompts.
+
+## Partly implemented
+
+- **Boards.** A board has seven kinds of panel: figures, a row for each run,
+  lines, the score of an experiment, a layout of squares, a heat map of two
+  settings, and the latest pictures the work saved. There is no scatter of
+  runs, no histogram,
+  and no tree of which run came from which. What else to know:
+  - A board is opened beside its conversation only while that conversation is
+    in a pane. Otherwise use "Open this conversation's board" in the commands.
+  - The last line of a file is read once it ends with a line break. A program
+    that never writes one leaves its last row out.
+  - A CSV cell may not hold a line break, and a JSON line is read one level
+    deep (`{"val": {"acc": 0.9}}` is the column `val.acc`).
+  - At most 24 runs are read for one source, the last by name (144 for a
+    source a heat map uses). A chart draws every run it has: four in colour
+    and named, the rest as grey lines without names, so a grey run is told
+    apart only by its place. Each is said on the board.
+  - A board taller than its pane is scrolled. When the charts cannot all be
+    drawn at a height they can be read at, each keeps 8 to 14 rows and the
+    board grows; only a pane too short for that presses them smaller, and
+    then the agent is told.
+  - Whether a run has finished is not known. The board says when its file was
+    last written.
+  - A chart is drawn in real pixels only in a terminal that shows pictures in
+    a pane. In Apple's Terminal, and inside tmux, it is drawn as coloured half
+    blocks: readable, and coarse. The pixel form was run in Ghostty 1.4.0,
+    where the pictures were sent and placed; it has not been run in Kitty,
+    WezTerm or iTerm2. The captures `bun tools/shots.ts` takes are of the half
+    blocks, because the capture tool's terminal shows characters only.
+  - While its files are being written, a pixel chart is sent to the terminal
+    again once a second (about 250 KB for a pane-sized chart). Over a slow
+    connection, `ROGUESCIENTIST_CHARTS=blocks` avoids that.
+  - A chart has keys for its scale and for smoothing, and none yet to look at
+    a part of a run or to hide a run. The mouse does nothing on it.
+  - The lines of a `plot` block inside a reply are still drawn with dots.
+  - What Rogue Scientist tells an agent about its board is a message in the
+    conversation, and the agent's answer is a turn like any other: it takes
+    time and, with a paid agent, it is charged. It is sent at most three times
+    in a conversation. It checks that files, rows and columns are there, and
+    not whether the panels chosen suit the work.
+  - A board whose program is still starting when the turn ends is reported as
+    having no file. The message says that this may be so and asks for one line
+    in answer.
+  - Helpers are not told about boards. A helper is told where its asker keeps
+    the score only when that file is there at the moment the helper starts.
+  - The score chart keeps the baseline in view. Once the best is far below
+    it, small later gains are a few pixels at the chart's edge: the figures
+    and the list of attempts show them, the line hardly does.
+  - What was tried before is told to a new conversation from the score files
+    of its directory only, when it starts. A file above 8 MB is named and not
+    summed up. An agent that logs its attempts elsewhere, or writes no note,
+    leaves the next one little to go on.
+  - A goal is kept in the store and taken up again by the next Rogue Scientist, but
+    the agents stop when Rogue Scientist quits: nothing works while it is closed. A
+    goal does not stop a turn that is running when a named time is up. Eight
+    turns in a row that Rogue Scientist asked for without a logged attempt end it,
+    including when the work never creates the score file. Each go-on message
+    is a turn and is charged as one.
+  - A heat map shows the values of each setting that rows already hold: the
+    grid grows as the sweep reaches new values, and a planned value with no
+    row yet is not there at all. A value too long for its cell is written
+    with fewer digits; the best is written whole under the map. A cell is two
+    rows tall when the board fits its pane that way and one row when it does
+    not; the heat map itself is not scrolled apart from the rest of the board.
+  - An images panel orders pictures by their names, so
+    files named `epoch-3.png` and `epoch-10.png` are in the right order and
+    files named by a time of day are too, while files named at random are not.
+    A picture is drawn as a whole, without a way to look closer, and an
+    animated GIF shows its first frame. In a terminal without pictures it is
+    coloured half blocks, a few dozen to a side: enough to see a shape, not to
+    read text in it. A file that is still being written says it cannot be
+    read until it is whole.
+  - The judge judges the best row of `roguescientist-score.jsonl` only, one row at a
+    time, and takes the last number on the last line its command prints. It
+    cannot tell that the files it reads were changed: an agent that may write
+    in the directory may also write the judge's script, and Rogue Scientist does not
+    check that. It runs outside the agent's sandbox, which is why it starts
+    by itself only in `allow-all`. Its verdicts are kept while Rogue Scientist runs
+    and are not stored.
+  - The saved board (`board.txt` and the pictures) is written only while the
+    board is in a pane, and a picture has no numbers on it: the scale is in
+    the text.
+  - Boards have been drawn from real runs with one agent, Codex 0.174.0 in
+    Ghostty 1.4.0: a toy search of 90 seconds (18,001 rows), two searches for
+    a packing of squares (Experiments 003 and 004, 1,636 and 3,820 trials),
+    a next-character model kept working for four and then three turns, with
+    the judge confirming each new best (Experiments 005 and 006), and a sweep
+    of two settings (Experiment 007), a sweep of 96 pairs shared by two
+    Rogue Scientist helpers (Experiment 008), and a small network learning two spirals,
+    with a picture of its boundary saved every five seconds (Experiment 009).
+    In 009 Codex showed the frames in an images panel and looked at them
+    itself; the last three hid the first ten seconds, when the boundary
+    changed most, which is why a panel can choose its pictures from the whole
+    run, and a new conversation then did, without being told the name. In those Codex wrote the score file with
+    notes, a score, a squares and a heat map panel, and opened its saved
+    board, all without being asked. In Experiment 008 Codex, the only agent
+    there, asked Rogue Scientist for two helpers of its own kind; in 006, when Rogue Scientist
+    offered helpers only where there were two kinds of agent, it used a
+    subagent of its own. In Experiment 010, a next-character model, Codex
+    first used subagents of its own when asked for helpers; told the
+    difference, it asked Rogue Scientist for two, twice, and each time combined what
+    its helpers found (2.192417 to 2.182889, then 2.181812). The helpers
+    logged their attempts through the experiment's own program, so what a
+    helper is told about the score file has still not been needed by a real
+    agent. What Rogue Scientist says about a board that does not
+    fit its pane reached a real agent once (Experiment 008): Codex cut the
+    sweep down to the pairs around the best to make it fit. In Experiment 011,
+    a sweep of 16 runs, Codex kept everything the person asked for but read
+    Rogue Scientist's source to find how a pane is shared, made eight plots to show
+    every run, and twice drew its charts into one picture to make the board
+    fit. Since then a chart draws every run, a board that cannot fit scrolls
+    with its charts kept readable, and height alone is not called a problem;
+    a new conversation then handed over Rogue Scientist's own charts, every run in one
+    plot, without reading the source. In Experiment 013, a sweep of 18
+    settings in a folder with no other experiment near it, Codex ranked its
+    table with `"order":"best"` and coloured its plots by `goal` without being
+    told; when the table dropped two of the settings it named to fit the
+    pane, it took the settings off and later renamed the runs R01 to R18.
+    Since then a table gives up its own columns before the named ones, says
+    which had no room, and the hint says so. In Experiment 014, a random
+    search of 30 attempts, Codex started its board on that: a ranked table
+    with all four settings, and times along the bottom of the score chart.
+    It also showed that a ranked table read only the last 24 attempts by
+    name, and that a plot of the score file stood under Rogue Scientist's own chart
+    of it; both are fixed. The message that says how many charts fit a pane
+    has not reached a real agent since it was rewritten. What Rogue Scientist says about a board it cannot draw has been sent
+    with the simulated agent only. No real run has been made with
+    Claude Code. Every capture uses the simulated agent and the stand-in
+    training program.
+  - A score over time draws at most 1,200 dots of a long run: the lowest and
+    the highest value of each stretch. The chart says how many, and its line
+    is still the best of every value.
+- **Sub agents.** Each sub agent is a conversation of its own, listed in the
+  Sub agents pane of a Laboratory conversation and in the Agents pane, and a
+  click on its row opens what it said and did. Subagents an agent starts
+  inside its own program, and commands it leaves running in the background,
+  can be drawn by the interface, but no model route of this version reports
+  them.
+- **Two windows on one home.** A second window, or `roguescientist run` in another
+  terminal, can share one `~/.roguescientist`. A turn is driven only by the process
+  that started it. The other one shows that conversation with a note that it
+  is working or waiting "in another Rogue Scientist window or command", lists a
+  request that waits there in its Inbox as something that can only be answered
+  there, and offers no key that could not reach the agent (stop, queue,
+  answer). When the turn has ended there, the conversation can be continued
+  here. The limits:
+  - The other window does not stream that turn as it is written. It reads the
+    stored conversation about twice a second.
+  - Its Inbox lists the requests that existed when it started. One raised
+    later by the other process shows in that conversation's status line
+    ("Waiting for an answer in another Rogue Scientist window or command"), not in the
+    list.
+  - A line the watching window adds to that conversation ("Not sent", "Not
+    stopped") is stored in place, but the window that runs the turn shows it
+    only after it has loaded the conversation again.
+
+## Verified only against mocks
+
+- **Other OpenAI-compatible endpoints.** Automated coverage uses a local mock
+  server. Live coverage for this adapter includes token usage and a file read
+  through OpenRouter. [Free-model test results](testing.md#openrouter-free-models)
+- **Pi history.** The reader is tested against fixture files only. OpenCode
+  and Antigravity were checked against the few real conversations present
+  (three each), which is thin.
+
+## Behaviour to know about
+
+- **A long conversation is summarised in what the model is sent.** When a
+  model refuses a conversation for its size, or says its room is four
+  fifths full, the same model writes a summary of the oldest part, and the
+  summary stands in place of that part. The instructions, the task that
+  began the conversation and the latest three tenths stay as they were.
+  Where no summary can be had, the oldest command outputs are cut, then
+  old requests, then the oldest messages. A notice says which was done,
+  and the summary itself is in the activity log. The conversation on the
+  screen is never changed. Three things to know. The summary is one more
+  request of the model, and it is counted in the plan. Claude and Grok do
+  not say how full their room is, so with them it happens after a refusal
+  and not before. And a conversation opened again after a restart is sent
+  whole once more, and is summarised anew when it is refused.
+- **Text typed while an agent works waits for the turn to end.** It is queued
+  and sent then. `/steer` and the text says it to the agent before its next
+  step instead. If the turn is stopped, fails or runs into its time limit,
+  the queued message is not sent: the conversation says so and the text is
+  put back in the message box, in front of what you were writing, so one
+  Enter sends it.
+- **A path that runs its programs in its own shell reads "0 done".** The
+  Sub agents pane counts the jobs a path started through `roguescientist compute`.
+  In the run of December 9, 2026 a path on NVIDIA's model made 170 tool
+  calls in 78 minutes, most of them its own scripts run directly, and its
+  row said "0 done" with an empty bar the whole time: it read as a path
+  that did nothing. Nothing on the row says that the agent is at work
+  outside Rogue Scientist's jobs.
+- **Two notebooks in Kaggle's queue hold both of the account's GPU
+  places.** In the same run two notebooks that asked for a GPU stood in
+  Kaggle's queue for more than two hours while notebooks without one started
+  within three minutes, and every further GPU job was refused with "Maximum
+  batch GPU session count of 2 reached". Rogue Scientist says that they are queued
+  and since when. It does not say that the refusal of a third comes from
+  those two.
+- **A job that is stopped at its time limit hands back none of the files
+  it wrote.** On Hugging Face and on Kaggle the files of a job are packed
+  after its command has ended (`src/compute/hf-job.py`,
+  `src/compute/kaggle-job.py`). Seen on 2026-12-10 with seven jobs whose
+  command did not end by itself, each after 4.5 hours of work that had
+  written its files as it went: the five on Hugging Face were cancelled at
+  their limit and brought back the last 200 lines they printed and no
+  file, and the two on Kaggle were stopped by Kaggle ("Your notebook was
+  stopped because it exceeded the max allowed execution duration") and
+  brought back nothing, not what they printed either. Nothing says so to
+  the one who starts a job. A command that ends itself before the limit
+  keeps its files.
+- **A Hugging Face job is given up as "disconnected" at the first look
+  after the computer has slept.** On 2026-12-10 the computer slept for 36
+  minutes with seven jobs running elsewhere. At its waking the five on
+  Hugging Face read "disconnected", with "[Errno 8] nodename nor servname
+  provided, or not known": the network was not yet there for that one
+  look. The two on Kaggle, whose watch waits such an answer out, read
+  "running". `roguescientist compute recover ID` took each of the five up again
+  and they read "running" within 20 seconds.
+
+- **Codex's server mode reads the person's Codex settings.** A single call
+  of Codex can leave them unread (`--ignore-user-config`); its server mode,
+  which Rogue Scientist now keeps running, cannot. Rogue Scientist switches off what would
+  reach a conversation: each tool server by its name and the program the
+  person has Codex start when a turn ends. Any other setting of theirs that
+  changes what a model is sent would apply. A tool server whose name cannot
+  be written in a setting keeps the server mode from starting, and the calls
+  go the old way.
+- **The person's `~/.codex/AGENTS.md` is sent with every call to GPT via
+  Codex**, the old way and the new. Found on December 9 in the check against
+  a local stand-in for the service: the text was in the request. Rogue Scientist sets
+  `project_doc_max_bytes=0`, which leaves out a project's file and not this
+  one.
+- **Files written by commands are found by comparing two listings** of the
+  conversation's directory, at the start and the end of a turn. A file
+  rewritten with the same size in the same moment is not seen, and neither are
+  files outside the conversation's directory. Hidden files are listed, hidden
+  directories are not.
+- **An exit that answers a question is read from the command line.** A line
+  whose last program is rg but that exits 1 for another reason reads "no
+  match". A wrapper that runs rg (a Makefile target, a shell function) is read
+  as itself, and its exit 1 counts as a failure.
+- **A panel field Rogue Scientist does not know is left out without a word.** In
+  Experiment 028 Codex wrote `"take":"median"` on a plot before plots had it.
+  The feedback after a turn does not name unknown fields yet.
+- **A long file split by `"by"` or `"where"`** covers only the rows the feed
+  still holds, and "below the baseline" for a long score file counts only the
+  rows held; its label says so ("in the latest N").
+- **The line under a board counts runs by file**, so a board that splits one
+  benchmark file by method says "1 run". Bars have no log scale: a value a
+  hundred times smaller than the largest gets a one-character bar, with its
+  value written beside it.
+- **A conversation that only waits for the helpers it asked for** is not
+  counted as running in the tab bar, and is not under Working in the Inbox.
+  The Agents pane shows it as "waiting on helpers".
+- **Handoff between providers is a summary, not a transfer.** Rogue Scientist prepares
+  an editable draft in a new conversation and sends nothing until Enter. The
+  draft holds about the last 6000 characters of the conversation. What does not
+  fit is left out from the start, a whole message at a time, and the draft
+  says that the earlier part was omitted. A tool call is named with how it
+  ended; its output is not included.
+- **A headless run reports a failure twice**, once as the error line of the
+  conversation and once as its own `failed:` line.
+- **`roguescientist sessions` with a database that cannot be written** lists what is
+  stored and does not say that other tools' histories could not be refreshed.
+- **On resume, the model the agent last reported is passed**, not the one you
+  picked, when the two differ.
+- **After "Always allow file edits this session"** the permission mode shown
+  for the conversation does not change, although edits are now allowed. The
+  standing permission is listed and can be taken back.
+- **Commands a plain model runs through Rogue Scientist's own tools** get your
+  environment without variables that look like credentials (names with
+  `API_KEY`, `SECRET`, `PASSWORD`, `ACCESS_TOKEN` and the like). Variables
+  named just `..._TOKEN`, such as `GITHUB_TOKEN` and `NPM_TOKEN`, are passed
+  on, so that `gh` and `npm` work. Each such command is subject to the
+  conversation's permission mode.
+- **Token and context figures** are shown only when the agent reports them.
+  There is no cost figure, because no provider reports one reliably.
+- **Paths outside the home directory** are shown in full and cropped from the
+  left in the status bar.
+- **A message Rogue Scientist passes from one agent to another** is shown word for
+  word in the receiving agent's conversation, Markdown marks included
+  (`**Changes requested.**`), because that is exactly what the agent was
+  given. The collaboration pane shows the same message without the marks.
+- **The stand-in agent picks its script by words in the task.** A
+  collaboration task that itself has the word `review` in it makes the
+  stand-in implementer answer like a reviewer. That is the test script, not
+  the workflow. The captures use a task without that word.
+- **A score file larger than 8 MB is read by the board from its later
+  part**, so the board numbers its rows from where reading began. The judge
+  reads the whole file, up to 256 MB, so on such a file the board may not match
+  a disproved or taken-back row number. On a file longer than the 20,000 rows
+  the board holds, a retraction is seen by the board only while the
+  retraction row is held.
+- **After the judge disproves the best row**, the next best row is judged at
+  the end of the agent's next turn, not at once, and the judge's verdict line
+  under the board is kept in the running program only.
+- **What a reply claims is read conservatively.** A result written as "2.18"
+  (three significant digits), after other words ("the val_bpb was 2.1818 at
+  best"), or in a table is not checked against the score file. Neither is a
+  figure taken over several attempts (an average, a median, a total).
+- **Who wrote a row is known by the conversations at work, not by the
+  process that wrote it.** A research path adds its name to each row it
+  writes, and that is how the Board tells paths apart; a row with no name is
+  put down to the conversations working in the directory at that moment.
+  The code saved for a best row holds result files too when they are JSON or
+  YAML: programs are copied first, so within the limits it is the results
+  that are left out.
+
+## Known bugs
+
+- **In a frame the pane with the keyboard is told by a colour only.** A
+  pane of 52 columns or more stands in a frame, and of several the one
+  with the keyboard has a lighter grey edge. Its bar has no
+  `▌` and its reply field no bar, so nothing but the shade of
+  the edge says where the keys go, and on a screen that draws the two greys
+  alike nothing does. Narrower panes keep the `▌`: the test "marked by a
+  shape, not only by a colour" in `tests/e2e.test.ts` holds it at 100
+  columns. Found on 2026-12-09 when the tests were brought up to the
+  frames. How a framed pane says it has the keyboard is not decided yet.
+
+- **The score chart of a long run drew few of its attempts: cured on
+  2026-12-09, with no test of its own.** The Board held the latest 20,000 rows of the
+  score file, whatever they said. In the run of that day the file had
+  72,359 rows and 211 held a score, and the latest 20,000 held 9, so the
+  chart drew 9 dots. Every row that holds a score now stays:
+  run on a copy of that file the chart's own code gives 133 points from row
+  1, which are the attempts that count, with the same best (22.07714512 at
+  row 56,956) and the same counts (211 tried, 6 failed). Still so: "with no
+  score" over the chart is counted over the rows held (19,783 there) and
+  the file has about 72,000 such rows. The tests of `src/board/feed.ts`
+  pass with it; none of them holds `keepScored`.
+
+- **Memory over a long run: fixed, and seen in a real run of 3 hours 45
+  minutes** (the night of December 8 to 9: seven paths at work, 732 rows in
+  the score file, between 450 and 690 MB throughout). On
+  December 8, 2026 macOS ended Rogue Scientist after 2 hours 15 minutes with four
+  agents at work, at 125 GB. React's development build kept a measurement
+  of every render and Bun never freed them. `src/ui/no-render-log.ts` stops
+  it; a seven-minute run with the scripted agent stays level. See "Memory" in
+  [testing.md](testing.md).
+- **Do not start Rogue Scientist with `NODE_ENV=production` as it is.** It was tried
+  as a cure for the above. Bun 1.3.14 keeps its compiled copy of a source
+  file over 50 KB (`board-pane.tsx`, `transcript.tsx`) without regard to that
+  setting, so a copy made in a development start is used in a production
+  one, where it calls a function React's production build does not have:
+  both panes then say "This pane could not be drawn". It works with
+  `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`.
+- **A long run is heavy on the Laboratory screen.** With 573 jobs and 1,141
+  rows in the score file Rogue Scientist holds about 1 GB of resident memory there.
+  The list of jobs is now read from disk only where a record changed
+  (it was read whole by three panes every second, about half of all the
+  time Rogue Scientist spent); what else holds the rest is not looked into.
+- **A background command of a Rogue Scientist that was killed.** When Rogue Scientist was killed
+  while an agent ran a command in the background and the conversation was
+  idle, the stored row still says the command runs. With no agent attached the
+  row shows "?" and "no report", and the status row and the Agents pane count
+  only the rows of the agent's current process.
+- At very small sizes text is cropped rather than rearranged. A pane is never
+  made smaller than 16 by 4 cells: a split that would not fit is refused with
+  a reason ("No room for a pane to the right. Close a pane or make the
+  terminal larger."), and a saved layout that no longer fits the terminal
+  opens with its focused pane maximized, with nothing lost. Below about 60x16
+  with two or more panes, panes are hard to use.
+- In Settings at 80 columns the value of the Location row is cropped.
+- The transcript shows the newest 120 items and loads older ones on request.
+  An imported conversation of 12,000 items opens in about a second and adds
+  about 120 MB of memory. Very large session files are shown from their most
+  recent part only (see docs/providers.md).
+- Memory grows slowly in a long session: 179 MB at start, 272 MB after 100
+  turns, 314 MB after 1000 turns in one conversation (see docs/testing.md).
+  No leak was found in Rogue Scientist's own objects.
+- Seen once and not again: in one capture out of several hundred, a single
+  cell of a narrow pane showed a letter left from an earlier layout where the
+  mark of a cut title belongs (eleven panes side by side at 200x60). The same
+  scenario ran thirteen more times, ten of them under load, without it. The
+  cause is not known.
+- Mouse text selection inside a pane depends on the terminal. Hold the
+  terminal's own modifier (Option in Apple Terminal, Shift in most others) to
+  select with the terminal instead.
+- An agent's reply and a message can break a line after a full stop or a comma
+  inside a number: "2.182889" at the end of a row is drawn as "2." and
+  "182889" on the next. The wrapping is OpenTUI's own (0.9.13, the newest
+  release), a word joiner does not keep the number together, and a character
+  that only looks like a full stop would change what is copied. The cards,
+  trees, tables and boards Rogue Scientist draws itself keep a number whole.
+
+## Untested
+
+Linux, Windows, terminals without true colour, screen readers, SSH with high
+latency, and each named terminal emulator by hand.
+
+## Artwork
+
+The welcome screen has two figures. On the stage the scientist is drawn by
+code in half blocks (`src/ui/kit/welcome-art.ts`), the same in every
+terminal, and does not move. In a pane too small for the stage the portrait
+is pixel art drawn for Rogue Scientist, a picture file shown as a picture where
+the terminal can. It has no magnifying glass pose yet. `mascot: false` turns
+off both.
+
+On the stage the conversations of other directories do not say which
+directory: the two groups stand side by side and a row has no room for it.
+The list of all conversations says it.

@@ -1,0 +1,690 @@
+/** Keeping an agent at work while nobody is there (src/board/keep.ts): what a person may type, what the agent is told, and what ends it. */
+import { afterEach, describe, expect, test } from "bun:test"
+import { appendFileSync, truncateSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { boot } from "../src/boot"
+import { parseGoal, reached, targetText, goalArg } from "../src/board/keep"
+import { chooseMachine } from "../src/compute/choose"
+import { agentMark } from "../src/ui/kit/marks"
+import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince } from "../src/compute/now"
+import { KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalStands, gainSaid, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
+import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
+import { FEED_LIMITS } from "../src/board/feed"
+import { SCORE_FILE } from "../src/ui/kit/board"
+import { tempDir, until } from "./helpers"
+
+const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK", "ROGUESCIENTIST_KEEP_WAIT_MS"]
+const before = Object.fromEntries(NAMES.map(n => [n, process.env[n]]))
+const cores: Array<{ shutdown(): Promise<number> }> = []
+afterEach(async () => { for (const c of cores.splice(0)) await c.shutdown(); for (const n of NAMES) { if (before[n] === undefined) delete process.env[n]; else process.env[n] = before[n] } })
+
+describe("keeping an agent working", () => {
+  test("how long, as a person types it", () => {
+    expect(parseKeep("2h")).toEqual({ minutes: 120, turns: KEEP_LIMITS.turns }); expect(parseKeep("45m")).toEqual({ minutes: 45, turns: KEEP_LIMITS.turns })
+    expect(parseKeep("1h 30m")).toMatchObject({ minutes: 90 }); expect(parseKeep("1.5 hours")).toMatchObject({ minutes: 90 }); expect(parseKeep("90")).toMatchObject({ minutes: 90 }); expect(parseKeep(" 20 Minutes ")).toMatchObject({ minutes: 20 })
+    expect(parseKeep("2h 20 turns")).toEqual({ minutes: 120, turns: 20 }); expect(parseKeep("for 2h and 1 turn")).toEqual({ minutes: 120, turns: 1 })
+    // nothing is guessed from what cannot be read, and nothing runs for longer than a day
+    for (const bad of ["", "soon", "2h tomorrow", "0m", "20 turns", "2h 0 turns", "-5m"]) expect(parseKeep(bad)).toBeUndefined()
+    // however long the person says: no time and no number of turns is too much to ask for
+    expect(parseKeep("25h")).toEqual({ minutes: 1500, turns: KEEP_LIMITS.turns })
+    expect(parseKeep("2h 9999 turns")).toEqual({ minutes: 120, turns: 9999 })
+  })
+  test("the best score of a directory, from its score file", () => {
+    const dir = tempDir("roguescientist-keep-")
+    expect(bestScore(dir)).toBeUndefined()
+    writeFileSync(join(dir, SCORE_FILE), '{"score":5}\n'); expect(bestScore(dir)).toBeUndefined() // which way is better is not said
+    appendFileSync(join(dir, SCORE_FILE), '{"score":3,"goal":"min"}\n{"score":4,"goal":"min"}\n{"sco'); expect(bestScore(dir)).toEqual({ best: 3, goal: "min", tried: 3, since: 1 })
+    writeFileSync(join(dir, SCORE_FILE), '{"score":0.5,"goal":"max"}\n{"score":0.7}\n'); expect(bestScore(dir)).toEqual({ best: 0.7, goal: "max", tried: 2, since: 0 })
+    // when the best was written, where its row says: seconds, milliseconds or a date
+    writeFileSync(join(dir, SCORE_FILE), '{"score":0.9,"goal":"max","time":1796767719.5}\n{"note":"no gain"}\n{"score":0.2}\n'); expect(bestScore(dir)).toMatchObject({ best: 0.9, since: 2, at: 1796767719500 })
+    // a goal taken up before anything was measured, and a known result already passed: a gain is held against what was gained since the first score
+    writeFileSync(join(dir, SCORE_FILE), '{"score":0.8419,"goal":"max","time":1796767000}\n{"score":0.8425,"time":1796767100}\n{"score":0.842501,"time":1796767200}\n{"score":0.8425011,"time":1796767300}\n')
+    expect(bestScore(dir, { target: 0.83747, others: true })).toMatchObject({ best: 0.8425011, gained: { n: 2, score: 0.8425, from: 0.8419 }, moved: { was: 0.8425, since: 2, toGo: false } })
+    // The noise of the measure, written with the baseline: a best inside it is no gain, whatever else it is measured
+    // against. Row 2 is 0.0006 above the start and is one; rows 3 and 4 add 0.0002 to it and are none, and it is said
+    // that they lie inside the noise. Row 5 stands 0.0005 above row 2 and is a gain again.
+    const noisy = '{"score":0.8419,"goal":"max","name":"AUC","noise":0.0004,"time":1796767000}\n{"score":0.8425,"time":1796767100}\n{"score":0.8426,"time":1796767200}\n{"score":0.8427,"time":1796767300}\n'
+    writeFileSync(join(dir, SCORE_FILE), noisy)
+    expect(bestScore(dir, {})).toMatchObject({ best: 0.8427, noise: 0.0004, gained: { n: 2, score: 0.8425 }, moved: { was: 0.8425, since: 2, within: 0.0004 } })
+    appendFileSync(join(dir, SCORE_FILE), '{"score":0.843,"time":1796767400}\n')
+    const beyond = bestScore(dir, {})!
+    expect(beyond).toMatchObject({ best: 0.843, noise: 0.0004, gained: { n: 5, score: 0.843, from: 0.8425 } }); expect(beyond.moved).toBeUndefined()
+    // the best is read against the noise its own row says: the standard error of one score beside the baseline, and
+    // a paired noise beside a later row, which a gain of 0.0008 is beyond (a live run of ShareChat, 2026-12-11)
+    writeFileSync(join(dir, SCORE_FILE), '{"score":0.8376,"goal":"max","name":"AUC","noise":0.0013,"time":1796767000}\n{"score":0.8394,"noise":0.0002,"time":1796767100}\n{"score":0.8402,"noise":0.0002,"time":1796767200}\n{"score":0.83,"noise":0.0013,"time":1796767300}\n')
+    const paired = bestScore(dir, {})!
+    expect(paired).toMatchObject({ best: 0.8402, noise: 0.0002, gained: { n: 3, score: 0.8402, from: 0.8394 } }); expect(paired.moved).toBeUndefined()
+    // "inside the noise" is said only where no best since the last gain was beyond the noise its row says: a row
+    // beyond its own small noise and under a hundredth of what was gained is no gain by the second measure, not the first
+    writeFileSync(join(dir, SCORE_FILE), '{"score":0.7466,"goal":"max","name":"AUC","noise":0.0014,"time":1796767000}\n{"score":0.8404,"noise":0.0002,"time":1796767100}\n{"score":0.8406,"noise":0.00006,"time":1796767200}\n{"score":0.8408,"time":1796767300}\n')
+    const small = bestScore(dir, {})!
+    expect(small).toMatchObject({ best: 0.8408, noise: 0.0014, gained: { n: 2, score: 0.8404 }, moved: { was: 0.8404, since: 2 } }); expect(small.moved!.within).toBeUndefined()
+    // with no noise said the same rows are gains as before, each of them
+    writeFileSync(join(dir, SCORE_FILE), noisy.replace(',"noise":0.0004', ""))
+    expect(bestScore(dir, {})!.moved).toBeUndefined(); expect(bestScore(dir, {})!.noise).toBeUndefined()
+    // the rule itself: inside the noise nothing is a gain, and beyond it the other measures still hold
+    expect(realGain(0.8425, 0.8427, "max", undefined, undefined, 0.0004)).toBe(false)
+    expect(realGain(0.8425, 0.8430, "max", undefined, undefined, 0.0004)).toBe(true)
+    expect(realGain(0.8425, 0.8430, "max", 0.95, undefined, 0.0004)).toBe(false) // beyond the noise, and under a hundredth of the way to 0.95
+    expect(realGain(22.5, 22.4, "min", undefined, undefined, 0)).toBe(true) // an exact measure: every better number is a gain
+    // measured another way from row 3 on: the best is the best of the measure the file names now, and it is said which
+    writeFileSync(join(dir, SCORE_FILE), '{"score":0.9,"goal":"max","name":"Holdout"}\n{"score":0.95}\n{"score":0.84,"name":"Development","baseline":0.84}\n{"score":0.85}\n'); expect(bestScore(dir)).toEqual({ best: 0.85, goal: "max", name: "Development", tried: 4, since: 0 })
+    // Where the best is not a gain worth the name, the last attempt that was one is said with it. With 10 still to
+    // go a gain counts from 0.1: 9 is one, and 8.99 and 8.95 after it add up to 0.05 and are none.
+    writeFileSync(join(dir, SCORE_FILE), '{"score":10,"goal":"min","time":1796767000}\n{"score":9,"time":1796767100}\n{"score":8.99,"time":1796767200}\n{"note":"a trial"}\n{"score":8.95,"time":1796767300}\n{"score":9.4}\n')
+    expect(bestScore(dir, { target: 0 })).toMatchObject({ best: 8.95, since: 1, at: 1796767300000, moved: { was: 9, at: 1796767100000, since: 4, toGo: true } })
+    // and that attempt itself: its row, the score it left behind, and the path that wrote it where the row names one
+    expect(bestScore(dir, { target: 0 })!.gained).toEqual({ n: 2, score: 9, from: 10, at: 1796767100000 })
+    expect(bestScore(dir)!.gained).toBeUndefined()
+    // read with no measure, every better score is a gain, as it was
+    expect(bestScore(dir)!.moved).toBeUndefined(); expect(bestScore(dir, {})!.moved).toBeUndefined()
+    // with no score named the measure is what was gained before: 1 since the goal began at 10, so 0.05 is a gain
+    expect(bestScore(dir, { first: 10 })!.moved).toBeUndefined()
+    // small gains that add up to one are one: 8.89 is 0.11 under 9
+    writeFileSync(join(dir, SCORE_FILE), '{"score":10,"goal":"min"}\n{"score":9}\n{"score":8.95}\n{"score":8.89}\n{"note":"a trial"}\n')
+    expect(bestScore(dir, { target: 0 })!.moved).toBeUndefined()
+    writeFileSync(join(dir, SCORE_FILE), '{"score":10,"goal":"min"}\n{"score":8,"path":"tilt"}\n')
+    expect(bestScore(dir, { target: 0 })!.gained).toEqual({ n: 2, score: 8, from: 10, path: "tilt" })
+  })
+  test("a real gain that a path wrote is said to the one that leads, once", () => {
+    const at = new Date(2026, 11, 9, 9, 41).getTime(), seen: { n?: number } = {}
+    const score = (n: number, to: number, from: number, path?: string) => ({ best: to, goal: "min" as const, tried: n, gained: { n, score: to, from, at, ...(path ? { path } : {}) } })
+    // the first look only notes where the score stands: what was gained before Rogue Scientist started is no news
+    expect(gainSaid(score(533, 22.0773, 22.0787, "onyx"), seen)).toBeUndefined()
+    expect(gainSaid(score(533, 22.0773, 22.0787, "onyx"), seen)).toBeUndefined()
+    expect(gainSaid(score(16_001, 22.0712, 22.0773, "tilt"), seen)).toBe('A real gain: path "tilt" wrote a score of 22.0712, and the last real gain before it was 22.0773 (row 16,001, at 09:41). It is not checked by anyone. roguescientist path tilt gives what that path reported.')
+    expect(gainSaid(score(16_001, 22.0712, 22.0773, "tilt"), seen)).toBeUndefined()
+    // one that the conversation that leads wrote itself is not said back to it, and is not said later either
+    expect(gainSaid(score(16_050, 22.06, 22.0712), seen)).toBeUndefined()
+    expect(gainSaid(score(16_050, 22.06, 22.0712), seen)).toBeUndefined()
+    expect(gainSaid(undefined, seen)).toBeUndefined(); expect(gainSaid({ best: 3, goal: "max", tried: 2 }, seen)).toBeUndefined()
+    // A file that is measured another way now has no gain to say, and a score with none before it is none: "A real
+    // gain: path ... wrote a score of 0.0000330716618" was said of the one row of a measure a path had named (a live
+    // run of ShareChat, 2026-12-11). Where the score stands is noted, and the next real gain of that measure is said.
+    const dev = { best: 0.8416, goal: "max" as const, tried: 900, name: "Development", gained: { n: 874, score: 0.8416, from: 0.8413, path: "stable-screen" } }
+    const told: { n?: number; name?: string } = {}
+    expect(gainSaid(dev, told)).toBeUndefined()
+    expect(gainSaid({ best: 0.000033, goal: "max", tried: 929, name: "Delta", gained: { n: 929, score: 0.000033, path: "shared-residual" } }, told)).toBeUndefined()
+    expect(gainSaid({ best: 0.00009, goal: "max", tried: 936, name: "Delta", gained: { n: 936, score: 0.00009, from: 0.000033, path: "shared-residual" } }, told)).toStartWith('A real gain: path "shared-residual" wrote a score of 0.00009, and the last real gain before it was 0.000033 (row 936)')
+    expect(gainSaid(dev, told)).toBeUndefined()
+    expect(gainSaid({ ...dev, gained: { n: 940, score: 0.8431, from: 0.8416, path: "vectors" } }, told)).toStartWith('A real gain: path "vectors" wrote a score of 0.8431')
+    // the first score of all, written by a path: where the score stands, and no gain
+    expect(gainSaid({ best: 0.75, goal: "max", tried: 1, gained: { n: 1, score: 0.75, path: "baseline" } }, { n: 0 })).toBeUndefined()
+  })
+  test("a best score that has stood is said when it is news, and again only after twice as long", () => {
+    const h = 3_600_000, m = 60_000, t0 = new Date(2026, 11, 8, 22, 55, 0).getTime()
+    // the goal began at 22:55 and the best was written at 01:42, 2 h 47 min in
+    const score = { best: 22.07728986, goal: "min" as const, tried: 14_701, since: 13_703, at: t0 + 2 * h + 47 * m }
+    const said: { best?: number; ms?: number } = {}
+    // not before it has stood as long as it took to reach
+    expect(stoodSaid(score, t0, said, score.at + 2 * h)).toBeUndefined()
+    expect(stoodSaid(score, t0, said, score.at + 2 * h + 47 * m)).toBe("The best score, 22.07728986, has stood for 2h 47m: it was written at 01:42, and 13,703 attempts were written since, none better. It was reached 2h 47m after the goal began. roguescientist goal says how the goal stands.")
+    // said, and then only when it has stood twice as long
+    expect(stoodSaid(score, t0, said, score.at + 5 * h)).toBeUndefined()
+    expect(stoodSaid(score, t0, said, score.at + 5 * h + 34 * m)).toStartWith("The best score, 22.07728986, has stood for 5h 34m")
+    expect(stoodSaid(score, t0, said, score.at + 11 * h)).toBeUndefined()
+    // a better score begins the count anew: nothing is said of it until it has stood as long as it took in turn
+    const better = { ...score, best: 22.05, since: 3, at: score.at + 6 * h }
+    expect(stoodSaid(better, t0, said, better.at + h)).toBeUndefined()
+    expect(stoodSaid(better, t0, said, better.at + 8 * h + 47 * m)).toContain("has stood for 8h 47m")
+    // A best that is better by next to nothing does not begin the count anew (a live run, 2026-12-09: a gain of
+    // 0.00000002 with 0.047 still to go, three minutes after this was first loaded). What has stood is the last
+    // gain worth the name: here 22.07733488, written 1 h 05 min into the goal.
+    const crawl = { best: 22.07728985, goal: "min" as const, tried: 14_789, since: 0, at: t0 + 9 * h + 53 * m, moved: { was: 22.07733488, at: t0 + 65 * m, since: 14_262, toGo: true } }
+    expect(stoodSaid(crawl, t0, {}, t0 + 2 * h)).toBeUndefined()
+    const told: StoodTold = {}
+    expect(stoodSaid(crawl, t0, told, t0 + 9 * h + 55 * m)).toBe("The best score has hardly moved for 8h 50m: it was 22.07733488 at 00:00 and is 22.07728985 now, after 14,262 attempts. All the gains since then add up to less than a hundredth of the way still to go. 22.07733488 was reached 1h 05m after the goal began. roguescientist goal says how the goal stands.")
+    // another such gain changes nothing: it is said again only after twice as long
+    expect(stoodSaid({ ...crawl, best: 22.07728981 }, t0, told, t0 + 12 * h)).toBeUndefined()
+    expect(stoodSaid({ ...crawl, best: 22.07728981 }, t0, told, t0 + 18 * h + 45 * m)).toStartWith("The best score has hardly moved for 17h 40m: it was 22.07733488 at 00:00 and is 22.07728981 now")
+    // While it still has hardly moved, minds from outside are asked again when a path's hour has passed since one
+    // was last asked, whoever asked it: the sentence alone would next be said 17 hours later (the person agreed
+    // to this and asked for it to be built, 2026-12-09). Not before the plateau was said, and not within the hour.
+    const now = t0 + 20 * h
+    expect(stoodAgain(crawl, t0, {}, now - 2 * h, h, now)).toBeUndefined()
+    expect(stoodAgain(crawl, t0, told, now - 59 * m, h, now)).toBeUndefined()
+    // With nobody ever asked the hour runs from when the plateau was said (here at 18h 45m): the first round asks
+    // nobody when no path is at work at that look, and with no time to count from no round would ever follow.
+    expect(told.at).toBe(t0 + 18 * h + 45 * m)
+    expect(stoodAgain(crawl, t0, told, undefined, h, t0 + 19 * h + 44 * m)).toBeUndefined()
+    expect(stoodAgain(crawl, t0, told, undefined, h, now)).toStartWith("The best score has hardly moved for 18h 55m")
+    // and a plateau kept by an earlier Rogue Scientist, which did not keep when it was said, is due
+    expect(stoodAgain(crawl, t0, { best: told.best, ms: told.ms }, undefined, h, now)).toStartWith("The best score has hardly moved for 18h 55m")
+    expect(stoodAgain(crawl, t0, told, now - 61 * m, h, now)).toStartWith("The best score has hardly moved for 18h 55m: it was 22.07733488 at 00:00 and is 22.07728985 now")
+    // a real gain since then ends it: the count begins anew with the new mark
+    expect(stoodAgain({ ...crawl, moved: { ...crawl.moved, was: 22.05 } }, t0, told, now - 3 * h, h, now)).toBeUndefined()
+    expect(told.ms).toBe(2 * (17 * h + 40 * m))
+    expect(stoodSaid({ ...crawl, moved: { ...crawl.moved, toGo: false } }, t0, {}, t0 + 9 * h + 55 * m)).toContain("less than a hundredth of what was gained before them.")
+    // a best with no attempt after it, or whose row says no time, has nothing to say
+    expect(stoodSaid({ ...score, since: 0 }, t0, {}, score.at + 9 * h)).toBeUndefined()
+    expect(stoodSaid({ best: 3, goal: "max", tried: 9, since: 8 }, t0, {}, t0 + 9 * h)).toBeUndefined()
+    // a best that was there when the goal began has stood since the goal began, and not before the least time
+    const before = { best: 3, goal: "max" as const, tried: 9, since: 8, at: t0 - h }
+    expect(stoodSaid(before, t0, {}, t0 + STOOD_LEAST - 1)).toBeUndefined()
+    expect(stoodSaid(before, t0, {}, t0 + STOOD_LEAST)).toBe("The best score, 3, has stood for 10m 00s: it was written at 21:55, and 8 attempts were written since, none better. It was there when the goal began. roguescientist goal says how the goal stands.")
+  })
+  test("a best has stood, and took to reach, for the time there was work: what the computer slept or Rogue Scientist was closed is left out", () => {
+    // A live run (ShareChat, 2026-12-11): the goal began at 00:07 and a gain came at 04:28, after 4 h 21 min by the
+    // clock. The Mac had slept from 00:30 to 02:21 and Rogue Scientist was closed from 02:38 to 03:25: 1 h 43 min of work.
+    // By the clock the sentence was due at 08:49; by the work, 1 h 43 min after the gain.
+    const h = 3_600_000, m = 60_000, t0 = new Date(2026, 11, 11, 0, 7, 0).getTime()
+    const at = t0 + 4 * h + 21 * m
+    const away = [{ from: t0 + 23 * m, to: t0 + 2 * h + 14 * m }, { from: t0 + 2 * h + 31 * m, to: t0 + 3 * h + 18 * m }]
+    const gone = (from: number, to: number) => away.reduce((ms, s) => ms + Math.max(0, Math.min(to, s.to) - Math.max(from, s.from)), 0)
+    const crawl = { best: 0.8415772, goal: "max" as const, tried: 892, since: 18, at: at + 3 * h, moved: { was: 0.8413225, at, since: 552, toGo: false } }
+    expect(stoodSaid(crawl, t0, {}, at + 1 * h + 42 * m, gone)).toBeUndefined()
+    const told: StoodTold = {}
+    expect(stoodSaid(crawl, t0, told, at + 1 * h + 43 * m, gone)).toBe("The best score has hardly moved for 1h 43m: it was 0.8413225 at 04:28 and is 0.8415772 now, after 552 attempts. All the gains since then add up to less than a hundredth of what was gained before them. 0.8413225 was reached 1h 43m after the goal began. The 2h 38m in which this computer slept or Rogue Scientist was closed since the goal began are not counted. roguescientist goal says how the goal stands.")
+    // by the clock alone it is not due for hours
+    expect(stoodSaid(crawl, t0, {}, at + 4 * h + 20 * m)).toBeUndefined()
+    // a night asleep after it was said: twice as long is twice as long at work, and the hour before a further round too
+    expect(told.ms).toBe(2 * (1 * h + 43 * m))
+    away.push({ from: at + 2 * h, to: at + 10 * h })
+    expect(stoodSaid(crawl, t0, told, at + 11 * h, gone)).toBeUndefined()
+    expect(stoodSaid(crawl, t0, { ...told }, at + 11 * h)).toStartWith("The best score has hardly moved for 11h 00m")
+    expect(stoodAgain(crawl, t0, told, undefined, h, at + 10 * h + 20 * m, gone)).toBeUndefined()
+    expect(stoodAgain(crawl, t0, told, undefined, h, at + 10 * h + 20 * m)).toBeDefined()
+    expect(stoodAgain(crawl, t0, told, undefined, h, at + 10 * h + 44 * m, gone)).toStartWith("The best score has hardly moved for 2h 44m: it was 0.8413225 at 04:28")
+    expect(stoodSaid(crawl, t0, told, at + 11 * h + 26 * m, gone)).toContain("The 10h 38m in which this computer slept or Rogue Scientist was closed since the goal began are not counted.")
+    // one look takes it the same way
+    const step = standStep(crawl, t0, {}, { asked: undefined, every: h, thinks: false, paths: true, hears: true, gone }, at + 1 * h + 43 * m)
+    expect(step).toMatchObject({ ask: "long", alone: true }); expect(step!.fact).toStartWith("The best score has hardly moved for 1h 43m")
+    // a best that stands with nothing left out says nothing of it, and a record of more time away than there was takes no more than all of it
+    expect(stoodSaid(crawl, t0, {}, at + 5 * h, () => 0)).not.toContain("are not counted")
+    expect(stoodSaid(crawl, t0, {}, at + 5 * h, () => 99 * h)).toBeUndefined()
+  })
+  test("one look at a plateau: the long round once, then a few lines of everyone, and nothing the one that leads cannot take", () => {
+    const h = 3_600_000, m = 60_000, t0 = new Date(2026, 11, 8, 22, 55, 0).getTime()
+    const crawl = { best: 22.07728985, goal: "min" as const, tried: 14_789, since: 0, at: t0 + 9 * h + 53 * m, moved: { was: 22.07733488, at: t0 + 65 * m, since: 14_262, toGo: true } }
+    const o = { asked: undefined as number | undefined, every: h, thinks: false, paths: true, hears: true }
+    const told: StoodTold = {}
+    expect(standStep(crawl, t0, told, o, t0 + 2 * h)).toBeUndefined()
+    // the first time the plateau is said, the long round comes with it; with no path at work the sentence is said alone
+    const first = standStep(crawl, t0, told, o, t0 + 9 * h + 55 * m)!
+    expect(first).toMatchObject({ ask: "long", alone: true }); expect(first.fact).toStartWith("The best score has hardly moved for 8h 50m")
+    expect(standStep(crawl, t0, {}, { ...o, paths: false }, t0 + 9 * h + 55 * m)).toEqual({ fact: first.fact, alone: true })
+    // its answers came at 10:25. Within the hour nothing; after it a few lines of everyone, and nothing said alone
+    const asked = t0 + 10 * h + 25 * m
+    expect(standStep(crawl, t0, told, { ...o, asked }, asked + 59 * m)).toBeUndefined()
+    const next = standStep(crawl, t0, told, { ...o, asked }, asked + 61 * m)!
+    expect(next).toMatchObject({ ask: "short", alone: false }); expect(next.fact).toStartWith("The best score has hardly moved for 10h 21m")
+    // not while minds think, not with no path at work, and not while the one that leads waits out a usage limit or
+    // waits for the person: the answers would pile up for it, from allowances that are small
+    for (const not of [{ thinks: true }, { paths: false }, { hears: false }]) expect(standStep(crawl, t0, told, { ...o, asked, ...not }, asked + 61 * m)).toBeUndefined()
+    // where the first round asked nobody, the hour runs from when the plateau was said
+    const nobody: StoodTold = {}
+    standStep(crawl, t0, nobody, { ...o, paths: false }, t0 + 9 * h + 55 * m)
+    expect(standStep(crawl, t0, nobody, o, t0 + 10 * h + 54 * m)).toBeUndefined()
+    expect(standStep(crawl, t0, nobody, o, t0 + 10 * h + 56 * m)).toMatchObject({ ask: "short", alone: false })
+    // The sentence is due again after twice as long, at 18h 45m. The long round does not come again with it (it
+    // came minutes after a round of the hour, at the highest effort from the person's plan): a round of a few lines
+    // when the hour has passed, and the sentence alone only where nobody can be asked
+    const due = t0 + 18 * h + 45 * m
+    const again = standStep(crawl, t0, { ...told }, { ...o, asked: due - 2 * h }, due)!
+    expect(again).toMatchObject({ ask: "short", alone: true }); expect(again.fact).toStartWith("The best score has hardly moved for 17h 40m")
+    expect(standStep(crawl, t0, { ...told }, { ...o, asked: due - 2 * h, hears: false }, due)).toEqual({ fact: again.fact, alone: true })
+    // a round that was heard 20 minutes ago said the sentence, and minds that think now bring it: it is not said again alone
+    const kept = { ...told }
+    expect(standStep(crawl, t0, kept, { ...o, asked: due - 20 * m }, due)).toBeUndefined()
+    expect(kept.ms).toBe(2 * (17 * h + 40 * m))
+    expect(standStep(crawl, t0, { ...told }, { ...o, asked: due - 2 * h, thinks: true }, due)).toBeUndefined()
+    // a real gain begins a plateau anew, and with it the long round
+    const gained = { ...crawl, moved: { ...crawl.moved, was: 22.05, at: t0 + 12 * h } }
+    expect(standStep(gained, t0, { ...told }, { ...o, asked }, t0 + 25 * h)).toMatchObject({ ask: "long", alone: true })
+  })
+  test("what the agent is told, and the line under its conversation", () => {
+    const now = new Date(2026, 11, 5, 18, 0, 0).getTime()
+    const k: Kept = { since: now, until: now + 41 * 60_000, turns: 17, limited: true, asked: 1, still: 0, failed: 0, idle: 0, cut: 0 }
+    // one line: that Rogue Scientist began this turn and until when. No score, no time counted down, no machine, no advice
+    const told = keepText(k)
+    expect(told).toBe(`${KEEP_OPENING}: your turn ended, and you are kept at work until 18:41. roguescientist goal says how it stands.`)
+    expect(keepText({ ...k, asked: 5, still: 2 }, { best: 0.9, goal: "max", tried: 1 })).toBe(told)
+    expect(keepText({ ...k, objective: "get below 22", byAgent: true })).toBe(`${KEEP_OPENING}: your turn ended, and the goal is open until 18:41. roguescientist goal says how it stands.`)
+    // a goal the person typed reaches the agent here, the first time: it is their request
+    const typed: Kept = { ...k, objective: "get the tour below 805", target: { value: 805, way: "min", strict: true } }
+    expect(keepText(typed, { best: 812, goal: "min", tried: 3 })).toBe(`${KEEP_OPENING}: the person set a goal and is away. The goal the person set: get the tour below 805. Go on until 18:41 or until the best score in ${SCORE_FILE} is below 805. roguescientist goal says how it stands.`)
+    expect(keepText({ ...typed, asked: 2 })).toBe(`${KEEP_OPENING}: your turn ended, and the goal is open until 18:41. roguescientist goal says how it stands.`)
+    expect(told).not.toContain(KEEP_TOGETHER); expect(KEEP_TOGETHER).toContain("yours to decide each time"); expect(KEEP_TOGETHER).not.toMatch(/\d/)
+    expect(keptLine(k, now)).toBe("kept working until 18:41, 17 more turns"); expect(keptLine({ ...k, turns: 0 }, now)).toBe("kept working until 18:41 · this turn is the last"); expect(keepText({ ...k, turns: 0 })).toBe(`${KEEP_OPENING}: your turn ended, and this is the last turn you are asked for.`); expect(keptLine({ ...k, turns: 496, limited: false }, now)).toBe("kept working until 18:41")
+    expect(keptLine(k, now + 42 * 60_000)).toBe("kept working until 18:41 · time is up: this turn is the last")
+    // why the last turn did not end by itself is a fact about the tool, and is said
+    expect(keepText({ ...k, asked: 2, note: "Your last turn was stopped by Rogue Scientist: x." })).toBe(`${KEEP_OPENING}: your turn ended, and you are kept at work until 18:41. Your last turn was stopped by Rogue Scientist: x. roguescientist goal says how it stands.`)
+    // what it no longer hears unasked is there when it asks
+    const stands = goalStands({ since: now - 19 * 60_000, until: now + 41 * 60_000, asked: 4, objective: "get below 22", target: { value: 22, way: "min", strict: true }, still: 2, first: 22.4, stalls: true }, now, { best: 22.15, goal: "min", tried: 40 })
+    expect(stands).toEqual([
+      "Goal: get below 22.",
+      "Open until 18:41: 41m 00s left of 1h 00m. It ends when the best score is below 22.",
+      "Best score: 22.15 (lower is better) after 40 attempts; it was 22.4 when the goal began.",
+      `The best score has not got better in the last 2 turns. After ${KEEP_STALL} such turns in a row the goal ends.`,
+    ])
+    expect(goalStands({ since: now, until: now + 60_000, asked: 1 }, now, undefined)[2]).toBe(`No score is in ${SCORE_FILE} yet.`)
+    // how long the best has stood is said whoever made the attempts: where sub agents work, no turn of the one that leads counts it
+    const stood = goalStands({ since: now - 6 * 3_600_000, until: NO_END, asked: 9, objective: "get below 22" }, now, { best: 22.15, goal: "min", tried: 14_701, since: 13_040, at: now - (4 * 60 + 55) * 60_000 })
+    expect(stood[3]).toMatch(/^The best was written at \d\d:\d\d, 4h 55m ago: 13,040 attempts were written since, and none is better\.$/)
+    expect(goalStands({ since: now, until: NO_END, asked: 1 }, now, { best: 3, goal: "max", tried: 2, since: 1 })[3]).toBe("The best was written earlier: 1 attempt was written since, and none is better.")
+    expect(goalStands({ since: now, until: NO_END, asked: 1 }, now, { best: 3, goal: "max", tried: 2, since: 0, at: now - 1000 })).toHaveLength(3)
+    // a best that is better by next to nothing: when the last gain worth the name was, said after when the best was written
+    const crawl = goalStands({ since: now - 10 * 3_600_000, until: NO_END, asked: 20, objective: "get below 22.03" }, now, { best: 22.07728985, goal: "min", tried: 14_789, since: 12, at: now - 7 * 60_000, moved: { was: 22.07733488, at: now - (8 * 60 + 50) * 60_000, since: 14_262, toGo: true } })
+    expect(crawl[3]).toMatch(/^The best was written at \d\d:\d\d, 7m 00s ago: 12 attempts were written since, and none is better\.$/)
+    expect(crawl[4]).toMatch(/^It has hardly moved since \d\d:\d\d, 8h 50m ago: it was 22\.07733488 then and is 22\.07728985 now, after 14,262 attempts\. All the gains since then add up to less than a hundredth of the way still to go\.$/)
+    // a goal that was given no time says so, and where the agent leads a score that stands still ends nothing
+    expect(goalStands({ since: now - 19 * 60_000, until: NO_END, asked: 4, objective: "pack them smaller", still: 2 }, now, { best: 22.15, goal: "min", tried: 40 })).toEqual([
+      "Goal: pack them smaller.",
+      "Open with no time limit, for 19m 00s so far.",
+      "Best score: 22.15 (lower is better) after 40 attempts.",
+      "The best score has not got better in the last 2 turns.",
+    ])
+    expect(keptLine({ ...k, until: NO_END }, now)).toBe("kept working, no time limit, 17 more turns")
+    expect(keptLine({ ...k, until: NO_END, limited: false }, now)).toBe("kept working, no time limit")
+    expect(keepText({ ...k, until: NO_END, asked: 2 })).toBe(`${KEEP_OPENING}: your turn ended, and you are kept at work, with no time limit. roguescientist goal says how it stands.`)
+  })
+  // The person, of a goal that read "Get below 22.03" because 22.03 stood on a leaderboard (2026-12-09): a score
+  // that someone already has is not, for that reason, the goal.
+  test("the best result known of others is no goal: it ends nothing and is only what a gain is measured by", async () => {
+    // from a brief it is kept beside the objective, with no score that ends the goal
+    expect(goalOfBrief({ objective: "find the tightest packings", better: "lower", known: 22.0351 })).toEqual({ objective: "find the tightest packings", known: 22.0351, turns: KEEP_LIMITS.turns, timed: false })
+    // a gain is measured by the way to a score the person named, else to that result, else by what was gained
+    expect(paceOf({ target: { value: 22.03 }, known: 22.0351, first: 22.08 })).toEqual({ target: 22.03, first: 22.08 })
+    expect(paceOf({ known: 22.0351, first: 22.08 })).toEqual({ target: 22.0351, others: true, first: 22.08 })
+    expect(paceOf({ first: 22.08 })).toEqual({ first: 22.08 }); expect(paceOf({})).toEqual({})
+    // 0.045 to go: a gain counts from 0.00045
+    expect(realGain(22.08, 22.0799, "min", 22.0351, 22.09)).toBe(false); expect(realGain(22.08, 22.0795, "min", 22.0351, 22.09)).toBe(true)
+    // once that result is passed it measures nothing more: then by what was gained since the goal began (0.1 here)
+    expect(realGain(22, 21.9995, "min", 22.0351, 22.1)).toBe(false); expect(realGain(22, 21.998, "min", 22.0351, 22.1)).toBe(true)
+    const dir = tempDir("roguescientist-keep-")
+    writeFileSync(join(dir, SCORE_FILE), '{"score":22.0787,"goal":"min","time":1796767000}\n{"score":22.0773,"time":1796767100}\n{"score":22.07729,"time":1796767200}\n{"score":22.08}\n')
+    const score = bestScore(dir, paceOf({ known: 22.0351, first: 22.0787 }))!
+    expect(score.moved).toEqual({ toGo: true, others: 22.0351, was: 22.0773, at: 1796767100000, since: 2 })
+    // and it is said as what it is
+    const now = 1796767100000 + 3 * 3_600_000
+    expect(stoodSaid(score, 1796767000000, {}, now)).toBe(`The best score has hardly moved for 3h 00m: it was 22.0773 at ${clockAt(1796767100000)} and is 22.07729 now, after 2 attempts. All the gains since then add up to less than a hundredth of the way to the best result known of others, 22.0351. 22.0773 was reached 1m 40s after the goal began. roguescientist goal says how the goal stands.`)
+    const stands = goalStands({ since: now - 3_600_000, until: NO_END, asked: 3, objective: "find the tightest packings", known: 22.0351, first: 22.0787 }, now, score)
+    expect(stands[0]).toBe("Goal: find the tightest packings.")
+    expect(stands[1]).toBe("Open with no time limit, for 1h 00m so far. The best result known of others is 22.0351: it is no goal and ends nothing, and a gain is measured by the way to it.")
+    expect(stands.join(" ")).not.toContain("It ends when")
+    // with that result passed, the measure is what was gained
+    writeFileSync(join(dir, SCORE_FILE), '{"score":22.1,"goal":"min"}\n{"score":22}\n{"score":21.9999}\n')
+    expect(bestScore(dir, paceOf({ known: 22.0351, first: 22.1 }))!.moved).toEqual({ toGo: false, was: 22, since: 1 })
+    // a goal that is kept takes it from a later brief of the agent, and keeps it over a restart
+    const { core, keeper, id } = start()
+    expect(keeper.start(id, { turns: KEEP_LIMITS.turns }, Date.now(), { objective: "find the tightest packings" })).toBeUndefined()
+    keeper.know(id, 22.0351)
+    expect(kept.get(id)).toMatchObject({ objective: "find the tightest packings", known: 22.0351 }); expect(kept.get(id)!.target).toBeUndefined()
+    expect(core.lab.store.get<{ known?: number } | null>(`kept:${id}`, null)).toMatchObject({ known: 22.0351 })
+    // a goal put in the place of one that is open is the same work under other words: its beginning stays, and the known result too
+    const was = { ...kept.get(id)! }
+    kept.get(id)!.since = was.since - 3_600_000; kept.get(id)!.first = 22.0787; kept.get(id)!.rows0 = 7
+    expect(keeper.start(id, { turns: KEEP_LIMITS.turns }, Date.now(), { objective: "find the lowest score" })).toBeUndefined()
+    expect(kept.get(id)).toMatchObject({ objective: "find the lowest score", since: was.since - 3_600_000, first: 22.0787, rows0: 7, known: 22.0351 })
+    keeper.stop(id, "you ended it")
+    // after it has ended, a goal begins anew
+    const anew = Date.now()
+    expect(keeper.start(id, { turns: KEEP_LIMITS.turns }, anew, { objective: "another" })).toBeUndefined()
+    expect(kept.get(id)!.since).toBe(anew); expect(kept.get(id)!.known).toBeUndefined()
+    keeper.stop(id, "you ended it")
+  })
+  test("a goal as the agent wrote it in its brief", () => {
+    expect(goalOfBrief(undefined)).toBeUndefined()
+    expect(goalOfBrief({ objective: "  pack the squares  smaller " })).toEqual({ objective: "pack the squares smaller", turns: KEEP_LIMITS.turns, timed: false })
+    expect(goalOfBrief({ objective: "reach 22.03", minutes: 90, target: 22.03, better: "lower" })).toEqual({ objective: "reach 22.03", target: { value: 22.03, way: "min" }, minutes: 90, turns: KEEP_LIMITS.turns, timed: true })
+    // which side counts is the score file's own word when the brief does not say; no goal runs longer than a day
+    expect(goalOfBrief({ objective: "x", minutes: 99999, target: 0.9 })).toMatchObject({ target: { value: 0.9 }, minutes: 99999 })
+  })
+  test("what is missing before research paths may start, from the records and not from the sentence", () => {
+    const brief = (more: object = {}) => ({ type: "brief", problem: "p", data: [], approaches: [], rejected: [], findings: [], next: [], ...more }) as any
+    expect(missingBeforePaths({ goal: false, rows: 0, looked: false })).toEqual(["a brief on the Board (with the goal in it)"])
+    expect(missingBeforePaths({ goal: false, rows: 0, looked: false, brief: brief({ measure: "side, lower is better" }) })).toEqual(['the goal ("goal" in the brief)', "a baseline (no attempt is in the score file yet)", NOISE_MISSING, "a look at what compute is available (roguescientist compute resources)"])
+    // a goal the person set counts, and a row in the score file is the baseline
+    // a baseline alone is not enough: the noise of its measure is written with it, and 0 is an answer
+    expect(missingBeforePaths({ goal: true, rows: 1, looked: true, brief: brief({ measure: "m" }) })).toEqual([NOISE_MISSING])
+    expect(missingBeforePaths({ goal: true, rows: 1, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
+    expect(missingBeforePaths({ goal: true, rows: 1, noise: 0.0004, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
+    // rows in the score file are a measure, whether or not the brief names one
+    expect(missingBeforePaths({ goal: true, rows: 3, looked: true, brief: brief() })).toEqual([NOISE_MISSING])
+    expect(NOISE_MISSING).not.toContain("—")
+    expect(missingBeforePaths({ goal: false, rows: 0, looked: true, brief: brief({ goal: { objective: "o", target: 1 } }) })).toEqual(["a baseline (no attempt is in the score file yet)", NOISE_MISSING])
+    // work with no number has no baseline to wait for; the compute is looked at, and no machine is named ahead
+    expect(missingBeforePaths({ goal: true, rows: 0, looked: true, brief: brief() })).toEqual([])
+    // the launcher in quotes, by variable or by its whole path, as agents write it (each was missed in a live run)
+    expect(asksCompute('D=/x/bin/roguescientist; "$D" compute resources; "$D" goal')).toBe(true); expect(asksCompute("'/Users/x/bin/roguescientist' compute resources --json")).toBe(true); expect(asksCompute('"${ROGUESCIENTIST}" compute now')).toBe(true)
+    expect(asksCompute("cd x && roguescientist compute resources --cwd .")).toBe(true); expect(asksCompute("roguescientist  compute now")).toBe(true); expect(asksCompute("roguescientist compute jobs")).toBe(false); expect(asksCompute("D=/x/bin/roguescientist; $D compute resources --json > r.json")).toBe(true)
+  })
+  test("the account of a kept stretch: what ran, what changed, the attempts and where the best went", () => {
+    expect(accountOf({ first: 0.41, rows0: 10 }, { commands: 31, failed: 2, files: [1, 2, 3] }, { best: 0.37, goal: "min", tried: 34, note: "lr 3e-4, warmup 500" }, 34)).toBe("31 commands (2 failed), 3 files changed, 24 attempts logged, the best score went from 0.41 to 0.37 (lr 3e-4, warmup 500)")
+    expect(accountOf({ first: 0.41, rows0: 10 }, { commands: 1, failed: 0, files: [] }, { best: 0.41, goal: "min", tried: 10 }, 10)).toBe("1 command, the best score stayed at 0.41")
+    expect(accountOf({}, { commands: 0, failed: 0, files: [] }, undefined, undefined)).toBe("")
+  })
+  test("the rows of a score file, a line that cannot be read too", () => {
+    const dir = tempDir("roguescientist-keep-rows-")
+    expect(scoreRows(dir)).toBeUndefined()
+    writeFileSync(join(dir, SCORE_FILE), '{"score":3,"goal":"min"}\n{"score":NaN}\n\n{"score":2}\n'); expect(scoreRows(dir)).toBe(3)
+  })
+  const start = () => {
+    Object.assign(process.env, { ROGUESCIENTIST_HOME: tempDir("roguescientist-keep-home-"), ROGUESCIENTIST_PROVIDERS: "sim", ROGUESCIENTIST_DISCOVERY: "off", ROGUESCIENTIST_SIM_SPEED: "400", ROGUESCIENTIST_BOARD_FEEDBACK: "off" })
+    const cwd = tempDir("roguescientist-keep-work-")
+    const core = boot({ cwd }); cores.push(core)
+    const keeper = new Keeper(core.lab, 20, 60)
+    const s = core.lab.createSession({ target: { provider: "sim" }, cwd, permissionMode: "allow-all" })
+    const id = s.record.id
+    const asked = () => core.lab.session(id)!.items.filter(i => i.kind === "user" && i.text.startsWith(KEEP_OPENING)).length
+    const notices = () => core.lab.session(id)!.items.flatMap(i => (i.kind === "notice" ? [i.text] : []))
+    const inbox = () => core.lab.openAttention().filter(a => a.sessionId === id)
+    // the agent's program logging an attempt that is no better, at the end of each turn (before the keeper looks)
+    const logsEachTurn = (row: string) => core.lab.onTurnEnd.unshift(() => appendFileSync(join(cwd, SCORE_FILE), row + "\n"))
+    return { core, keeper, id, cwd, asked, notices, inbox, logsEachTurn }
+  }
+  test("it is asked to go on at each turn's end, for the turns it was given, and then it ends and says so", async () => {
+    const { core, keeper, id, asked, notices } = start()
+    // before any work was given nothing is sent: the first turn's end begins it
+    expect(keeper.start(id, { minutes: 10, turns: 2 })).toBeUndefined(); expect(asked()).toBe(0); expect(notices()[0]).toMatch(/^Rogue Scientist keeps this agent working until \d\d:\d\d or for 2 turns: each time a turn ends it is told to go on\./)
+    expect(notices()[0]).toContain(`when ${KEEP_IDLE} of them in a row log none`)
+    await core.lab.send(id, "hello")
+    await until(() => !kept.has(id), 8000)
+    // with an account of what came of it, for the person who was away
+    expect(asked()).toBe(2); expect(notices().at(-1)).toMatch(/^Rogue Scientist no longer keeps this agent working: it has had the turns it was given\. It was asked to go on 2 times in \d+s(: .+)?\.$/)
+    const from = core.lab.session(id)!.items.find(i => i.kind === "user" && i.text.startsWith(KEEP_OPENING))!
+    expect(from).toMatchObject({ source: "collab", from: "Rogue Scientist" })
+    // an idle conversation that has had work is asked at once
+    expect(keeper.start(id, { minutes: 10, turns: 1 })).toBeUndefined(); expect(asked()).toBe(3)
+    await until(() => !kept.has(id), 8000); expect(asked()).toBe(3)
+  })
+  test("with research paths at work beside it, a turn of its own begins with what its request came to, and nothing asks it to go on after", async () => {
+    const { core, keeper, id, asked } = start()
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+    const idle = () => until(() => core.lab.session(id)!.record.status === "idle", 8000)
+    const fromRogueScientist = () => core.lab.session(id)!.items.flatMap(i => (i.kind === "user" && i.source === "collab" ? [i.text] : []))
+    let paths = 0
+    keeper.helping = () => true; keeper.paths = () => paths
+    keeper.start(id, { turns: 50 })
+    // helpers whose report it waits for: nothing is asked until they come back
+    await core.lab.send(id, "hello"); await idle(); await sleep(300); expect(asked()).toBe(0)
+    // Research paths are at work: a turn of its own ends, and it is not asked to go on beside them. Asked after
+    // every turn, the one that leads ran 11 of the 17 experiments of a run itself (2026-12-08).
+    paths = 2
+    await core.lab.send(id, "hello"); await idle(); await sleep(400)
+    expect(asked()).toBe(0); expect(fromRogueScientist()).toEqual([])
+    // paths it has just started begin one turn of its own, with what the request came to, and nothing after it
+    keeper.wake(id, "The 2 research paths you asked for have started: amber (haiku), cedar (gpt-6-luna). Given to no path at work: kaggle.")
+    expect(fromRogueScientist()).toEqual(["The 2 research paths you asked for have started: amber (haiku), cedar (gpt-6-luna). Given to no path at work: kaggle."])
+    await idle(); await sleep(400)
+    expect(fromRogueScientist()).toHaveLength(1); expect(kept.get(id)).toMatchObject({ idle: 0 })
+    // the last of them has ended: that is said once, and then it is asked to go on as without them
+    paths = 0; keeper.helping = () => false; keeper.brought = () => 6
+    keeper.wake(id); await until(() => fromRogueScientist().length >= 3, 8000)
+    const said = fromRogueScientist().filter(t => t.startsWith(KEEP_OPENING))
+    expect(said.filter(t => t.includes("None of the 6 sub agents you brought in is at work now.")).length).toBe(1)
+    keeper.stop(id, "the test is over")
+  })
+  test("a score that stands still ends it, a turn the person stops ends it, and so does ending it by hand", async () => {
+    const a = start()
+    writeFileSync(join(a.cwd, SCORE_FILE), '{"score":3,"goal":"min"}\n')
+    await a.core.lab.send(a.id, "hello"); await until(() => a.core.lab.session(a.id)!.record.status === "idle", 4000)
+    a.logsEachTurn('{"score":4,"goal":"min"}')
+    a.keeper.start(a.id, { minutes: 10, turns: 50 })
+    await until(() => !kept.has(a.id), 15000)
+    expect(a.asked()).toBe(KEEP_STALL); expect(a.notices().at(-1)).toContain(`the best score (3) has not got better in ${KEEP_STALL} turns in a row`)
+    // whoever kept it working is away: the end is in the Inbox too
+    expect(a.inbox().find(i => i.title.endsWith("no longer kept working"))).toMatchObject({ kind: "completed" })
+    // a better score in between starts the count again
+    a.keeper.start(a.id, { minutes: 10, turns: 50 }); await until(() => a.asked() === KEEP_STALL + 2, 8000)
+    appendFileSync(join(a.cwd, SCORE_FILE), '{"score":2,"goal":"min"}\n')
+    await until(() => !kept.has(a.id), 20000)
+    expect(a.asked()).toBeGreaterThanOrEqual(KEEP_STALL + 2 + KEEP_STALL - 1); expect(a.notices().at(-1)).toContain("the best score (2) has not got better")
+    // by hand
+    a.keeper.start(a.id, { minutes: 10, turns: 50 }); a.keeper.stop(a.id, "you ended it"); expect(kept.has(a.id)).toBe(false); expect(a.notices().at(-1)).toContain("no longer keeps this agent working: you ended it")
+    const n = a.asked(); await new Promise(r => setTimeout(r, 300)); await until(() => a.core.lab.session(a.id)!.record.status === "idle", 4000); expect(a.asked()).toBe(n)
+    // a turn that is stopped
+    a.keeper.start(a.id, { minutes: 10, turns: 50 }); await a.core.lab.send(a.id, "long"); void a.core.lab.cancel(a.id)
+    await until(() => !kept.has(a.id), 8000); expect(a.notices().at(-1)).toContain("the turn was stopped")
+    // a helper is not kept working by a person
+    expect(a.keeper.start("nobody", { minutes: 1, turns: 1 })).toBe("That conversation is not open.")
+  }, 60_000)
+  test("turns that log no attempt are counted apart from a score standing still, and many in a row end it", async () => {
+    const a = start()
+    writeFileSync(join(a.cwd, SCORE_FILE), '{"score":3,"goal":"min"}\n')
+    await a.core.lab.send(a.id, "hello"); await until(() => a.core.lab.session(a.id)!.record.status === "idle", 4000)
+    a.keeper.start(a.id, { minutes: 10, turns: 50 })
+    await until(() => !kept.has(a.id), 20000)
+    expect(a.asked()).toBe(KEEP_IDLE); expect(a.notices().at(-1)).toContain(`no attempt was logged in ${SCORE_FILE} in the last ${KEEP_IDLE} turns it was asked for`)
+  }, 40_000)
+  test("the idle cutoff also applies before a score file exists", async () => {
+    const a = start()
+    a.keeper.start(a.id, { minutes: 10, turns: 50 })
+    await a.core.lab.send(a.id, "hello")
+    await until(() => !kept.has(a.id), 8000)
+    expect(a.asked()).toBe(KEEP_IDLE)
+    expect(a.notices().at(-1)).toContain(`no attempt was logged in ${SCORE_FILE} in the last ${KEEP_IDLE} turns it was asked for`)
+  })
+  test("an agent that needs something from the person keeps its goal: it is not asked to go on until they write", async () => {
+    const a = start()
+    a.keeper.start(a.id, { minutes: 10, turns: 50 }, Date.now(), { objective: "Get below 22.03" })
+    await a.core.lab.send(a.id, "hello, then needs you")
+    await until(() => a.inbox().some(i => i.kind === "question"), 8000)
+    // the goal stands, said as waiting, and nothing asks it to go on while the person is away
+    expect(kept.get(a.id)?.waiting).toBe("the name of the model to use"); expect(kept.get(a.id)?.objective).toBe("Get below 22.03")
+    expect(keptLine(kept.get(a.id)!, Date.now())).toContain("kept at its goal"); expect(keptLine(kept.get(a.id)!, Date.now())).toEndWith(" · waits for you")
+    expect(a.notices().at(-1)).toStartWith("Rogue Scientist waits for you before it asks this agent to go on: the agent needs something from you (the name of the model to use). The goal stays.")
+    const asked = a.asked()
+    await Bun.sleep(300); a.keeper.wake(a.id)
+    await Bun.sleep(100)
+    expect(a.asked()).toBe(asked); expect(a.notices().filter(n => n.startsWith("Rogue Scientist waits for you"))).toHaveLength(1)
+    // the person answers: it is kept at its goal again and asked to go on as before
+    await a.core.lab.send(a.id, "the name is fable")
+    await until(() => a.asked() > asked, 8000)
+    expect(kept.get(a.id)?.waiting).toBeUndefined(); expect(kept.has(a.id)).toBe(true)
+    a.keeper.stop(a.id, "you ended it")
+  })
+  test("an oversized score file does not count as observed inactivity", async () => {
+    const a = start(), file = join(a.cwd, SCORE_FILE)
+    writeFileSync(file, "")
+    truncateSync(file, FEED_LIMITS.score + 1)
+    try {
+      a.keeper.start(a.id, { minutes: 10, turns: KEEP_IDLE + 2 })
+      await a.core.lab.send(a.id, "hello")
+      await until(() => a.asked() > KEEP_IDLE, 4000)
+      expect(kept.get(a.id)?.idle).toBe(0)
+    } finally { a.keeper.stop(a.id, "you ended it") }
+  })
+  test("a turn Rogue Scientist stopped at a limit: the agent is told why and goes on, and the person finds it in the Inbox", async () => {
+    const a = start()
+    await a.core.lab.send(a.id, "hello"); await until(() => a.core.lab.session(a.id)!.record.status === "idle", 4000)
+    // the simulated search prints a line every 0.9 s: with 0.6 s allowed without a word, Rogue Scientist stops it
+    process.env.ROGUESCIENTIST_SIM_SPEED = "1"; a.core.lab.config.limits.max_quiet_minutes = 0.01
+    a.keeper.start(a.id, { minutes: 10, turns: 3 })
+    await a.core.lab.send(a.id, "search")
+    await until(() => a.inbox().some(i => i.kind === "blocked"), 15000)
+    expect(a.inbox().find(i => i.kind === "blocked")!.detail).toMatch(/^Rogue Scientist stopped the turn: nothing came from .+ for 0\.01 minutes \(limits\.max_quiet_minutes\)/)
+    await until(() => a.core.lab.session(a.id)!.items.some(i => i.kind === "user" && i.text.includes("Your last turn was stopped by Rogue Scientist")), 8000)
+    a.keeper.stop(a.id, "you ended it")
+  }, 40_000)
+  test("a usage limit is waited out until it resets, and is not counted as a failure", async () => {
+    const a = start()
+    const reportLimitOnFailure = (fixture: ReturnType<typeof start>, name: string, resetIn: number) => {
+      fixture.core.lab.onTurnEnd.unshift((_s, end) => {
+        if (end.reason !== "error") return
+        const at = Date.now()
+        fixture.core.lab.limits.set("sim", { windows: [{ name, usedPercent: 100, resetsAt: at + resetIn }], reached: "rate limit reached", at })
+      })
+    }
+    reportLimitOnFailure(a, "5 h", 60_000)
+    a.keeper.start(a.id, { minutes: 10, turns: 50 })
+    await a.core.lab.send(a.id, "fail now")
+    await until(() => a.notices().some(n => n.includes("says a usage limit is reached (rate limit reached). Rogue Scientist asks it to go on at")), 8000)
+    expect(kept.get(a.id)?.failed).toBe(0)
+    // a limit that resets only after the time given ends it, into the Inbox
+    const b = start()
+    reportLimitOnFailure(b, "week", 3 * 3_600_000)
+    b.keeper.start(b.id, { minutes: 30, turns: 50 })
+    await b.core.lab.send(b.id, "fail now")
+    await until(() => !kept.has(b.id), 8000)
+    expect(b.notices().at(-1)).toContain("a usage limit is reached (rate limit reached), and it resets only at"); expect(b.inbox().some(i => i.kind === "blocked")).toBe(true)
+    a.keeper.stop(a.id, "you ended it")
+  }, 40_000)
+})
+
+test("a goal is what should be reached, a score that reaches it when one is named, and for how long", () => {
+  expect(parseGoal("get the tour below 805 in 20m")).toEqual({ objective: "get the tour below 805", target: { value: 805, way: "min", strict: true }, minutes: 20, turns: KEEP_LIMITS.turns, timed: true })
+  expect(parseGoal("reach 0.92 AUC within 2h 20 turns")).toMatchObject({ objective: "reach 0.92 AUC", target: { value: 0.92 }, minutes: 120, turns: 20 })
+  expect(parseGoal("make it at least 0.9")).toMatchObject({ target: { value: 0.9, way: "max", strict: false }, timed: false })
+  expect(parseGoal("make it at least 0.9")).not.toHaveProperty("minutes")
+  expect(parseGoal("tidy the notebook")).toEqual({ objective: "tidy the notebook", turns: KEEP_LIMITS.turns, timed: false })
+  expect(parseGoal("  ")).toBeUndefined()
+  // below is beyond the number, at most includes it, and a bare number follows the direction of the score file
+  expect(reached({ value: 805, way: "min", strict: true }, 805, "min")).toBe(false); expect(reached({ value: 805, way: "min", strict: true }, 804.99, "min")).toBe(true)
+  expect(reached({ value: 0.92 }, 0.92, "max")).toBe(true); expect(reached({ value: 0.92 }, 0.93, "min")).toBe(false)
+  expect(targetText({ value: 805, way: "min", strict: true })).toBe("below 805"); expect(targetText({ value: 0.92 }, "max")).toBe("at least 0.92")
+  // the command: /goal alone, with words, and never a word that only begins like it
+  expect(goalArg("/goal")).toBe(""); expect(goalArg("/goal  below 5 ")).toBe("below 5"); expect(goalArg("/goalie")).toBeUndefined(); expect(goalArg("say /goal")).toBeUndefined()
+})
+
+test("Rogue Scientist chooses the machine from what the job needs and what is there", () => {
+  const local = { id: "local", label: "Local machine", status: "available" as const }
+  const kaggle = { id: "kaggle", label: "Kaggle notebooks", status: "available" as const }
+  const lease = { id: "lease-1", provider: "colab", accelerator: "T4", status: "ready" as const, createdAt: 0, deadlineAt: Date.now() + 3600_000 }
+  expect(chooseMachine("cpu", 5, [], []).runtimeId).toBe("local")
+  expect(chooseMachine("gpu", 20, [{ ...local, gpuName: "Apple M5 Pro" }, kaggle], [lease]).runtimeId).toBe("local") // short, and a GPU is here
+  expect(chooseMachine("gpu", 240, [{ ...local, gpuName: "Apple M5 Pro" }, kaggle], [lease]).runtimeId).toBe("lease-1") // long: what the person approved
+  expect(chooseMachine("gpu", 240, [local, kaggle], []).runtimeId).toBe("kaggle")
+  expect(chooseMachine("gpu", 240, [{ ...local, gpuName: "Apple M5 Pro" }], []).runtimeId).toBe("local") // the only one
+  expect(() => chooseMachine("gpu", 30, [local, { ...kaggle, status: "connect" as const }], [])).toThrow("Need from you:")
+})
+
+test("every agent has a mark of its own, the same wherever it is named", () => {
+  expect(agentMark("GPT via Codex")).toMatchObject({ glyph: "■", short: "GPT" }); expect(agentMark("codex-cli").glyph).toBe("■")
+  expect(agentMark("Claude via Claude Code")).toMatchObject({ glyph: "▲", short: "Claude" }); expect(agentMark("Gemini 4 Hydrogen High").glyph).toBe("◆")
+  expect(agentMark("Qwen local")).toEqual(agentMark("Qwen local")); expect(new Set(["GPT", "Claude", "Gemini"].map(n => agentMark(n).color)).size).toBe(3)
+})
+
+describe("what the computer is doing now, for the agent that decides", () => {
+  test("processors, memory and the jobs running here, as facts", () => {
+    const job = (id: string, name: string, status: string, provider: string, startedAt: number) => ({ id, name, status, provider, project: "/p", createdAt: startedAt, startedAt }) as any
+    const at = 1_000_000_000
+    const running = runningHere([job("job-1", "cavity", "running", "local", at - 185_000), job("job-2", "deep", "queued", "local", at - 2000), job("job-3", "old", "completed", "local", at - 900_000), job("job-4", "far", "running", "kaggle", at - 5000)], at)
+    expect(running.map(r => r.name)).toEqual(["cavity", "deep"])
+    const usage = { cpu: 0.134, memoryUsed: 17.2 * 2 ** 30, memoryTotal: 24 * 2 ** 30, cores: 10 }
+    const mac = process.platform === "darwin" ? "This Mac" : "This computer"
+    expect(nowLine({ ...usage, running })).toBe(`${mac} now: 13% of its 10 processor cores busy, 17.2 of 24.0 GB memory in use, 2 jobs running here (cavity for 3m, deep for 2s).`)
+    expect(nowLine({ ...usage, running: [] })).toBe(`${mac} now: 13% of its 10 processor cores busy, 17.2 of 24.0 GB memory in use, no job running here.`)
+    // all the compute there is, for the agent that plans who runs where: facts, and how a job is sent to each
+    const map = computeMap([
+      { id: "local", label: "This machine", status: "available", cpuCount: 10, memoryBytes: 24 * 2 ** 30 },
+      { id: "colab", label: "Google Colab", status: "available", balanceUnits: 12, accelerators: [{ id: "T4", label: "T4" }] },
+      { id: "kaggle", label: "Kaggle", status: "available" },
+      { id: "hf", label: "Hugging Face", status: "available" },
+      { id: "other", label: "Elsewhere", status: "connect" },
+    ], [], { ...usage, running: [] }, at)
+    expect(map.split("\n")).toEqual([
+      "Compute there is to plan with (roguescientist compute resources lists it again, roguescientist compute now says what this computer is doing):",
+      `- ${mac} (the default, or --runtime local): 10 processor cores, 24.0 GB memory, no GPU. Costs nothing, holds the files, and a job starts at once. Now: 13% of its 10 processor cores busy, 17.2 of 24.0 GB memory in use, no job running here.`,
+      "- Google Colab: 12 compute units left. GPUs T4. no machine approved now: the person approves one in the Compute pane.",
+      "- Kaggle (--runtime kaggle): signed in and costs nothing. A machine apart from this one, processors only. The job's files are sent there (name them with --input, up to 1 GB) and what it writes comes back (--output). Data that Kaggle holds already need not be sent: --competition NAME attaches a competition's own files and --dataset OWNER/NAME a dataset, under /kaggle/input (the job's log begins with the path of each file). It has no network, so it has what Kaggle's Python image has. It starts in minutes, not seconds: it suits long runs beside the work here, not a quick try. roguescientist compute stop ends a job there by removing its notebook, so nothing of a stopped job comes back.",
+      "- Hugging Face: paid. The person approves each job in the Compute pane, so it is not yours to start.",
+      "- Elsewhere: not signed in, so not usable now.",
+    ])
+    expect(computeMap([], [])).toBe("")
+    // how the computer was used since the agent was last asked to go on: what became of its plan, as a fact
+    const looks = Array.from({ length: 120 }, (_, i) => ({ at: at + i * 5000, cpu: i < 40 ? 0.05 : 0.3, jobs: i < 40 ? 0 : i < 100 ? 1 : 2 }))
+    expect(usedSince(looks, at, at + 600_000)).toBe("Since you were last asked to go on (10m ago), its processors were 22% busy on average; no job ran here for 33% of that time, and at most 2 jobs ran at the same time.")
+    expect(usedSince(looks.map(l => ({ ...l, jobs: 0 })), at, at + 600_000)).toContain("; no job ran here at all.")
+    expect(usedSince(looks.slice(0, 3), at, at + 600_000)).toBeUndefined(); expect(usedSince(looks, at, at + 30_000)).toBeUndefined()
+  })
+
+  test("the cores a job used are said as they were measured, and nothing is said of a job too short or elsewhere", () => {
+    const at = 1_000_000
+    const job = (name: string, seconds: number, cpuPercent: number | undefined, more: object = {}) => ({ id: "job-" + name, name, provider: "local", status: "completed", endedAt: at + seconds * 1000, usage: { elapsedMs: seconds * 1000, cpuPercent }, ...more }) as any
+    expect(jobUsed(job("check", 202, 99), 15)).toBe("It ran for 3m and used about 1.0 of the 15 processor cores here.")
+    expect(jobUsed(job("wide", 45, 1180), 15)).toBe("It ran for 45s and used about 12 of the 15 processor cores here.")
+    // measured over the whole run where it was: the last look alone is how the job ended
+    expect(jobUsed(job("phases", 120, 100, { usage: { elapsedMs: 120_000, cpuPercent: 100, cpuAveragePercent: 240, cpuPeakPercent: 610 } }), 15)).toBe("It ran for 2m and used about 2.4 of the 15 processor cores here on average, 6.1 at most.")
+    expect(jobUsed(job("short", 4, 99), 15)).toBeUndefined()
+    expect(jobUsed(job("away", 202, 99, { provider: "kaggle" }), 15)).toBeUndefined()
+    expect(jobUsed(job("going", 202, 99, { status: "running" }), 15)).toBeUndefined()
+    expect(jobUsed(job("unmeasured", 202, undefined), 15)).toBeUndefined()
+    const jobs = [job("a", 202, 99), job("b", 95, 101), job("c", 30, 400), job("short", 4, 99), job("away", 300, 99, { provider: "kaggle" })]
+    expect(jobsUsed(jobs, at, at + 600_000, 15)).toBe("The 3 jobs of 10 seconds or more that ended here in that time used about 2.0 of the 15 processor cores each on average and 4.0 at most; the longest ran for 3m.")
+    expect(jobsUsed(jobs.slice(0, 1), at, at + 600_000, 15, "in the last 30 minutes")).toBe("The one job of 10 seconds or more that ended here in the last 30 minutes ran for 3m and used about 1.0 of the 15 processor cores.")
+    expect(jobsUsed(jobs, at + 250_000, at + 600_000, 15)).toBeUndefined()
+  })
+
+  test("free compute elsewhere is the agent's to start: prepaid credit on Hugging Face, Colab's machine without units", () => {
+    const at = 1_000_000
+    const map = computeMap([
+      { id: "hf", label: "Hugging Face Jobs", status: "available", billingMode: "prepaid", creditUsd: 5,
+        credits: [{ type: "granted", usd: 1.5, expiresAt: Date.UTC(2027, 0, 31) }, { type: "granted", usd: 3.5, expiresAt: Date.UTC(2028, 0, 31) }] },
+      { id: "colab", label: "Google Colab", status: "available", balanceUnits: 0, accelerators: [{ id: "t4", label: "T4" }] },
+    ] as any, [], undefined, at, 0.03)
+    expect(map).toContain("- Hugging Face (--runtime hf --flavor NAME --image IMAGE --minutes N): machines by the minute")
+    // the balance is the one Hugging Face reports, with the part that ends first and what running jobs keep back
+    expect(map).toContain("Hugging Face reports $5.00 of it now ($1.50 of it ends on 2027-01-31); the jobs running there can still cost $0.03, so about $4.97 is free. A job that could cost more than that is not started.")
+    // a balance that could not be read is said as that, and nothing is started on a guess
+    expect(computeMap([{ id: "hf", label: "Hugging Face Jobs", status: "available", billingMode: "prepaid" }] as any, [], undefined, at))
+      .toContain("Hugging Face did not report how much is there just now, so a job there is not yours to start until it does.")
+    expect(map).toContain("- Google Colab: the account has no paid units, so only Colab's free machine is there and nothing can be charged. roguescientist compute allocate --accelerator cpu --minutes N gives one")
+    // an account that is billed afterwards, or one with paid units, stays the person's to approve
+    const paid = computeMap([{ id: "hf", label: "Hugging Face Jobs", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 12 }] as any, [], undefined, at)
+    expect(paid).toContain("- Hugging Face: paid. The person approves each job in the Compute pane, so it is not yours to start.")
+    expect(paid).toContain("12 compute units left"); expect(paid).toContain("the person approves one in the Compute pane")
+  })
+
+  test("an agent told only a problem's name is told where it can be looked up", () => {
+    const said = lookups([{ id: "kaggle", label: "Kaggle notebooks", status: "available" }, { id: "hf", label: "Hugging Face Jobs", status: "connect" }] as any)
+    expect(said).toContain("- Kaggle is signed in: roguescientist research kaggle search WORDS finds competitions")
+    expect(said).toContain("A submission is never sent by an agent")
+    // an account that is not signed in is not offered, and with none there is nothing to say
+    expect(said).not.toContain("Hugging Face")
+    expect(lookups([{ id: "local", label: "This Mac", status: "available" }] as any)).toBe("")
+  })
+
+  test("a job on another machine says how much of that machine it used", () => {
+    const job = { id: "job-1", provider: "kaggle", status: "completed", name: "search", usage: { elapsedMs: 1_600_000, cpuAveragePercent: 101, cpuCount: 4 } } as any
+    expect(jobUsed(job, 15)).toBe("It ran for 26m on Kaggle and used about 1.0 of the 4 processor cores of the machine there.")
+    expect(jobUsed({ ...job, usage: { ...job.usage, gpuPercent: 46.2, gpuMemoryBytes: 0.5 * 2 ** 30, gpuMemoryTotalBytes: 30 * 2 ** 30 } }, 15))
+      .toContain("processor cores of the machine there. Its GPU was busy 46% of the time on average, holding at most 0.5 of 30.0 GB of its memory.")
+    // a machine that did not say what it has is not guessed at
+    expect(jobUsed({ ...job, usage: { elapsedMs: 1_600_000, cpuAveragePercent: 101 } }, 15)).toBeUndefined()
+  })
+
+  test("where a round's jobs ran is said for every machine the agent can start a job on", () => {
+    const at = 1000, mac = process.platform === "darwin" ? "this Mac" : "this computer"
+    const all = [{ id: "local", status: "available" }, { id: "kaggle", status: "available" }, { id: "colab", label: "Google Colab", status: "available" }, { id: "hf", status: "available" }] as any
+    const job = (provider: string) => ({ provider, createdAt: at + 5 }) as any
+    expect(ranWhere([job("local"), job("local"), job("local")], all, at, at + 100)).toBe(`Of the 3 jobs started in that time, all ran on ${mac} and none on Kaggle.`)
+    expect(ranWhere([job("local"), job("local"), job("kaggle")], all, at, at + 100)).toBe(`Of the 3 jobs started in that time, 2 ran on ${mac} and 1 ran on Kaggle.`)
+    expect(ranWhere([job("local")], all, at, at + 100)).toBe(`The one job started in that time ran on ${mac} and none on Kaggle.`)
+    expect(ranWhere([job("kaggle"), job("colab"), job("local")], all, at, at + 100)).toBe(`Of the 3 jobs started in that time, 1 ran on ${mac}, 1 ran on Kaggle and 1 ran on Google Colab.`)
+    // one machine only, or no job: nothing to say
+    // Colab's free machine and Hugging Face's prepaid credit are the agent's to start too, so a round that left them unused is told so
+    const free = [{ id: "local", status: "available" }, { id: "kaggle", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 0 }, { id: "hf", status: "available", billingMode: "prepaid", creditUsd: 5 }] as any
+    expect(ranWhere([job("local"), job("local")], free, at, at + 100)).toBe(`Of the 2 jobs started in that time, all ran on ${mac}, none ran on Kaggle, none ran on Google Colab and none on Hugging Face.`)
+    expect(ranWhere([job("local")], all.slice(0, 1), at, at + 100)).toBeUndefined()
+    expect(ranWhere([], all, at, at + 100)).toBeUndefined()
+  })
+
+  test("a connected machine that runs nothing is named, as a fact and with no instruction", () => {
+    const free = [{ id: "local", status: "available" }, { id: "kaggle", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 0 }, { id: "hf", status: "available", billingMode: "prepaid", creditUsd: 5 }] as any
+    const job = (provider: string, status = "running") => ({ provider, status }) as any
+    const said = standsIdle([job("local")], free)!
+    // credit is the person's money: named as idle, and its spending left a judgement
+    expect(said).toBe("Standing idle: Kaggle and Google Colab run no job now. Hugging Face, paid from credit, runs no job either.")
+    expect(standsIdle([job("local"), job("kaggle", "queued"), job("hf")], free)).toStartWith("Standing idle: Google Colab runs no job now.")
+    // a job that ended does not count, and with every free machine at work nothing is said
+    expect(standsIdle([job("kaggle", "completed"), job("colab")], free)).toStartWith("Standing idle: Kaggle runs no job now.")
+    expect(standsIdle([job("kaggle"), job("colab")], free)).toBeUndefined()
+    // this computer with most of its cores free is idle compute too; a machine that is not the agent's to start is not named
+    const mac = process.platform === "darwin" ? "This Mac" : "This computer"
+    expect(standsIdle([job("kaggle"), job("colab")], free, { cpu: 0.2, cores: 15 } as any)).toBe(`Standing idle: ${mac} has about 12 of its 15 processor cores free. Hugging Face, paid from credit, runs no job either.`)
+    expect(standsIdle([], [{ id: "local", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 40 }] as any, { cpu: 0.9, cores: 15 } as any)).toBeUndefined()
+  })
+})
+
+describe("a goal taken up again after Rogue Scientist was closed", () => {
+  test("the agent is told which jobs had not ended and what its brief said was next, and nothing more when there is neither", () => {
+    const cut = "Rogue Scientist was closed and opened again while you were working, and your last turn ended with it: a command that was running then may not have finished, so look at what is there before you go on."
+    expect(restartNote()).toBe(cut); expect(restartNote({ plan: [], jobs: [] })).toBe(cut)
+    expect(restartNote({ plan: ["tilted bands", "merge the best of each puzzle"], jobs: ["job-0123456789abcdef (running)", "job-fedcba9876543210 (completed)"] })).toBe(
+      `${cut} Jobs of this work that had not ended when Rogue Scientist closed, and how each stands now: job-0123456789abcdef (running), job-fedcba9876543210 (completed). Look at each (roguescientist compute status ID) before you start one like it again. What your brief said was running or next: tilted bands · merge the best of each puzzle.`)
+  })
+  test("a score that differs only in its last digits is no gain", () => {
+    expect(realGain(22.08151351088039, 22.08151351088036, "min")).toBe(false); expect(realGain(22.2, 22.1, "min")).toBe(true); expect(realGain(0.8, 0.9, "max")).toBe(true)
+  })
+})

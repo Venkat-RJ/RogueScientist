@@ -1,0 +1,269 @@
+import { describe, expect, test } from "bun:test"
+import { DIRECTION_FORM, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, type Named } from "../src/board/directions"
+import { lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
+import { parseDelegates } from "../src/collab/helpers"
+import { freshTask, startTask } from "../src/board/second"
+
+const ANSWER = `Everything above treats the layout as a design. Nobody has let it settle.
+
+1. Treat it as grains under pressure.
+2. Encode one window exactly.
+
+Direction: Jamming under slow compression (granular physics): shake a loose random packing down while the box shrinks, and keep what locks.
+- **Direction:** Exact window encoding (integer programming): fix the frame and solve one 12 by 12 window to optimality.
+Direction: NAME (FIELD): one sentence on what would be tried.`
+
+const named = (name: string, by: string, at: number, field = "physics"): Named => ({ name, field, said: `try ${name}`, by, at })
+
+describe("what an answer names", () => {
+  test("each line in the form is a direction, also behind a list mark or in bold", () => {
+    expect(directionsIn(ANSWER)).toEqual([
+      { name: "Jamming under slow compression", field: "granular physics", said: "shake a loose random packing down while the box shrinks, and keep what locks." },
+      { name: "Exact window encoding", field: "integer programming", said: "fix the frame and solve one 12 by 12 window to optimality." },
+    ])
+  })
+  test("an answer without the form names none, and the form said back is no direction", () => {
+    expect(directionsIn("I would look at jamming. Direction of travel: unclear.")).toEqual([])
+    expect(directionsIn(DIRECTION_FORM)).toEqual([])
+  })
+  test("one direction named twice in an answer is kept once", () => {
+    expect(directionsIn("Direction: Jamming compression (physics): a.\nDirection: compression jamming (physics): b.")).toHaveLength(1)
+  })
+  test("every question to a mind from outside asks for the form", () => {
+    const lead = { record: { id: "lead" }, history: [], items: [{ kind: "user", text: "pack squares" }] } as never
+    expect(startTask(lead)).toContain(DIRECTION_FORM)
+    const lab = { store: { sessions: () => [], get: () => null, events: () => [], lastItems: () => [] } } as never
+    expect(freshTask(lab, lead, "The best has hardly moved.")).toContain(DIRECTION_FORM)
+    expect(freshTask(lab, lead, "The best has hardly moved.", true)).toContain(DIRECTION_FORM)
+  })
+})
+
+describe("the rows", () => {
+  const all = [named("Jamming under slow compression", "fresh-mind-claude", 1), named("Slow compression of a jammed packing", "fresh-mind-grok", 2), named("Exact window encoding", "fresh-mind-grok", 3, "integer programming")]
+  test("two minds that name one direction make one row, known by the name it was first given", () => {
+    expect(sameDirection("Jamming under slow compression", "Slow compression of a jammed packing")).toBe(false)
+    expect(sameDirection("Jamming under slow compression", "Slow jamming compression")).toBe(true)
+    const rows = directionsOf([...all, named("slow compression jamming", "fresh-mind-gemini", 4)], [])
+    expect(rows.map(r => [r.name, r.by.length])).toEqual([["Jamming under slow compression", 2], ["Slow compression of a jammed packing", 1], ["Exact window encoding", 1]])
+  })
+  test("the same mind asked again an hour later counts once", () => {
+    expect(directionsOf([named("Exact window encoding", "fresh-mind-grok", 1), named("Exact window encoding", "fresh-mind-grok", 9)], [])[0]!.by).toEqual(["fresh-mind-grok"])
+  })
+  test("a row is taken by the paths that said so, set aside with a reason, or has no answer", () => {
+    const rows = directionsOf(all, [{ path: "shake", from: "jamming under slow compression" }, { path: "lost", from: "something nobody named" }], { "encoding exact window": { why: "the window solver is not installed", at: 5 } })
+    expect(rows.map(directionRow)).toEqual([
+      "Jamming under slow compression (physics): named by 1 mind · taken by shake",
+      "Slow compression of a jammed packing (physics): named by 1 mind · no answer yet",
+      "Exact window encoding (integer programming): named by 1 mind · set aside: the window solver is not installed",
+    ])
+    expect(openDirections(rows).map(r => r.name)).toEqual(["Slow compression of a jammed packing"])
+    expect(directionsHead(rows)).toBe("3 directions named by minds from outside: 1 taken by a path, 1 set aside, 1 with no answer yet.")
+    // a direction the one that leads looked at itself is neither: it is said with what it showed, counted by itself, and is an answer
+    const looked = directionsOf(all, [], { "encoding exact window": { why: "768 paired replicates over whole users: both gains hold", at: 3, done: true } })
+    expect(directionRow(looked.find(r => r.aside)!)).toBe("Exact window encoding (integer programming): named by 1 mind · looked at by the one that leads: 768 paired replicates over whole users: both gains hold")
+    expect(directionsHead(looked)).toBe(`${looked.length} directions named by minds from outside: 0 taken by a path, 1 looked at by the one that leads, 0 set aside, ${looked.length - 1} with no answer yet.`)
+    expect(openDirections(looked).some(r => r.aside)).toBe(false)
+    expect(directionsText(rows)[2]).toStartWith("- Slow compression of a jammed packing")
+  })
+  test("a name finds its row by the same words, or by the one row it is alike to", () => {
+    const rows = directionsOf(all, [])
+    expect(findDirection(rows, "exact encoding window")?.name).toBe("Exact window encoding")
+    expect(findDirection(rows, "window encoding")?.name).toBe("Exact window encoding")
+    expect(findDirection(rows, "annealing")).toBeUndefined()
+    expect(directionsText([])).toEqual(["No mind from outside has named a direction yet."])
+  })
+})
+
+describe("the order of the work", () => {
+  const open = directionsOf([named("Jamming under slow compression", "a", 1), named("Exact window encoding", "b", 2)], [])
+  test("nothing is held back when every row has an answer, or no path joins the most worked line", () => {
+    expect(directionsMissing([], ["tile-d"], "tile-c and 2 before it: 100 attempts")).toBe("")
+    expect(directionsMissing(open, [], "tile-c and 2 before it: 100 attempts")).toBe("")
+  })
+  test("what is missing names the rows, the path and the line, and how a row is answered", () => {
+    const said = directionsMissing(open, ["tile-d"], "tile-c and 2 before it: 100 attempts, 91% of all")
+    expect(said).toContain("the 2 directions minds from outside named")
+    expect(said).toContain("Jamming under slow compression; Exact window encoding")
+    expect(said).toContain('"tile-d" joins the line of work with the most attempts (tile-c and 2 before it: 100 attempts, 91% of all)')
+    expect(said).toContain('from="NAME"')
+    expect(said).toContain('roguescientist directions aside NAME "why"')
+  })
+  test("a request says the direction its path takes up", () => {
+    const [ask] = parseDelegates('<roguescientist-delegate agent="codex" path="shake" minutes="60" compute="local:2" from="Jamming under slow compression">Shake it down.</roguescientist-delegate>')
+    expect(ask).toMatchObject({ path: "shake", from: "Jamming under slow compression" })
+    expect(parseDelegates('<roguescientist-delegate agent="codex" path="a" compute="local:1">x</roguescientist-delegate>')[0]!.from).toBeUndefined()
+  })
+})
+
+describe("a line of work against itself", () => {
+  const T0 = new Date(2026, 11, 10, 9, 0).getTime()
+  const path = (name: string, task: string, more: Partial<LinePath> = {}): LinePath => ({ name, task, started: T0, atWork: false, rows: 0, improved: 0, ...more })
+  test("a gain is an attempt better than every attempt of the line before it", () => {
+    expect(ownOf([{ n: 1, score: 10 }, { n: 2 }, { n: 3, score: 9 }, { n: 4, score: 9.5 }, { n: 5 }, { n: 6, score: 8 }, { n: 7 }, { n: 8 }], "min")).toEqual({ first: 10, best: 8, gains: 2, since: 2 })
+    expect(ownOf([{ n: 1, score: 0.7 }, { n: 2, score: 0.9 }, { n: 3, score: 0.8 }], "max")).toEqual({ first: 0.7, best: 0.9, gains: 1, since: 1 })
+    expect(ownOf([{ n: 1 }, { n: 2 }], "min")).toBeUndefined()
+  })
+  test("a method that pays rarely reads as paying", () => {
+    const kicks = Array.from({ length: 4000 }, (_, i) => ({ n: i + 1, ...(i === 0 ? { score: 22.0771326 } : i === 900 ? { score: 22.0771301 } : i === 2500 ? { score: 22.0771255 } : i === 3787 ? { score: 22.0771188 } : {}) }))
+    const x = linesOf([path("kick", "Kick the tilted block and squeeze the layout again", { rows: 4000, tries: kicks, goal: "min" })])
+    expect(lineOwn(x.lines[0]!)).toBe("its own best 22.0771188, from 22.0771326 · 3 gains of its own, the last 212 attempts ago")
+    expect(linesText(x)).toContain("  Its own best 22.0771188, from 22.0771326. 3 gains of its own, the last 212 attempts ago.")
+  })
+  test("a line with no gain says for how many attempts, and one with no score says nothing", () => {
+    const x = linesOf([path("flat", "Slide rows of upright squares", { rows: 3, tries: [{ n: 1, score: 5 }, { n: 2, score: 5 }, { n: 3 }], goal: "min" })])
+    expect(lineOwn(x.lines[0]!)).toBe("its own best 5, where it began · no gain of its own in 2 attempts since")
+    expect(lineOwn(linesOf([path("none", "Read the papers")]).lines[0]!)).toBe("")
+  })
+  test("the spread is the number of lines the attempts would fill alike", () => {
+    expect(spreadOf([100, 0, 0])).toBe(1)
+    expect(spreadOf([50, 50])).toBeCloseTo(2, 9)
+    expect(spreadOf([])).toBe(0)
+    expect(spreadOf([900, 50, 50])).toBeLessThan(1.6)
+    const x = linesOf([path("a", "Kick the tilted block and squeeze", { rows: 90 }), path("b", "Prove a lower bound by counting area", { rows: 10 }), path("c", "Read the published records of packings", { rows: 0 })])
+    expect(spreadSaid(x)).toBe(`The attempts are spread as if over 1.4 of the ${x.lines.length} lines.`)
+  })
+})
+
+// ── read from a record, and the command ──────────────────────────────────────────────────────────
+import { afterEach, beforeEach } from "bun:test"
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Store } from "../src/store/db"
+import { setShare } from "../src/compute/share"
+import { directionsFor, directionsSaid, heldForDirections, namedFor, setAside, standing } from "../src/collab/directions"
+import { standingMissing } from "../src/board/directions"
+import { kept, type Kept } from "../src/board/keep"
+
+describe("the rows of a conversation, from its record", () => {
+  let dir: string, project: string, home: string
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "roguescientist-directions-")); project = join(dir, "project"); home = join(dir, "home"); mkdirSync(project); mkdirSync(home) })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  const session = (id: string, more: Record<string, unknown> = {}) => ({ id, title: id, provider: "sim", cwd: project, origin: "roguescientist", status: "idle", createdAt: 1000, updatedAt: 2000, ...more }) as any
+  const KICK = "Kick the tilted block of the held layout and squeeze every square again until nothing moves"
+  /** A lead with two minds heard (one answer whole, one ended at its time) and two paths of one line, one of them with attempts. */
+  function record() {
+    const store = new Store(join(home, "roguescientist.db"))
+    store.saveSession(session("lead", { space: "laboratory" }))
+    const mind = (id: string, name: string, text: string, whole = true) => {
+      store.saveSession(session(id, { parentId: "lead", title: `↳ ${name} · What has not been looked at` }))
+      store.saveItems(id, [{ seq: 1, item: { kind: "assistant", id: `${id}-a`, ts: 1, text } as any }])
+      if (whole) store.logEvent({ sessionId: id, type: "turn.completed", source: "agent", summary: "done" })
+    }
+    mind("m1", "fresh-mind-claude", "Let it settle.\n\nDirection: Jamming under slow compression (granular physics): shake a loose packing down.")
+    mind("m2", "fresh-mind-grok", "Direction: Slow jamming compression (physics): compress slowly.\nDirection: Exact window encoding (integer programming): solve one window exactly.")
+    mind("m3", "fresh-mind-gemini", "Direction: Learned placement policy (reinforcement learning): train", false)
+    const path = (id: string, name: string, task: string, from?: string) => {
+      store.saveSession(session(id, { parentId: "lead", title: `↳ ${name} · ${task.slice(0, 30)}`, status: "done" }))
+      store.saveItems(id, [{ seq: 1, item: { kind: "user", id: `${id}-u`, ts: 1, source: "collab", text: `You are on a research path.\n\nTask:\n${task}` } as any }])
+      setShare(store, id, { lead: "lead", path: name, machines: [{ id: "local" }], at: 1500, ...(from ? { from } : {}) })
+    }
+    path("p1", "kick-a", KICK + " for the counts near a square number")
+    path("p2", "bound", "Prove a lower bound for the side of the box by a counting argument on the perimeter")
+    appendFileSync(join(project, "roguescientist-score.jsonl"), [1, 2, 3].map(i => JSON.stringify({ time: i, score: 22 - i / 100, goal: "min", name: "Full score", path: "kick-a", note: `kick ${i}: tried` })).join("\n") + "\n")
+    return { store, path }
+  }
+
+  test("while the best stands still, a path that joins the most worked line is not started, whatever the directions say", () => {
+    const { store, path } = record()
+    try {
+      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest", compute: "local:1" }
+      // every direction has its answer: nothing of them holds the request back
+      path("p3", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
+      setAside(store, "lead", "window encoding", "no exact solver is installed here", 9)
+      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+      // a goal is kept, and the best of the file (21.97, row 3) has attempts after it that were no better
+      kept.set("lead", { since: 0, until: Infinity, asked: 0, still: 0 } as unknown as Kept)
+      appendFileSync(join(project, "roguescientist-score.jsonl"), [4, 5].map(i => JSON.stringify({ time: 1_800_000_000 + i * 60, score: 21.99, path: "kick-a", note: `kick ${i}: tried` })).join("\n") + "\n")
+      // nothing was said of a plateau yet: nothing is held
+      expect(standing(store, "lead", project)).toBeUndefined()
+      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+      // the plateau was said of this best: the request is not started, and what comes back says the record
+      store.set("stood:said:lead", { best: 21.97, ms: 3_600_000, at: 1 })
+      expect(standing(store, "lead", project)).toMatchObject({ best: "21.97", tries: 2, moved: false })
+      const held = heldForDirections(store, "lead", project, [more])
+      expect(held).toHaveLength(1)
+      expect(held[0]).toStartWith("a real gain of the best score, or a task of another line of work: the best score, 21.97, has stood since ")
+      expect(held[0]).toContain(', after 2 attempts, and "kick-b" joins the line of work with the most attempts (kick-a, alone so far: 5 attempts, 100% of all')
+      expect(held[0]).toEndWith('While the best stands there, a path that joins that line is not started; a path that takes up a direction with from="NAME" is')
+      expect(held[0]).not.toContain("—")
+      // a path of another line starts, and so does one that takes a direction up
+      expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
+      expect(heldForDirections(store, "lead", project, [{ path: "shake-2", task: KICK + " from a loose random packing", from: "jamming under slow compression" }])).toEqual([])
+      // a real gain ends it: the mark that was said is no longer where the best stands
+      appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: 1_800_000_900, score: 21.5, path: "kick-a", note: "kick 6: found one" }) + "\n")
+      expect(standing(store, "lead", project)).toBeUndefined()
+      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+    } finally { kept.delete("lead"); store.close() }
+  })
+  test("how alike two tasks are, with every word of each counted", () => {
+    const { distances } = require("../src/board/lines") as typeof import("../src/board/lines")
+    const tasks = [KICK + " for the counts near a square number", "Prove a lower bound for the side of the box by a counting argument on the perimeter", "Shake a loose packing down while the box shrinks", "Read the published records and list which counts have a known optimal construction"]
+    // for the picture a word only one task has is left out, and two tasks that share one word no third has are one text
+    expect(distances(tasks)[0]![3]).toBe(0)
+    // for holding work back every word counts: one word in common of a dozen is far apart
+    expect(distances(tasks, true)[0]![3]).toBeGreaterThan(0.9)
+    expect(distances([...tasks, KICK + " for the counts whose gap is widest"], true)[0]![4]).toBeLessThan(0.5)
+  })
+  test("what a request is told of a best that stands, in each of its two forms", () => {
+    expect(standingMissing(undefined, ["a"], "x")).toBe(""); expect(standingMissing({ best: "1", since: "10:00", tries: 3, moved: false }, [], "x")).toBe("")
+    expect(standingMissing({ best: "0.8427095", since: "21:14", tries: 1089, moved: true }, ["astra-independent", "sol-next"], "boosted trees: 141 attempts, 47% of all")).toBe('a real gain of the best score, or a task of another line of work: the best score has hardly moved since 21:14 and is 0.8427095, after 1,089 attempts, and "astra-independent", "sol-next" join the line of work with the most attempts (boosted trees: 141 attempts, 47% of all). While the best stands there, a path that joins that line is not started; a path that takes up a direction with from="NAME" is')
+  })
+  test("only an answer that was given whole names anything, and one direction of two minds is one row", () => {
+    const { store } = record()
+    try {
+      expect(namedFor(store, "lead").map(n => n.by)).toEqual(["fresh-mind-claude", "fresh-mind-grok", "fresh-mind-grok"])
+      expect(directionsFor(store, "lead").map(r => [r.name, r.by.length, r.taken.length])).toEqual([["Jamming under slow compression", 2, 0], ["Exact window encoding", 1, 0]])
+      expect(directionsSaid(store, "lead")).toBe('What they named is kept as rows (roguescientist directions), each under the name of the direction and not of who named it. 2 directions named by minds from outside: 0 taken by a path, 0 set aside, 2 with no answer yet. With no answer: "Jamming under slow compression"; "Exact window encoding".')
+    } finally { store.close() }
+  })
+  test("a path that joins the most worked line is held back until every row has an answer, and another kind of path is not", () => {
+    const { store, path } = record()
+    try {
+      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest", compute: "local:1" }
+      const held = heldForDirections(store, "lead", project, [more])
+      expect(held).toHaveLength(1)
+      expect(held[0]).toContain('"kick-b" joins the line of work with the most attempts (kick-a, alone so far: 3 attempts, 100% of all')
+      expect(held[0]).toContain("Jamming under slow compression; Exact window encoding")
+      // work of another kind is not held back, and neither is a path that takes a direction up
+      expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
+      expect(heldForDirections(store, "lead", project, [{ path: "shake", task: KICK + " from a loose random packing", from: "jamming under slow compression" }])).toEqual([])
+      // a request answers a row itself, and what it leaves open still holds its other path back
+      expect(heldForDirections(store, "lead", project, [more, { path: "shake", task: "Shake a loose packing down", from: "Jamming under slow compression" }])[0]).toContain("the direction minds from outside named that no path has taken up and none has set aside (Exact window encoding)")
+      // a direction nobody named is said
+      expect(heldForDirections(store, "lead", project, [{ path: "x", task: "anything", from: "quantum annealing" }])[0]).toBe('the name of a direction in from="...": "quantum annealing" names no row. A row has the name of the direction, not of who named it: "Jamming under slow compression"; "Exact window encoding" (roguescientist directions)')
+      // the name of who named it is no name of a row: what a lead wrote in a live run
+      expect(heldForDirections(store, "lead", project, [{ path: "x", task: "anything", from: "fresh-mind-claude" }, { path: "y", task: "another", from: "Grok" }])[0]).toStartWith('the name of a direction in from="...": "fresh-mind-claude", "Grok" name no row.')
+      // once one is taken up by a path that started and the other set aside, nothing is held
+      path("p3", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
+      expect(setAside(store, "lead", "window encoding", "no exact solver is installed here", 9)?.aside).toEqual({ why: "no exact solver is installed here", at: 9 })
+      expect(setAside(store, "lead", "nothing like it", "x")).toBeUndefined()
+      expect(directionsFor(store, "lead").map(r => [r.name, r.taken, r.aside?.why])).toEqual([["Jamming under slow compression", ["shake"], undefined], ["Exact window encoding", [], "no exact solver is installed here"]])
+      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+    } finally { store.close() }
+  })
+  test("roguescientist directions lists the rows for the one that leads, and only it sets one aside", async () => {
+    record().store.close()
+    const roguescientist = async (as: string, ...args: string[]) => {
+      const cli = Bun.spawn([join(import.meta.dir, "..", "bin", "roguescientist"), "directions", ...args], { cwd: project, env: { ...process.env, ROGUESCIENTIST_HOME: home, ROGUESCIENTIST_SESSION_ID: as }, stdout: "pipe", stderr: "pipe" })
+      const [out, err, exit] = await Promise.all([new Response(cli.stdout).text(), new Response(cli.stderr).text(), cli.exited])
+      return { out, err, exit }
+    }
+    const listed = await roguescientist("lead")
+    expect(listed.exit).toBe(0)
+    expect(listed.out).toContain("2 directions named by minds from outside: 0 taken by a path, 0 set aside, 2 with no answer yet.")
+    expect(listed.out).toContain("- Jamming under slow compression (granular physics): named by 2 minds · no answer yet")
+    expect((await roguescientist("p1", "aside", "Exact window encoding", "not now")).err).toContain("Only the conversation that leads sets a direction aside.")
+    expect((await roguescientist("lead", "aside", "Exact window encoding")).exit).toBe(2)
+    expect((await roguescientist("lead", "aside", "tea leaves", "no")).exit).toBe(1)
+    const aside = await roguescientist("lead", "aside", "Exact window encoding", "no exact solver is installed here")
+    expect(aside.out.trim()).toBe("Exact window encoding (integer programming): named by 1 mind · set aside: no exact solver is installed here")
+    expect(JSON.parse((await roguescientist("lead", "--json")).out).directions[1].aside.why).toBe("no exact solver is installed here")
+    // the one that leads looked at one itself: said with what it showed, by the one that leads only, and it is an answer
+    expect((await roguescientist("p1", "done", "Jamming under slow compression", "tried")).err).toContain("Only the conversation that leads answers a direction.")
+    expect((await roguescientist("lead", "done", "Jamming under slow compression")).exit).toBe(2)
+    const done = await roguescientist("lead", "done", "Jamming under slow compression", "ran it on 200 packings: no denser one")
+    expect(done.out.trim()).toBe("Jamming under slow compression (granular physics): named by 2 minds · looked at by the one that leads: ran it on 200 packings: no denser one")
+    expect((await roguescientist("lead")).out).toContain("2 directions named by minds from outside: 0 taken by a path, 1 looked at by the one that leads, 1 set aside, 0 with no answer yet.")
+  })
+})

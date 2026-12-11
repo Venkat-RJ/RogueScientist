@@ -1,0 +1,34 @@
+#!/bin/sh
+# Rogue Scientist launcher. Resolves symlinks so it works when linked into PATH.
+# It says the name it was called by: a link to it under another name answers as that name.
+ME="$(basename "$0")"
+SELF="$0"
+while [ -L "$SELF" ]; do
+  TARGET="$(readlink "$SELF")"
+  case "$TARGET" in /*) SELF="$TARGET" ;; *) SELF="$(dirname "$SELF")/$TARGET" ;; esac
+done
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+if ! command -v bun >/dev/null 2>&1; then
+  echo "$ME needs Bun (https://bun.sh). Install it, then run $ME again." >&2
+  exit 127
+fi
+# Bun configures itself from the directory it is started in: the .env files, bunfig.toml (with its preload
+# scripts) and tsconfig.json found there all apply to the program it runs. That directory must be Rogue Scientist's
+# own and never the project being worked on, which may be a fresh clone. So Bun is started here, and
+# src/main.tsx steps into the directory it was called from before it does anything else.
+ROGUESCIENTIST_LAUNCH_CWD="$(pwd -P 2>/dev/null)"
+if [ -z "$ROGUESCIENTIST_LAUNCH_CWD" ]; then
+  echo "$ME cannot tell which directory it was started in (it may have been removed). Change to a directory that exists and run $ME again." >&2
+  exit 1
+fi
+export ROGUESCIENTIST_LAUNCH_CWD
+# A run started under nohup is meant to outlive its terminal: a hangup is then already being ignored, and Rogue Scientist
+# has to leave it so. Bun cannot ask whether a signal is ignored, but a shell shows it: a signal that is ignored
+# when a shell starts cannot be trapped there, so the trap in this child shell only runs when HUP was not ignored.
+unset ROGUESCIENTIST_HUP_IGNORED
+/bin/sh -c 'trap "exit 3" HUP; kill -HUP $$; exit 4' >/dev/null 2>&1
+if [ $? -eq 4 ]; then ROGUESCIENTIST_HUP_IGNORED=1; export ROGUESCIENTIST_HUP_IGNORED; fi
+cd "$ROOT" || exit 1
+# Rogue Scientist needs neither an .env file nor a bunfig.toml to run, so none is read at all. The bunfig.toml
+# beside this folder configures the tests only.
+exec bun --no-env-file --config=/dev/null "$ROOT/src/main.tsx" "$@"

@@ -1,0 +1,72 @@
+# Collaboration example: merge these keys into ~/.roguescientist/config.yaml.
+#
+# agents     named roles: which runtime plays them and with what instructions
+# workflows  ordered steps. Each step sends one prompt to one role.
+#
+# Template variables in `task`:
+#   {{input}}                what you typed when starting the run
+#   {{steps.<id>.output}}    the final answer of an earlier step
+#   {{diff}}                 git diff of the working directory at that moment
+# Nothing else is shared between agents. `share: [diff]` appends the diff.
+
+agents:
+  builder:
+    runtime: openai
+    instructions: Make the smallest change that satisfies the request. Run the tests.
+  critic:
+    runtime: anthropic
+    permission_mode: read-only        # the reviewer cannot edit or run commands
+    instructions: Review strictly. Read the files; do not trust summaries.
+  local:
+    runtime: ollama                   # an endpoint id from `endpoints`
+    model: qwen2.5-coder:14b
+
+workflows:
+  # One implements, one reviews. Feedback returns to the builder until the
+  # critic's final line is APPROVED, at most limits.max_review_rounds times.
+  # If approval never comes the run ends as "blocked", not as success.
+  build-and-review:
+    description: Rogue Scientist implements with OpenAI and reviews with Anthropic
+    isolation: shared                 # or worktree: one git worktree per writing agent
+    steps:
+      - id: implement
+        agent: builder
+        task: "{{input}}"
+      - id: review
+        agent: critic
+        task: |
+          Independently review the change for this request:
+          {{input}}
+
+          Implementer's summary:
+          {{steps.implement.output}}
+
+          Write APPROVED alone on the final line, or give CHANGES_REQUESTED and a numbered list.
+        share: [diff]
+        until: APPROVED
+        revise: implement
+
+  # Two agents answer separately at the same time; a third step compares.
+  second-opinion:
+    description: Two independent answers, then a comparison
+    steps:
+      - { id: a, agent: builder, parallel: both, task: "{{input}}" }
+      - { id: b, agent: critic, parallel: both, task: "{{input}}" }
+      - id: compare
+        agent: critic
+        task: |
+          Two agents answered the same question. Say where they agree, where
+          they differ, and which answer you would act on.
+
+          A: {{steps.a.output}}
+
+          B: {{steps.b.output}}
+
+  # Plain handoff with a local model doing the cheap first pass.
+  draft-then-polish:
+    isolation: worktree
+    peer_messages: true               # agents may send <roguescientist-message to="role"> notes
+    limits: { max_messages: 4, max_run_minutes: 20 }
+    steps:
+      - { id: draft, agent: local, task: "{{input}}" }
+      - { id: polish, agent: builder, task: "Improve this draft and finish the work:\n\n{{steps.draft.output}}" }

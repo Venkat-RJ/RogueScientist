@@ -1,0 +1,157 @@
+# For an agent picking this up
+
+You are about to work on Rogue Scientist. This page is what you need before
+your first change: what to read, the rules, how to run and check things,
+and where the code is. It is written for any agent (Claude Code, Codex,
+another) and for a person.
+
+If the code and this page disagree, the code is right; fix the page in the
+same change.
+
+If a folder `internal/` is here, read `internal/README.md` first. It is the
+maintainers' own record and is not part of this repository.
+
+## Read in this order
+
+1. [docs/product.md](docs/product.md): what Rogue Scientist is, for whom, and
+   how to tell whether it works. Ten minutes.
+2. [CONTRIBUTING.md](CONTRIBUTING.md): what a change has to keep.
+3. [docs/research.md](docs/research.md): how a research run goes, command by
+   command.
+4. [docs/architecture.md](docs/architecture.md): how the code fits together.
+5. [docs/known-issues.md](docs/known-issues.md): what is not good enough and
+   what has never been seen in a real run.
+6. [docs/testing.md](docs/testing.md): the test files and the record of
+   live checks.
+
+## Rules
+
+**The person's computer and accounts**
+
+- The real `~/.roguescientist`, `~/.claude`, `~/.codex`, `~/.local/share/opencode` and
+  `~/.gemini/antigravity` are read only. Report counts and shapes, never
+  content. Never rewrite another agent's session files. Never extract
+  tokens.
+- Work in a throwaway home (`ROGUESCIENTIST_HOME=...`), as the tests and tools do.
+- No new accounts, no purchases, no paid API use that was not agreed.
+  Agents inside Rogue Scientist use free compute only.
+- Never stop processes by name (`pkill`, `killall`). Stop only what you
+  started, by its id. The person may run their own Rogue Scientist and agents
+  on the same computer.
+- Commit and push only when asked.
+
+**The product**
+
+- Rogue Scientist is the tool, the lead is the AI. Rogue Scientist states
+  facts, returns results and refuses what is out of order. It gives no
+  advice.
+- No count, cap or default duration that ends an agent's work. The one
+  exception: every research path has an hour, and Rogue Scientist ends it
+  then.
+- Nothing hardcoded that the model should decide from live facts: how many
+  paths, which model, which machine.
+- A score someone else has reached is not the goal. A goal names a number
+  only when the person says to stop there.
+- A redesign of a pane is shown as a mockup first and built after a yes.
+
+**The words**
+
+- No em dash anywhere in interface text or documents. Use a colon, a comma
+  or two sentences.
+- Fixed vocabulary in the interface: "Inbox", "conversations", "activity
+  log", "agent", "Remove". `Ctrl+G` is the "menu", `Ctrl+P` is "commands".
+  "Sub agents" and "research paths", not "helpers", on the screen.
+- Plain sentences. A row says what a thing is and how it stands.
+
+## How to run it
+
+```sh
+bun install
+bin/roguescientist                       # the real program, on the real home
+```
+
+Where `roguescientist` on the PATH links into a checkout, a command an agent runs
+inside a live run (`roguescientist ideas`, `roguescientist compute ...`) uses the source as it is
+at that moment. A change to the command line is live at once. A change to
+the interface or the session code needs the window restarted.
+
+Without touching anything real:
+
+```sh
+ROGUESCIENTIST_HOME=/tmp/roguescientist/.home ROGUESCIENTIST_PROVIDERS=sim ROGUESCIENTIST_DISCOVERY=off bin/roguescientist
+```
+
+The simulated agent answers by keyword: `delegate @codex#amber "slow ..."`
+asks for a research path, `slow` takes time, `fail` fails. See
+"Helpers for writing tests" in [docs/testing.md](docs/testing.md).
+
+## How to check a change
+
+In this order, and stop at the first that fails.
+
+| Step | Command | Time |
+|---|---|---|
+| Types | `bun run check` | seconds |
+| The test file beside the change | `bun test tests/NAME.test.ts` | seconds |
+| The screen, simulated | `bun tools/sim-live.ts` (the Sub agents tree with real local jobs), `bun tools/sim-lines.ts` (the Analytics page), or a script for `tools/shot.ts` | a minute |
+| A real agent on a real task | see below | minutes |
+| Everything | `bun test` | 7 to 10 minutes |
+
+- While building, run the type check and the test file beside the change.
+  Run the full suite once before a commit.
+- Do not edit `src/` while the end-to-end tests or captures run: each starts
+  the program from `src/` and would start whatever is half saved.
+- Look at the screen at every size you changed. Read the capture; do not
+  trust that it rendered.
+- **A new ability is done when a real agent has used it in a real run**, not
+  when its tests pass. Stop the run once what it shows about Rogue Scientist
+  is in hand: the score of the study is not the point.
+
+### A real run
+
+A real run is watched in a visible Ghostty window (pictures need Ghostty),
+in a fresh directory with a fresh `ROGUESCIENTIST_HOME`. The person answers any
+sign-in prompt in that window themselves. Without a window to watch,
+`tools/shot.ts` drives the program in a pseudo-terminal from a list of
+steps.
+
+A run is restarted on the same home and project folder with
+`ROGUESCIENTIST_STARTUP=restore`, never from fresh.
+
+What to read from a run, beyond the screen: the run database under the
+fresh home (`roguescientist.db`), the project's `roguescientist-score.jsonl`, and `.roguescientist-compute/`
+for the jobs.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| `src/main.tsx`, `src/cli.ts` | The program's two doors: the interface, and the `roguescientist ...` commands agents and people run |
+| `src/boot.ts` | Wires the parts: session engine, compute, what Rogue Scientist says to the lead and when |
+| `src/core/` | The session engine (`lab.ts`), the one stream of events and its reducer. `awake.ts` keeps the computer awake while work runs and knows when it slept |
+| `src/providers/` | Models. `openai.ts` holds `ModelSession`, the one tool loop every agent runs in. `chatgpt.ts`, `codex-model.ts` (with `codex-thread.ts`, which keeps a conversation as one thread of Codex), `claude-model.ts`, `grok-model.ts`, `antigravity.ts`, `openrouter.ts`, `nvidia.ts`, `google.ts`, `zai.ts`, `groq.ts`, `huggingface.ts` reach each service. `compact.ts` is the summary a model writes of the oldest part of a long conversation. `sim.ts` is the simulated agent |
+| `src/collab/` | Sub agents: starting paths from a lead's request (`helpers.ts`), what a path reported (`reports.ts`), what is left unused (`left.ts`), ideas (`ideas.ts`) |
+| `src/board/` | The record and what follows from it: the order of research (`order.ts`), keeping a goal (`keep.ts`), what a reply claims (`claims.ts`), the lines of work (`lines.ts`), the score file |
+| `src/compute/` | Jobs: the service, this computer, Kaggle, Colab, Hugging Face, shares (`share.ts`), the `roguescientist compute` commands (`cli.ts`) |
+| `src/research/` | Evidence, releases and checks for a competition result |
+| `src/discovery/` | Finds the agents signed in on the computer and their histories. Read only |
+| `src/store/` | The database and file paths |
+| `src/ui/` | Panes. `analytics-pane.tsx` is the Analytics page. `src/ui/kit/` holds the drawing logic as plain functions with tests: `board.ts`, `paths-tree.ts`, `attempts.ts`, `chart.tsx`, `welcome-art.ts` (the scientist and the name of the welcome screen). `home-pane.tsx` is the welcome screen, sized by `welcomeStage` and `welcomeShape` in `status-text.ts` |
+| `tests/` | One file per part; `fixture-home.ts` and `helpers.ts` build throwaway homes |
+| `tools/` | `shot.ts` and `shots.ts` (captures), `sim-live.ts`, `sim-lines.ts` (the Analytics page), `gallery.tsx`, `samples.ts`, `package-macos.sh` with `macos/` (the Mac app) |
+| `bench/` | Running benchmark tasks through Rogue Scientist |
+| `docs/images/` | The pictures the README shows. `bun tools/shots.ts` writes captures of every screen at four sizes to `screenshots/`, which git ignores: take them to look at a change |
+
+The README is the quickstart. Use the [workspace guide](docs/workspace.md)
+for keys and panes, the [compute guide](docs/compute.md) for running jobs,
+and [testing](docs/testing.md) for check results and packaging.
+
+How to find the place for a change:
+
+- Something an agent is told, or a command's answer: `src/cli.ts`,
+  `src/compute/cli.ts`, `src/collab/`, `src/board/keep.ts`.
+- Something refused out of order: `src/board/order.ts`,
+  `src/compute/share.ts`, `src/compute/before-job.ts`.
+- Something on the screen: the pane in `src/ui/`, its logic in
+  `src/ui/kit/`. Put what can be computed in `kit/` and test it there.
+- Something about one model service: its file in `src/providers/`.

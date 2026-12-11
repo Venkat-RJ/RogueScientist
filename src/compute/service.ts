@@ -1,0 +1,446 @@
+import { createHash, randomUUID } from "node:crypto"
+import {
+  closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, writeFileSync,
+} from "node:fs"
+import { join } from "node:path"
+import { rogueScientistHome } from "../store/paths"
+import { trialDecision } from "./trial"
+import { programMissing, scriptNotSent } from "./before-job"
+import { failureReason } from "./reason"
+import { HF_INPUT_BYTES, hfCredits, hfHardware, hfQuote } from "./hf"
+import { providers } from "./providers"
+import { KAGGLE_INPUT_BYTES } from "./kaggle"
+import { atomically, childPath, entries, failure, forgetSeen, readState, requestStop, seenState, spawnWorker, stateId, workerAlive, writeState } from "./state"
+import type { HfApproval, ComputeArtifact, ComputeJob, ComputeRequest, ComputeResource, ComputeRuntime } from "./types"
+
+const newId = (kind: string) => `${kind}-${randomUUID().replaceAll("-", "").slice(0, 16)}`
+const activeJob = (job: ComputeJob) => job.status === "queued" || job.status === "running"
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
+/**
+ * A submission that names itself (--operation-id) is one job, however often it is sent. An agent that did not get
+ * the reply to a submission sent it again, and the job ran twice. The id of the job comes from the name, so the
+ * second submission finds the first; a digest of what was asked tells a retry from another job under the same name.
+ * The name counts within one project and one Rogue Scientist home: another home that uses it for the same directory gets a
+ * job of its own, so that the two never write into one output directory.
+ */
+function operationFor(root: string, spec: ComputeRequest, flavor?: string, image?: string) {
+  if (spec.operationId === undefined) return undefined
+  if (typeof spec.operationId !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(spec.operationId)) throw new Error("An operation id is made of letters, digits, dots, colons, underscores and hyphens, and begins with a letter or a digit. Nothing was started.")
+  const project = realpathSync(spec.project)
+  const scopeFile = join(root, "operation-scope.json")
+  const scope = readState<string>(scopeFile) ?? atomically(root, () => {
+    const now = readState<string>(scopeFile)
+    if (now) return now
+    const made = randomUUID()
+    writeState(scopeFile, made)
+    return made
+  })
+  const id = "job-" + sha256(JSON.stringify([scope, project, spec.operationId])).slice(0, 16)
+  const asked = { ...spec, sessionId: process.env.ROGUESCIENTIST_SESSION_ID, project, flavor, image }
+  // the same request written with its fields in another order is the same request
+  const digest = sha256(JSON.stringify(asked, (_key, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value))
+  return { id, digest, key: spec.operationId, project }
+}
+const liveLease = (runtime: ComputeRuntime) => !["released", "failed"].includes(runtime.status)
+const changedNewest = <T extends { createdAt: number }>(rows: T[]) => rows.sort((a, b) => b.createdAt - a.createdAt)
+
+export function expiration(minutes: number): number {
+  if (!Number.isFinite(minutes) || minutes <= 0 || !Number.isSafeInteger(Math.ceil(minutes * 60_000) + Date.now())) {
+    throw new Error("Enter a positive, finite number of minutes.")
+  }
+  return Date.now() + Math.ceil(minutes * 60_000)
+}
+
+/** File records are shared by the UI, the agent CLI, and workers that outlive either one. */
+/** Dollars as a person reads them: cents, and more places for less than a cent. */
+export const money = (n: number) => (n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2))
+
+/** The bytes of a file, or of every file under a directory. Nothing for what is not there: the worker says that itself. */
+function bytesUnder(path: string): number {
+  try {
+    const st = lstatSync(path)
+    if (st.isFile()) return st.size
+    if (!st.isDirectory()) return 0
+    return readdirSync(path).reduce((sum, name) => sum + bytesUnder(join(path, name)), 0)
+  } catch { return 0 }
+}
+
+export class ComputeService {
+  constructor(readonly root = join(rogueScientistHome(), "compute")) {}
+
+  /** The job an earlier submission under this name made, for a retry that named no machine: it goes where the first one went. */
+  priorOperation(project: string, key: string | undefined): ComputeJob | undefined {
+    if (!key) return undefined
+    const op = operationFor(this.root, { operationId: key, project, runtimeId: "auto", argv: [] })!
+    const stored = this.record<ComputeJob>("jobs", op.id)
+    return stored?.operationId === key && stored.project === op.project ? stored : undefined
+  }
+  /** The job a submission under this name already made, when it asked for the same thing; refused when it asked for something else. */
+  private existingOperation(op: ReturnType<typeof operationFor>): ComputeJob | undefined {
+    if (!op) return undefined
+    const stored = this.record<ComputeJob>("jobs", op.id)
+    if (!stored) return undefined
+    if (stored.operationId !== op.key || stored.requestDigest !== op.digest || stored.project !== op.project)
+      throw new Error(`The operation id "${op.key}" already names another job of this project (${stored.id}), which asked for something else. Give a new job a new id. Nothing was started.`)
+    return this.job(stored.id)
+  }
+  private directory(kind: "jobs" | "runtimes", id: string) { return join(this.root, kind, stateId(id)) }
+  private record<T>(kind: "jobs" | "runtimes", id: string) { return readState<T>(join(this.directory(kind, id), "record.json")) }
+  private alive(kind: "jobs" | "runtimes", id: string) { return workerAlive(join(this.directory(kind, id), "worker.json")) }
+
+  async discover(cwd: string, only?: string): Promise<ComputeResource[]> {
+    if (process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1") {
+      if (only && only !== "local") throw new Error("This run is restricted to the local CPU.")
+      only = "local"
+    }
+    if (only && !providers.has(only)) throw new Error("Unknown compute provider: " + only)
+    const found = await this.look(cwd, only)
+    // every machine as it was last found, kept for a command that has no time to ask the network (lastDiscovered)
+    if (!only || process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1") { try { mkdirSync(this.root, { recursive: true }); writeFileSync(join(this.root, "resources.json"), JSON.stringify({ at: Date.now(), resources: found })) } catch { /* found all the same */ } }
+    return found
+  }
+
+  /**
+   * The machines as they were last found, when that was within `withinMs`: a command an agent runs many times a turn
+   * (submit, wait) says which machines stand idle, and asking each service again would add seconds to every one.
+   * The app looks every half minute while it is open, so what is kept is that fresh.
+   */
+  lastDiscovered(withinMs = 10 * 60_000): ComputeResource[] | undefined {
+    try {
+      const kept = JSON.parse(readFileSync(join(this.root, "resources.json"), "utf8")) as { at: number; resources: ComputeResource[] }
+      return Date.now() - kept.at <= withinMs && Array.isArray(kept.resources) ? kept.resources : undefined
+    } catch { return undefined }
+  }
+
+  private look(cwd: string, only?: string): Promise<ComputeResource[]> {
+    return Promise.all([...providers.values()].filter(provider => !only || provider.id === only).map(async provider => {
+      try { return await provider.discover(cwd) }
+      catch (error) { return { id: provider.id, label: provider.id === "colab" ? "Google Colab" : provider.id === "kaggle" ? "Kaggle notebooks" : provider.id === "hf" ? "Hugging Face Jobs" : "Local machine", status: "unavailable", message: failure(error) } }
+    }))
+  }
+
+  async connect(): Promise<void> {
+    const provider = providers.get("colab")
+    if (!provider?.connect) throw new Error("Google Colab connection is unavailable.")
+    await provider.connect()
+  }
+
+  job(id: string): ComputeJob {
+    const stored = this.record<ComputeJob>("jobs", id)
+    if (!stored) throw new Error(`No compute job named ${id}.`)
+    return this.jobAsItStands(id, stored)
+  }
+  /** A job's record with what only a look at its worker can say: one that should be running and has no worker lost it. */
+  private jobAsItStands(id: string, stored: ComputeJob): ComputeJob {
+    if (activeJob(stored) && !this.alive("jobs", id)) {
+      return { ...stored, status: "disconnected", error: "The compute worker exited without a confirmed job result. Use Recover to check the job." }
+    }
+    return stored
+  }
+
+  runtime(id: string): ComputeRuntime {
+    const stored = this.record<ComputeRuntime>("runtimes", id)
+    if (!stored) throw new Error(`No compute lease named ${id}.`)
+    return this.runtimeAsItStands(id, stored)
+  }
+  private runtimeAsItStands(id: string, stored: ComputeRuntime): ComputeRuntime {
+    if (liveLease(stored) && !this.alive("runtimes", id)) {
+      return { ...stored, status: "disconnected", error: "The lease worker exited. Recover or release the runtime to resume cleanup." }
+    }
+    if (stored.status === "ready" && Date.now() >= stored.deadlineAt) return { ...stored, status: "releasing" }
+    return stored
+  }
+
+  /**
+   * Every record of a kind, each read from disk only when its file changed since the last list (seenState): the panes
+   * list the jobs every second, and a long run holds hundreds. Each row handed out is a copy of its own.
+   */
+  private listed<T extends { createdAt: number }>(kind: "jobs" | "runtimes", standing: (id: string, stored: T) => T, wanted: (stored: T) => boolean = () => true): T[] {
+    const folder = join(this.root, kind), still = new Set<string>(), rows: T[] = []
+    for (const id of entries(folder)) {
+      const file = join(this.directory(kind, id), "record.json"), stored = seenState<T>(file)
+      if (!stored) continue
+      still.add(file)
+      if (wanted(stored)) rows.push({ ...standing(id, stored) })
+    }
+    forgetSeen(folder, still)
+    return changedNewest(rows)
+  }
+
+  listJobs(project?: string): ComputeJob[] {
+    const cwd = project ? realpathSync(project) : undefined
+    return this.listed<ComputeJob>("jobs", (id, stored) => this.jobAsItStands(id, stored), job => !cwd || job.project === cwd)
+  }
+
+  listRuntimes(): ComputeRuntime[] {
+    return this.listed<ComputeRuntime>("runtimes", (id, stored) => this.runtimeAsItStands(id, stored))
+  }
+
+  /** Called by the user confirmation in Laboratory. The agent CLI only uses already approved leases. */
+  async allocate(accelerator: string, minutes: number, maxUnits?: number): Promise<ComputeRuntime> {
+    if (process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1") throw new Error("This run is restricted to the local CPU.")
+    if (maxUnits !== undefined) throw new Error("Colab cannot enforce a compute-unit cap. No allocation was made.")
+    if (typeof accelerator !== "string" || !/^[a-z0-9][a-z0-9-]{0,29}$/i.test(accelerator)) throw new Error("Choose an accelerator shown for Colab.")
+    const id = newId("roguescientist"), directory = this.directory("runtimes", id)
+    const lease: ComputeRuntime = { id, provider: "colab", accelerator, status: "allocating", createdAt: Date.now(), deadlineAt: expiration(minutes) }
+    atomically(this.root, () => {
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      writeState(join(directory, "record.json"), lease)
+      spawnWorker(this.root, "lease", id, join(directory, "worker.json"))
+    })
+    return this.waitFor(() => this.runtime(id), value => value.status !== "allocating", Math.min(60_000, lease.deadlineAt - Date.now()))
+  }
+
+  async release(id: string): Promise<ComputeRuntime> {
+    atomically(this.root, () => {
+      const runtime = this.runtime(id)
+      if (!liveLease(runtime)) return
+      const dir = this.directory("runtimes", id)
+      requestStop(dir)
+      if (!this.alive("runtimes", id)) spawnWorker(this.root, "lease", id, join(dir, "worker.json"), true)
+    })
+    return this.waitFor(() => this.runtime(id), value => value.status === "released" || value.status === "failed", 15_000)
+  }
+
+  async submit(spec: ComputeRequest): Promise<ComputeJob> {
+    if (spec.runtimeId === "hf") throw new Error("Approve the paid job in Laboratory → Compute → Hugging Face Jobs.")
+    return this.createJob(spec)
+  }
+
+  quoteHf(flavor: string, image: string) { return hfQuote(flavor, image) }
+
+  hfMachines() { return hfHardware() }
+
+  /**
+   * What the Hugging Face jobs running now can still cost: each may run to the end of its time. The balance the
+   * provider reports (hf.ts) does not yet show that, so it is kept back from what a new job may take.
+   */
+  hfHeld(): number {
+    return this.listJobs().reduce((sum, job) => {
+      if (job.provider !== "hf" || !job.hf || !activeJob(job)) return sum
+      const most = job.hf.microUsdPerMinute / 1_000_000 * Math.max(0, ((job.deadlineAt ?? job.createdAt) - job.createdAt) / 60_000)
+      return sum + Math.max(0, most - (job.usage?.estimatedUsd ?? 0))
+    }, 0)
+  }
+
+  /** The Hugging Face credit as the provider reports it now, and what of it a new job may take. */
+  async hfCredit(): Promise<{ balance: number; held: number; left: number; billingMode?: string; parts: { type?: string; usd: number; expiresAt?: number }[] }> {
+    const credits = await hfCredits(true), held = this.hfHeld()
+    return { balance: credits.balanceUsd, held, left: Math.max(0, credits.balanceUsd - held), billingMode: credits.billingMode,
+      parts: credits.balances.map(one => ({ type: one.type, usd: one.balanceUsd, expiresAt: one.expiresAt ? Date.parse(one.expiresAt) : undefined })) }
+  }
+
+  /**
+   * A Hugging Face job an agent starts by itself. Only on an account that pays from prepaid credit: there the credit
+   * that was loaded is the most that can be spent, and inside that the agent that leads the work chooses (the
+   * person's word, 2026-12-07). On any other account the person approves each job in the Compute pane, as before.
+   * The job names the longest it may run, and what that costs at most is worked out before anything is started.
+   */
+  async submitHfOnCredit(spec: ComputeRequest, flavor: string, image: string): Promise<{ job: ComputeJob; most: number; rate: number; left: number }> {
+    if (!spec.maxMinutes || !Number.isSafeInteger(spec.maxMinutes) || spec.maxMinutes < 1) throw new Error("A Hugging Face job is paid by the minute: say the longest it may run with --minutes, as a whole number. Nothing was started.")
+    if (!flavor.trim() || !image.trim()) throw new Error("A Hugging Face job needs a machine and an image: --flavor NAME (roguescientist compute prices lists them) and --image IMAGE, for example python:3.12. Nothing was started.")
+    if (process.env.NODE_ENV === "test") throw new Error("Live Hugging Face Jobs are disabled during tests.")
+    // asked of the provider now, not remembered: what is left is the most this job may cost
+    const credit = await this.hfCredit().catch(() => undefined)
+    if (!credit) throw new Error("Hugging Face did not report the account's credit just now, so what a job may cost is not known. Nothing was started. Run it on another machine, or try again later.")
+    if (credit.billingMode !== "prepaid") throw new Error("This Hugging Face account does not pay from prepaid credit, so a job could cost more than was set aside. Nothing was started. The person starts Hugging Face jobs in Laboratory → Compute.")
+    const approval = await hfQuote(flavor.trim(), image.trim())
+    const rate = approval.microUsdPerMinute / 1_000_000, most = rate * spec.maxMinutes
+    // sent again under its name, it is the job that runs already: nothing more is set aside for it
+    const operation = operationFor(this.root, { ...spec, runtimeId: "hf" }, flavor.trim(), image.trim())
+    const before = operation && atomically(this.root, () => this.existingOperation(operation))
+    if (before) return { job: before, rate, most, left: credit.left }
+    if (most > credit.left) throw new Error(`This job could cost up to $${money(most)} (${flavor.trim()} for ${spec.maxMinutes} minutes), and about $${money(credit.left)} of the account's credit is free${credit.held ? " (the jobs running now can still cost $" + money(credit.held) + ")" : ""}. Nothing was started. A smaller machine or a shorter time fits; roguescientist compute prices lists them.`)
+    const job = await this.createJob({ ...spec, runtimeId: "hf" }, approval, operation)
+    return { job, rate, most, left: credit.left - most }
+  }
+
+  async submitApprovedHf(spec: ComputeRequest, approval: HfApproval) {
+    if (!process.stdin.isTTY || process.env.NODE_ENV === "test") throw new Error("Interactive approval is required for Hugging Face Jobs.")
+    if (spec.runtimeId !== "hf" || !spec.maxMinutes || !Number.isSafeInteger(spec.maxMinutes) || spec.maxMinutes < 1 ||
+        !approval.image?.trim() || !approval.namespace || !approval.flavor || !Number.isSafeInteger(approval.microUsdPerMinute) || approval.microUsdPerMinute < 0)
+      throw new Error("Review the hardware, image, price and whole-minute time limit.")
+    return this.createJob(spec, approval)
+  }
+
+  private async createJob(spec: ComputeRequest, hf?: HfApproval, named?: ReturnType<typeof operationFor>): Promise<ComputeJob> {
+    const { argv, runtimeId, name } = spec
+    if (process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1" && runtimeId !== "local") throw new Error("This run is restricted to the local CPU.")
+    if (!Array.isArray(argv) || argv.length === 0 || !argv[0] || argv.some(word => typeof word !== "string" || word.includes("\0"))) {
+      throw new Error("Provide an executable and its arguments.")
+    }
+    if (name !== undefined && (typeof name !== "string" || !name.trim())) throw new Error("Give this job a non-empty name.")
+    const project = realpathSync(spec.project)
+    // A submission sent again under its name is the job it already made, whatever has changed in the project since.
+    const operation = named ?? operationFor(this.root, spec, hf?.flavor, hf?.image)
+    if (operation) { const before = atomically(this.root, () => this.existingOperation(operation)); if (before) return before }
+    if (!lstatSync(project).isDirectory()) throw new Error("The project must be a directory.")
+    if ((spec.inputs !== undefined && !Array.isArray(spec.inputs)) || (spec.outputs !== undefined && !Array.isArray(spec.outputs))) {
+      throw new Error("Inputs and outputs must be lists of paths.")
+    }
+    const inputs = [...new Set((spec.inputs ?? []).map(childPath))], outputs = [...new Set((spec.outputs ?? []).map(childPath))]
+    // Kaggle takes only so much with a job. Said here, before anything is started: in a live run a job with a 33 MB
+    // file was taken, failed a second later, and its agent had by then told the person that it was queued on Kaggle
+    // (2026-12-07). Since then larger files go as a private dataset (kaggle-job.py), and the limit is that one's. A job
+    // on Hugging Face takes its files through a private repository of the account (hf-job.py), with a limit of its own.
+    // What is known to fail before it starts is said now, and no job is made of it (before-job.ts).
+    if (runtimeId === "local") {
+      const missing = programMissing(argv[0]!, project, inputs.length > 0)
+      if (missing) throw new Error(`${missing} Nothing was started.`)
+    } else {
+      const left = scriptNotSent(argv, project, inputs)
+      const there = runtimeId === "kaggle" ? "Kaggle" : hf ? "Hugging Face" : "that machine"
+      if (left) throw new Error(`"${left}" is a file of this project, and ${there} has only the files a job names as inputs: add --input ${left}, and one for each other file the job reads. Nothing was started.`)
+    }
+    const most = runtimeId === "kaggle" ? KAGGLE_INPUT_BYTES : hf ? HF_INPUT_BYTES : undefined
+    if (most !== undefined) {
+      const there = runtimeId === "kaggle" ? "Kaggle" : "Hugging Face"
+      const sizes = inputs.map(input => ({ input, bytes: bytesUnder(join(project, input)) })).sort((a, b) => b.bytes - a.bytes)
+      const total = sizes.reduce((sum, one) => sum + one.bytes, 0), mb = (n: number) => (n / 1024 / 1024).toFixed(n < 1024 * 1024 * 10 ? 1 : 0) + " MB"
+      if (total > most) throw new Error(`${there} takes at most ${mb(most)} of input files with a job here, and these are ${mb(total)} (the largest: ${sizes.slice(0, 2).map(one => `${one.input} ${mb(one.bytes)}`).join(", ")}). Nothing was started. Send only what the job reads, or run it on this machine.`)
+    }
+    let decision: ComputeJob["decision"]
+    if (spec.trial) {
+      const provider = providers.has(runtimeId) ? runtimeId : this.runtime(runtimeId).provider
+      const [machine] = await this.discover(project, provider)
+      // The first job of a piece of work is its baseline and has none to name: one was sent with "baseline": null
+      // and heard only "Invalid compute ID." (a live run, 2026-12-07).
+      if (typeof spec.trial.baseline !== "string" || !spec.trial.baseline.trim()) throw new Error('A decision file names the completed baseline job its attempt is compared with ("baseline": "job-..."), and this one names none. The baseline run itself has no decision file: start it without --decision. Nothing was started.')
+      decision = trialDecision(spec.trial, project, this.job(spec.trial.baseline), machine!)
+    }
+    const requestedEnd = spec.maxMinutes === undefined ? undefined : expiration(spec.maxMinutes)
+    // Data that Kaggle holds already (a competition's own files, a dataset) is attached there, not sent from here:
+    // the person's point, 2026-12-07: a Kaggle competition has its data in Kaggle's environment already.
+    const competitions = [...new Set(spec.kaggle?.competitions ?? [])], datasets = [...new Set(spec.kaggle?.datasets ?? [])]
+    if (competitions.length || datasets.length) {
+      if (runtimeId !== "kaggle") throw new Error("--competition and --dataset attach data that is on Kaggle, so they go with --runtime kaggle. Nothing was started.")
+      const wrong = competitions.find(name => !/^[a-z0-9][a-z0-9-]{1,99}$/.test(name)) ?? datasets.find(name => !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name))
+      if (wrong) throw new Error(`"${wrong}" is not a name Kaggle uses: a competition is its short name from its address (kaggle.com/competitions/NAME), a dataset is OWNER/NAME. Nothing was started.`)
+    }
+    const kaggle = competitions.length || datasets.length ? { kaggle: { ...(competitions.length ? { competitions } : {}), ...(datasets.length ? { datasets } : {}) } } : {}
+    return atomically(this.root, () => {
+      const runtime = runtimeId === "local" || runtimeId === "kaggle" || hf ? undefined : this.runtime(runtimeId)
+      if (runtime && (runtime.status !== "ready" || runtime.deadlineAt <= Date.now() ||
+          existsSync(join(this.directory("runtimes", runtime.id), "stop")))) {
+        throw new Error("That runtime lease is unavailable or has expired.")
+      }
+      if (runtime && this.listJobs().some(job => job.runtimeId === runtimeId && (activeJob(job) || job.status === "disconnected"))) {
+        throw new Error("This runtime already has a job. Wait for it to finish or stop and recover it first.")
+      }
+      // two submissions under one name that arrive together: the second finds the first here
+      const before = this.existingOperation(operation)
+      if (before) return before
+      const id = operation?.id ?? newId("job"), directory = this.directory("jobs", id)
+      const results = join(project, ".roguescientist-compute")
+      mkdirSync(results, { recursive: true, mode: 0o700 })
+      if (realpathSync(results) !== results) throw new Error("The project compute output directory must not be a symlink.")
+      const outputDir = join(results, id)
+      if (operation && existsSync(outputDir)) {
+        // a submission that was cut off before its record was written left an empty directory: that one is taken up, and no other
+        if (realpathSync(outputDir) !== outputDir || !lstatSync(outputDir).isDirectory() || readdirSync(outputDir).length) throw new Error(`The directory of this operation id (${outputDir}) holds files and no job is on record for it. Look at it before starting the job again. Nothing was started.`)
+      } else mkdirSync(outputDir, { mode: 0o700 })
+      const job: ComputeJob = {
+        id, sessionId: process.env.ROGUESCIENTIST_SESSION_ID, ...(decision ? {decision} : {}), ...(hf ? {hf} : {}), ...(spec.needs === "gpu" ? { needs: "gpu" as const } : {}), ...kaggle, provider: runtime?.provider ?? runtimeId, runtimeId, project, name: name?.trim() || argv[0]!,
+        ...(operation ? { operationId: operation.key, requestDigest: operation.digest } : {}),
+        ...(spec.batch ? { batch: spec.batch } : {}),
+        argv, inputs, outputs, status: "queued", createdAt: Date.now(),
+        deadlineAt: runtime ? Math.min(runtime.deadlineAt, requestedEnd ?? Infinity) : requestedEnd ?? (runtimeId === "kaggle" ? expiration(10) : undefined),
+        outputDir, metricsPath: join(outputDir, "metrics.jsonl"), logPath: join(outputDir, "run.log"),
+      }
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      writeState(join(directory, "record.json"), job)
+      spawnWorker(this.root, "job", id, join(directory, "worker.json"))
+      return job
+    })
+  }
+
+  async stop(id: string): Promise<ComputeJob> {
+    atomically(this.root, () => {
+      const job = this.job(id)
+      if (!activeJob(job) && job.status !== "disconnected") return
+      const dir = this.directory("jobs", id)
+      requestStop(dir)
+      if (!this.alive("jobs", id)) spawnWorker(this.root, "job", id, join(dir, "worker.json"), true)
+    })
+    return this.waitFor(() => this.job(id), value => !activeJob(value), 5000)
+  }
+
+  async recover(id: string): Promise<ComputeJob | ComputeRuntime> {
+    return atomically(this.root, () => {
+      const isJob = id.startsWith("job-")
+      const collection = isJob ? "jobs" : "runtimes"
+      const record = isJob ? this.job(id) : this.runtime(id)
+      if (!this.alive(collection, id) && (record.status === "disconnected" || "argv" in record && record.recoverable)) {
+        const dir = this.directory(collection, id)
+        if ("argv" in record && record.provider === "colab") {
+          const runtime = this.runtime(record.runtimeId)
+          if (runtime.status === "released" || runtime.status === "failed") {
+            throw new Error("The Colab runtime has ended. It can no longer provide job status or files.")
+          }
+          if (this.listJobs().some(job => job.id !== id && job.runtimeId === runtime.id && activeJob(job))) {
+            throw new Error("Wait for the active job on this Colab runtime before recovering another.")
+          }
+          record.status = "queued"
+          writeState(join(dir, "record.json"), record)
+        }
+        // A Kaggle job that was stopped is only no longer watched (the notebook runs on there): to recover it is to
+        // watch it again, so the earlier stop is taken back. Left in place it ended every recovery at once.
+        if ("argv" in record && record.provider === "kaggle") rmSync(join(dir, "stop"), { force: true })
+        spawnWorker(this.root, isJob ? "job" : "lease", id, join(dir, "worker.json"), true)
+        return Object.assign(record, { recovering: true })
+      }
+      return record
+    })
+  }
+
+  wait(id: string, milliseconds: number): Promise<ComputeJob> {
+    return this.waitFor(() => this.job(id), value => !activeJob(value), milliseconds)
+  }
+
+  private async waitFor<T>(read: () => T, done: (v: T) => boolean, milliseconds: number): Promise<T> {
+    const expires = Date.now() + milliseconds
+    let value = read()
+    while (!done(value) && Date.now() < expires) {
+      await Bun.sleep(200)
+      value = read()
+    }
+    return value
+  }
+
+  private whys = new Map<string, string | undefined>()
+  /** Why a failed job failed, in one line (reason.ts). Read from its log once: a job that has ended does not change. */
+  whyFailed(job: ComputeJob): string | undefined {
+    if (job.status !== "failed") return undefined
+    if (!this.whys.has(job.id)) {
+      let log = ""
+      try { log = this.logs(job.id) } catch { /* no log to read: the job's own error is the reason */ }
+      this.whys.set(job.id, failureReason(job.error, log))
+    }
+    return this.whys.get(job.id)
+  }
+
+  logs(id: string): string {
+    const job = this.job(id)
+    if (!existsSync(job.logPath)) return ""
+    const fd = openSync(job.logPath, "r")
+    try {
+      const size = fstatSync(fd).size, buffer = Buffer.alloc(Math.min(size, 32 * 1024))
+      return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, size - buffer.length)).toString("utf8")
+    } finally { closeSync(fd) }
+  }
+
+  artifacts(id: string): ComputeArtifact[] {
+    const { outputDir } = this.job(id)
+    const artifacts: ComputeArtifact[] = []
+    const walk = (directory: string, prefix = "") => {
+      for (const item of readdirSync(directory, { withFileTypes: true })) {
+        if (item.isDirectory() && item.name.startsWith(".colab-transfer-")) continue
+        const path = prefix + item.name, absolutePath = join(directory, item.name)
+        if (item.isDirectory()) walk(absolutePath, path + "/")
+        else if (item.isFile() && path !== "run.log" && path !== "metrics.jsonl") artifacts.push({ path, absolutePath, size: lstatSync(absolutePath).size })
+      }
+    }
+    if (existsSync(outputDir) && realpathSync(outputDir) === outputDir) walk(outputDir)
+    return artifacts.sort((a, b) => a.path.localeCompare(b.path))
+  }
+}

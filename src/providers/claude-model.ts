@@ -1,0 +1,238 @@
+import { decodeReply, decodeStructured, encodeInput, InvalidReplyFormat, MARKUP, protocol, structuredProtocol, structuredSchema } from "./cli-reply"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { effortFor, type Effort, type Provider } from "../core/types"
+import { detectLocalLogin, localClientPath, localClientSearchPath } from "../discovery/local-login"
+import { ModelSession, type CompletionRequest } from "./openai"
+import { encodeMore, markOf } from "./codex-thread"
+
+/** The efforts the Claude command takes (`claude --help`, 2026-12-07). */
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+export const claudeEffort = (wanted: Effort) => effortFor(wanted, CLAUDE_EFFORTS)
+
+async function complete(request: CompletionRequest, effort?: Effort, route?: ClaudeRoute) {
+  try { return await inference(request, effort, false, route) }
+  catch (err) {
+    if (!(err instanceof InvalidReplyFormat) || request.signal.aborted) throw err
+    request.emit({ type: "notice", level: "info", text: "Claude returned an unreadable reply. Retrying once." })
+    // how it began goes to the activity log: a reply that cannot be read is the first thing to look at when a turn fails
+    request.emit({ type: "raw", direction: "in", data: err.message })
+    return inference(request, effort, true, route)
+  }
+}
+
+/**
+ * Whether the installed Claude command can hold its reply to a schema (`--json-schema`): asked of its help, once.
+ * ROGUESCIENTIST_CLAUDE_REPLY=text keeps to a reply in text, as before.
+ */
+let helpAsked: Promise<string> | undefined
+const helpOf = (cli: string, env: Record<string, string>) => (helpAsked ??= (async () => {
+  try {
+    const proc = Bun.spawn([cli, "--help"], { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" })
+    const help = await new Response(proc.stdout).text()
+    await proc.exited
+    return help
+  } catch { return "" }
+})())
+const holdsSchema = async (cli: string, env: Record<string, string>) => process.env.ROGUESCIENTIST_CLAUDE_REPLY !== "text" && (await helpOf(cli, env)).includes("--json-schema")
+/** Whether the command takes a message in parts (`--input-format stream-json`). ROGUESCIENTIST_CLAUDE_INPUT=text sends one text, as before. */
+const takesParts = async (cli: string, env: Record<string, string>) => process.env.ROGUESCIENTIST_CLAUDE_INPUT !== "text" && (await helpOf(cli, env)).includes("--input-format")
+
+/**
+ * What one conversation was sent with its last reply, in the parts it was sent in.
+ *
+ * The command is started for every reply and is sent the whole conversation. Sent as one text, none of it was read
+ * from Claude's cache: the service reads from cache what is the same up to the end of a part of a message, and one
+ * text that has grown is another text. Measured on 2026-12-09 with two requests, the second the first with 30 lines
+ * more: 0 of 24,980 input tokens read from cache and all of them written to it again, which costs more than reading
+ * them anew. Every reply of a conversation on Claude was paid in full, as on the Codex route before its thread.
+ *
+ * So the conversation is sent as parts that stay as they were: the first is the tools and the history as it stood,
+ * and each reply since adds one part with what came after. Nothing follows the last part. Measured the same day:
+ * 23,637 of 25,051 input tokens read from cache on the second request, and the same with 300 parts and two more.
+ * The cache is kept for 5 minutes after it was last read.
+ */
+export interface ClaudeRoute { parts: string[]; count: number; mark: string; shape: string }
+/** A message of more parts than this is begun anew as one part: 300 were taken in the measurement, more were not tried. */
+const MOST_PARTS = 200
+export const PARTS_NOTE = "The input comes in parts, in the order things happened: first the tools and the history as it stood at one of your earlier replies, then a part with the history since, for each reply after it. Read them as one history."
+
+export function claudeParts(request: Pick<CompletionRequest, "tools" | "messages">, route?: ClaudeRoute): string[] {
+  const { messages } = request
+  const shape = JSON.stringify(request.tools.map(t => t.name))
+  if (!route) return [encodeInput(request)]
+  // The beginning must be what was sent before, to the letter: a conversation cut to fit, or with other tools, is begun anew.
+  const same = route.parts.length > 0 && route.shape === shape && route.count <= messages.length && markOf(messages, route.count) === route.mark
+  if (same && route.count === messages.length) return route.parts
+  if (same && route.parts.length < MOST_PARTS) route.parts.push(encodeMore(messages, route.count))
+  else route.parts = [encodeInput(request)]
+  route.shape = shape; route.count = messages.length; route.mark = markOf(messages, messages.length)
+  return route.parts
+}
+/** The one tool of its own the command has when a schema is set: the reply itself is handed over through it. */
+const REPLY_TOOL = "StructuredOutput"
+type Part = { type: string; name?: string; input?: unknown; text?: string; thinking?: unknown }
+
+/**
+ * One reply from Claude. What it asks for is read from the message itself, as it is written, and the command is
+ * ended there.
+ *
+ * With a schema set, Claude has one tool, through which it hands over its reply, and so it can make real tool
+ * calls. It makes them in two ways: through that tool ("calls" or "answer"), or by calling one of Rogue Scientist's tools by
+ * its name as if it were its own. The command cannot run the second kind (it has no such tool, which is checked
+ * below) but the call is whole and well formed: a name and its arguments. Both are requests, and both pass
+ * Rogue Scientist's own list of tools before anything is run. Read as text, the same wish came out as prose before an
+ * object, as tags, or as a refusal of the turn, and failed every turn at the work of a live run (2026-12-07).
+ */
+async function inference({ id, model, messages, tools, signal, emit }: CompletionRequest, effort?: Effort, retry = false, route?: ClaudeRoute) {
+  const cli = localClientPath("claude")
+  if (!cli) throw new Error("Claude Code was not found.")
+  const env: Record<string, string> = {}
+  for (const name of ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+    if (process.env[name]) env[name] = process.env[name]!
+  }
+  env.PATH = localClientSearchPath()
+  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"
+  // The cache is asked to be kept for an hour: kept for 5 minutes, as the command does by itself, a reply that comes
+  // later than that after the one before pays for the whole conversation again, and the replies of a path that asks
+  // for many steps at once came 7 to 20 minutes apart (2026-12-09). Writing to the cache of an hour costs more, and
+  // only what is new is written. A person who set the command to 5 minutes keeps that.
+  if (process.env.FORCE_PROMPT_CACHING_5M) env.FORCE_PROMPT_CACHING_5M = process.env.FORCE_PROMPT_CACHING_5M
+  else env.ENABLE_PROMPT_CACHING_1H = "1"
+  const held = await holdsSchema(cli, env)
+  const system = held
+    ? structuredProtocol + (retry ? "\nYour last reply could not be used. Give either \"calls\" or \"answer\", through the structured output and nothing else." : "")
+    : retry ? protocol + '\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object.' : protocol + "\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool."
+  const parts = route && await takesParts(cli, env) ? claudeParts({ tools, messages }, route) : undefined
+  const args = ["-p", "--safe-mode", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
+    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--max-turns", "1", ...(parts ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose",
+    "--model", model, ...(effort ? ["--effort", effort] : []), "--system-prompt", parts ? `${system}\n${PARTS_NOTE}` : system, ...(held ? ["--json-schema", JSON.stringify(structuredSchema(tools))] : [])]
+  const input = parts ? JSON.stringify({ type: "user", message: { role: "user", content: parts.map(text => ({ type: "text", text })) } }) + "\n" : encodeInput({ tools, messages })
+  const cwd = await mkdtemp(join(tmpdir(), "roguescientist-claude-"))
+  try {
+    signal.throwIfAborted()
+    const proc = Bun.spawn([cli, ...args], { cwd, env, stdin: new Blob([input]), stdout: "pipe", stderr: "ignore" })
+    const stop = () => proc.kill("SIGKILL")
+    signal.addEventListener("abort", stop, { once: true })
+    try {
+      // The events are read as they come. The first message that asks for something is the reply: the command is
+      // ended there, before it answers the call itself ("no such tool") and Claude tries again in another form.
+      let init: any, result: any, asked: Part[] | undefined, said = "", spoke = "", thought = false, thoughts = "", used: unknown
+      const take = (line: string) => {
+        let e: any
+        try { e = JSON.parse(line) } catch { return }
+        if (e.type === "system" && e.subtype === "init") init = e
+        else if (e.type === "result") result = e
+        else if (e.type === "assistant" && !asked) {
+          // what this reply was sent, by Claude's count: the command is ended at the reply, before its own closing
+          // line with the sums, so the count is taken from the message
+          used = e.message?.usage ?? used
+          const parts: Part[] = Array.isArray(e.message?.content) ? e.message.content : []
+          // what it thought before its reply comes as parts of their own, most often with the text held back
+          for (const part of parts) if (part.type === "thinking") { thought = true; if (typeof part.thinking === "string" && part.thinking.trim()) thoughts += (thoughts ? "\n\n" : "") + part.thinking.trim() }
+          if (parts.some(part => part.type === "tool_use")) { asked = parts.filter(part => part.type === "tool_use"); said = parts.filter(part => part.type === "text").map(part => part.text ?? "").join("\n").trim() }
+          // words and no call: kept, in case they are all there is (see `overrun` below)
+          else spoke = parts.filter(part => part.type === "text").map(part => part.text ?? "").join("\n").trim() || spoke
+        }
+      }
+      const decoder = new TextDecoder()
+      let rest = ""
+      for await (const chunk of proc.stdout as unknown as AsyncIterable<Uint8Array>) {
+        rest += decoder.decode(chunk, { stream: true })
+        const lines = rest.split("\n")
+        rest = lines.pop() ?? ""
+        for (const line of lines) if (line.trim()) take(line)
+        if (asked) break
+      }
+      if (!asked && rest.trim()) take(rest)
+      if (asked) stop()
+      const code = await proc.exited
+      signal.throwIfAborted()
+      // With a schema set, Claude sometimes answers in words and does not hand its reply over through the tool. The
+      // command then asks it again, which is a second turn, and ends with "error_max_turns": the call was thrown
+      // away though the answer was there (a live run, 2026-12-07). Its words are the reply, read as any reply in text.
+      const overrun = !asked && result?.subtype === "error_max_turns" && !!spoke
+      if (!asked && !overrun && (code || result?.is_error || !result)) throw new Error(`Claude model call failed: ${String(result?.result || result?.subtype || "check the installed Claude CLI and its login").slice(0, 350)}`)
+      // which of the checks failed is said with the error: "did not confirm" alone left a failed turn at the work
+      // (a live run, 2026-12-07) with nothing to go on
+      const own: string[] = Array.isArray(init?.tools) ? init.tools : ["?"]
+      const off = [
+        own.some(name => !(held && name === REPLY_TOOL)) ? `it had ${own.length} tools of its own` : "",
+        init?.mcp_servers?.length !== 0 ? `it had ${init?.mcp_servers?.length ?? "an unknown number of"} MCP servers` : "",
+        init?.apiKeySource !== "none" ? `it was signed in by ${String(init?.apiKeySource ?? "an unknown way")} and not by the subscription` : "",
+        !asked && !overrun && result?.num_turns !== 1 ? `it took ${result?.num_turns ?? "an unknown number of"} turns` : "",
+      ].filter(Boolean)
+      if (off.length) throw new Error(`Claude did not confirm a single subscription turn with all native tools disabled: ${off.join(", ")}.`)
+      if (typeof init.model === "string") emit({ type: "session", model: init.model })
+      const tokens = Number(result?.usage?.output_tokens_details?.thinking_tokens) || 0
+      emit({ type: "raw", direction: "in", data: `Claude CLI: ${init.model}, ${effort ?? "its own"} reasoning effort, ${tokens ? `${tokens} reasoning tokens, ` : ""}one inference turn, ${held ? "no tool of its own but the one its reply is handed over through" : "zero native tools"}, no MCP servers${claudeSent(result?.usage ?? used)}` })
+      if (thoughts) emit({ type: "reasoning", id: id + "-r", text: thoughts })
+      else if (thought || tokens) emit({ type: "reasoning", id: id + "-r", text: `Reasoned${tokens ? ` for ${tokens.toLocaleString("en-US")} tokens` : ""} at ${effort ?? "its own"} effort\nThis model did not give the text of its reasoning${tokens ? ", only how much of it there was" : ""}.` })
+      let reply
+      if (asked) {
+        // every call of the message, in its order: the reply tool's own entries, and a tool of Rogue Scientist's called by its name
+        const calls: unknown[] = []
+        let answer = ""
+        for (const part of asked) {
+          if (part.name === REPLY_TOOL) {
+            const given = part.input as { calls?: unknown; answer?: unknown } | null
+            if (Array.isArray(given?.calls)) calls.push(...given.calls)
+            if (typeof given?.answer === "string") answer = given.answer
+          } else calls.push({ tool: part.name, arguments: part.input })
+        }
+        reply = decodeStructured({ calls, answer: answer || said }, tools, "Claude")
+      } else {
+        const answer = overrun ? spoke : typeof result.result === "string" ? result.result.trim() : ""
+        // Plain text is display-only. A structured action must pass the same decoder
+        // and tool allowlist as before. Never extract an action embedded in prose.
+        const plainAnswer = answer && !/^(?:[{`\[])/.test(answer) && !/"(?:tool|arguments|answer)"\s*:/.test(answer) && !MARKUP.test(answer)
+        reply = plainAnswer ? { text: answer, calls: [] } : decodeReply(answer, tools, "Claude")
+      }
+      if (reply.text) emit({ type: "text", id, text: reply.text })
+      return reply
+    } finally {
+      signal.removeEventListener("abort", stop)
+      if (proc.exitCode === null) stop()
+      await proc.exited
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }) }
+}
+
+/**
+ * What a reply was sent, in the words every route says it in: the whole conversation goes to Claude with each reply
+ * (the command is started for each), and how much of it Claude read from its cache is what decides how much of the
+ * person's plan a long conversation uses. Claude counts three parts: what it read anew, what it read
+ * from cache, and what it wrote to cache for the next reply. Nothing is said when it sent no count.
+ */
+export function claudeSent(usage: unknown): string {
+  const u = usage as { input_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown } | undefined
+  const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0)
+  const fresh = count(u?.input_tokens), read = count(u?.cache_read_input_tokens), written = count(u?.cache_creation_input_tokens)
+  const all = fresh + read + written
+  if (!all) return ""
+  const n = (v: number) => v.toLocaleString("en-US")
+  return `. The whole conversation was sent: ${n(all)} input tokens, ${n(read)} of them read from cache${written ? `, ${n(written)} written to it for the next reply` : ""}`
+}
+
+export function claudeModelProvider(maxRounds: number, wanted: Effort): Provider {
+  const effort = claudeEffort(wanted)
+  // the short names the Claude command takes for the newest model of each kind (`claude --help`, 2026-12-08: "fable" is among them)
+  const listModels = async () => ["sonnet", "opus", "haiku", "fable"].map((id, index) => ({ id, label: id, default: index === 0, effort }))
+  return {
+    id: "claude-cli", name: "Claude subscription", kind: "model", category: "hosted",
+    description: "Claude answers through the installed CLI. Rogue Scientist runs every project tool.",
+    capabilities: { resume: false, cancel: true, steer: true, permissions: true, models: true, switchModel: true, usage: false, cost: false, streaming: false },
+    async availability() {
+      const signedIn = await detectLocalLogin("anthropic")
+      return signedIn ? { installed: true, auth: "ok", detail: "Signed in through Claude Code" }
+        : { installed: !!localClientPath("claude"), auth: "missing", detail: "Claude subscription unavailable", blocked: "Sign in through Claude Code" }
+    },
+    listModels,
+    open: opts => {
+      // one conversation, one record of the parts it was sent in
+      const route: ClaudeRoute = { parts: [], count: 0, mark: "", shape: "" }
+      return new ModelSession(opts, { name: "Claude", base_url: "local-cli" }, maxRounds, "claude-cli", undefined, listModels, request => complete(request, opts.effort ? claudeEffort(opts.effort) : effort, route))
+    },
+  }
+}

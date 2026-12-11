@@ -1,0 +1,232 @@
+"""Exercise the provider lifecycle using only an explicitly local API double."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace as NS
+
+spec = importlib.util.spec_from_file_location("worker", Path(__file__).parents[1] / "src/compute/hf-job.py")
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+
+
+class OfflineHub:
+    def __init__(self):
+        self.submissions = []
+        self.states = ["COMPLETED"]
+        self.cancelled = []
+
+    def list_jobs_hardware(self):
+        return [NS(name="cpu-basic", availability="available", unit_label="minute", unit_cost_micro_usd=167)]
+
+    def whoami(self):
+        return {"name": "offline"}
+
+    def run_job(self, **kwargs):
+        self.submissions.append(kwargs)
+        return NS(id="test-remote")
+
+    def inspect_job(self, **kwargs):
+        return NS(status=NS(stage=self.states.pop(0), message=None), durations=NS(running_secs=7))
+
+    def cancel_job(self, **kwargs):
+        self.cancelled.append(kwargs)
+
+    def fetch_job_logs(self, **kwargs):
+        return ["5050"]
+
+
+class JobLifecycle(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.api = OfflineHub()
+        self.job = dict(id="job-123", argv=["echo", "5050"], deadlineAt=(time.time() + 120) * 1000,
+                        outputDir=str(self.root), metricsPath=str(self.root/"metrics.jsonl"), logPath=str(self.root / "log"),
+                        hf=dict(namespace="offline", flavor="cpu-basic", image="python:3.12", microUsdPerMinute=167))
+        self.save()
+
+    def save(self):
+        (self.root / "record.json").write_text(json.dumps(self.job))
+
+    def test_output_and_recovery_do_not_resubmit(self):
+        self.assertEqual(worker.execute(self.api,self.root,False)["status"], "completed")
+        self.assertEqual((self.root / "hf-output.txt").read_text(), "5050\n")
+        self.assertEqual(json.loads((self.root/"metrics.jsonl").read_text())["remoteSeconds"], 7)
+        self.api.states = ["COMPLETED"]
+        worker.execute(self.api,self.root,True)
+        self.assertEqual(len(self.api.submissions), 1)
+        self.assertGreater(self.api.submissions[0]["timeout"], 0)
+        self.assertLessEqual(self.api.submissions[0]["timeout"], 120)
+        self.assertEqual(self.api.submissions[0]["attempts"], 1)
+
+    def test_approval_and_uncertain_dispatch(self):
+        for field, value in [("microUsdPerMinute",100), ("namespace","different")]:
+            original = self.job["hf"][field]
+            self.job["hf"][field] = value
+            self.save()
+            with self.assertRaises(ValueError):
+                worker.execute(self.api,self.root,False)
+            self.job["hf"][field] = original
+        (self.root / "hf-job.json").write_text("{}")
+        with self.assertRaises(RuntimeError):
+            worker.execute(self.api,self.root,True)
+        self.assertFalse(self.api.submissions)
+
+    def test_cancel_only_after_remote_confirmation(self):
+        self.api.states = ["RUNNING","RUNNING","CANCELED"]
+        result = worker.execute(self.api,self.root,False,pause=lambda _: (self.root/"stop").touch())
+        self.assertEqual(result["status"],"cancelled")
+        self.assertEqual(self.api.cancelled,[dict(namespace="offline",job_id="test-remote")])
+
+
+# What stands in for the Hub in the container: the same two calls, on a folder of this machine.
+CONTAINER_HUB = """
+import os, shutil
+from pathlib import Path
+class HfApi:
+    def hf_hub_download(self, repo, name, repo_type=None, local_dir=None, **_):
+        target = Path(local_dir) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path(os.environ["OFFLINE_REPO"]) / repo / name, target)
+        return str(target)
+    def upload_file(self, path_or_fileobj=None, path_in_repo=None, repo_id=None, repo_type=None, **_):
+        target = Path(os.environ["OFFLINE_REPO"]) / repo_id / path_in_repo
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(path_or_fileobj if isinstance(path_or_fileobj, bytes) else Path(path_or_fileobj).read_bytes())
+"""
+
+
+class StagingHub(OfflineHub):
+    """A Hub that keeps a repository in a folder and runs the job's command on this machine, as the container would."""
+    token = "offline-token"
+
+    def __init__(self, folder):
+        super().__init__()
+        self.folder, self.repos, self.deleted, self.seen = folder, [], [], {}
+        (folder / "site").mkdir(parents=True)
+        (folder / "site" / "huggingface_hub.py").write_text(CONTAINER_HUB)
+
+    def create_repo(self, repo, repo_type=None, private=None, exist_ok=None):
+        self.repos.append((repo, repo_type, private))
+
+    def upload_file(self, path_or_fileobj=None, path_in_repo=None, repo_id=None, repo_type=None, **_):
+        target = self.folder / "repo" / repo_id / path_in_repo
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(Path(path_or_fileobj).read_bytes())
+
+    def hf_hub_download(self, repo, name, repo_type=None, local_dir=None, **_):
+        target = Path(local_dir) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((self.folder / "repo" / repo / name).read_bytes())
+        return str(target)
+
+    def delete_folder(self, path, repo_id=None, repo_type=None, **_):
+        import shutil
+        self.deleted.append(path)
+        shutil.rmtree(self.folder / "repo" / repo_id / path)
+
+    def run_job(self, **kwargs):
+        import os, subprocess, sys
+        self.submissions.append(kwargs)
+        env = dict(os.environ, **kwargs["env"], **kwargs["secrets"], PYTHONPATH=str(self.folder / "site"), OFFLINE_REPO=str(self.folder / "repo"))
+        done = subprocess.run([sys.executable, *kwargs["command"][1:]], env=env, capture_output=True, text=True)
+        self.seen = dict(code=done.returncode, out=done.stdout, err=done.stderr)
+        self.states = ["COMPLETED" if done.returncode == 0 else "ERROR"]
+        return NS(id="test-remote")
+
+    def fetch_job_logs(self, **kwargs):
+        return self.seen["out"].splitlines()
+
+
+class FilesInAndOut(JobLifecycle):
+    def setUp(self):
+        super().setUp()
+        self.hub = Path(tempfile.mkdtemp())
+        self.api = StagingHub(self.hub)
+        self.out = self.root / "out"
+        self.out.mkdir()
+        (self.root / "input" / "data").mkdir(parents=True)
+        (self.root / "input" / "data" / "numbers.csv").write_text("1\n2\n39\n")
+        (self.root / "input" / "add.py").write_text(
+            "import os\nfrom pathlib import Path\n"
+            "total = sum(int(line) for line in Path('data/numbers.csv').read_text().split())\n"
+            "print('total', total, 'HF_TOKEN' in os.environ, 'ROGUESCIENTIST_JOB' in os.environ)\n"
+            "Path('answer.txt').write_text(str(total))\n"
+            "(Path(os.environ['ROGUESCIENTIST_ARTIFACT_DIR']) / 'deep').mkdir()\n"
+            "(Path(os.environ['ROGUESCIENTIST_ARTIFACT_DIR']) / 'deep' / 'note.txt').write_text('kept')\n"
+            "Path(os.environ['ROGUESCIENTIST_METRICS_FILE']).write_text('{\"score\": 42}\\n')\n")
+        import sys
+        self.job.update(argv=[sys.executable, "add.py"], outputs=["answer.txt"], outputDir=str(self.out), metricsPath=str(self.out / "metrics.jsonl"))
+        self.save()
+
+    def test_files_go_with_the_job_and_what_it_wrote_comes_back(self):
+        result = worker.execute(self.api, self.root, False)
+        self.assertEqual(result["status"], "completed", self.api.seen)
+        self.assertEqual(self.api.repos, [("offline/roguescientist-jobs", "dataset", True)])
+        sent = self.api.submissions[0]
+        self.assertEqual(sent["command"][:2], ["python3", "-c"])
+        self.assertEqual(sent["secrets"], {"HF_TOKEN": "offline-token"})
+        # the command ran among its files, without the account's token
+        self.assertEqual(self.api.seen["out"].strip(), "total 42 False False")
+        self.assertEqual((self.out / "answer.txt").read_text(), "42")
+        self.assertEqual((self.out / "deep" / "note.txt").read_text(), "kept")
+        lines = [json.loads(line) for line in (self.out / "metrics.jsonl").read_text().splitlines()]
+        self.assertIn({"score": 42}, lines)
+        self.assertTrue(any("remoteSeconds" in line for line in lines))
+        # nothing of the job stays in the repository
+        self.assertEqual(self.api.deleted, ["job-123"])
+        self.assertFalse((self.hub / "repo" / "offline" / "roguescientist-jobs" / "job-123").exists())
+
+    def test_a_failing_command_fails_the_job_and_its_folder_is_removed(self):
+        (self.root / "input" / "add.py").write_text("import sys\nprint('no')\nsys.exit(3)\n")
+        result = worker.execute(self.api, self.root, False)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["exitCode"], 3)
+        self.assertFalse((self.out / "answer.txt").exists())
+        self.assertEqual(self.api.deleted, ["job-123"])
+
+    def test_a_declared_output_that_was_not_written_fails_the_job(self):
+        self.job["outputs"] = ["answer.txt", "never.txt"]
+        self.save()
+        result = worker.execute(self.api, self.root, False)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("never.txt", result["error"])
+
+    # the lifecycle cases of the parent class are about a job without files: they are run there
+    def test_output_and_recovery_do_not_resubmit(self): pass
+    def test_approval_and_uncertain_dispatch(self): pass
+    def test_cancel_only_after_remote_confirmation(self): pass
+
+
+class Credit(unittest.TestCase):
+    """The balance is the one the Hub reports for the account: nothing is guessed when it does not answer."""
+    def ask(self, status, body):
+        import sys, types
+        asked = []
+        utils = types.ModuleType("huggingface_hub.utils")
+        utils.build_hf_headers = lambda token=None: {"authorization": "Bearer x"}
+        utils.get_session = lambda: NS(get=lambda url, headers=None, timeout=None: (asked.append(url), NS(status_code=status, json=lambda: body))[1])
+        kept = {name: sys.modules.get(name) for name in ("huggingface_hub", "huggingface_hub.utils")}
+        sys.modules["huggingface_hub"] = types.ModuleType("huggingface_hub"); sys.modules["huggingface_hub.utils"] = utils
+        try: return worker.credits(NS(endpoint="https://hub.example", token=None)), asked
+        finally:
+            for name, module in kept.items():
+                if module is None: sys.modules.pop(name, None)
+                else: sys.modules[name] = module
+
+    def test_the_balance_and_its_parts_are_read(self):
+        got, asked = self.ask(200, {"balanceUsd": 5, "billingMode": "prepaid", "balances": [{"type": "granted", "balanceUsd": 5, "expiresAt": "2027-01-31T00:00:00.000Z", "name": "x"}]})
+        self.assertEqual(asked, ["https://hub.example/api/settings/billing/credits"])
+        self.assertEqual(got, {"balanceUsd": 5, "billingMode": "prepaid", "balances": [{"type": "granted", "balanceUsd": 5, "expiresAt": "2027-01-31T00:00:00.000Z"}]})
+
+    def test_a_refusal_or_an_answer_without_a_balance_is_an_error(self):
+        with self.assertRaises(ValueError): self.ask(403, {})
+        with self.assertRaises(ValueError): self.ask(200, {"billingMode": "prepaid"})
+
+
+if __name__ == "__main__":
+    unittest.main()

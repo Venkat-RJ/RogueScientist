@@ -1,0 +1,270 @@
+# Research in Laboratory mode
+
+Open a project, switch to **Laboratory**, and click **Research** next to **Compute**. Choose **Kaggle competitions**, **HF models**, or **HF datasets**. Search and select a result. **Joined** uses your Kaggle account. Click **Connect account** to use the provider's official sign-in. Public Hugging Face repositories also work anonymously. Install `uv` for the hosted compute and research adapters. [Compute setup](compute.md)
+
+**Compare runs** shows scores for this project. Click a run for its evidence. In **Compute → Jobs**, the same job has a metrics board, command, logs, elapsed time and retrieved artifacts. Your chosen agent can use the same operations through `roguescientist research --help` and `roguescientist compute --help`.
+
+The December 6 live checks cover [Titanic and a private Kaggle CPU notebook](testing.md#kaggle-titanic-and-a-private-cpu-notebook) and [language identification and a hosted Hugging Face CPU job](testing.md#hugging-face-language-identification-and-a-hosted-cpu-job).
+
+## What can run side by side, runs side by side
+
+Waiting is what research costs. In one live run 50 jobs ran one after another while the computer's processors stood at 13%: most of the gain came in the first ten minutes, and the next two and a half hours were spent waiting for one small attempt at a time.
+
+So Rogue Scientist holds to one principle: attempts that do not need each other's result run at the same time, and are compared once. What is learned from several at once is learned sooner.
+
+How many run together is never a number in Rogue Scientist's code. The model decides each time, from what each attempt needs and from what the computer is doing at that moment. Rogue Scientist's part is to say what is so:
+
+- `roguescientist compute now` says how busy the processors are, how much memory is in use and which jobs run here.
+- Every `roguescientist compute submit` on this computer says the same once the job is started.
+- `roguescientist goal` says how a goal stands: the time left, the best score, the jobs that run, which machine runs nothing, and how each sub agent stands.
+- `roguescientist compute wait ID ID ...` waits for several jobs at once.
+- `roguescientist compute batch` starts the experiments of one idea together and gives one table back when they have ended, the best first. `--vary KEY=A,B,C` runs the command once for each value, with `{KEY}` replaced; several commands are separated by `:::`. The scores are those the experiments report. No row is added to the score file: the agent appends one for each attempt it wants on the Board.
+
+```sh
+roguescientist compute batch --name "band widths" --runtime local --vary width=1.2,1.4,1.6,1.8 -- python3 band.py --width {width}
+roguescientist compute batch --name "three constructions" --runtime local -- python3 a.py ::: python3 b.py ::: python3 c.py
+```
+
+One at a time stays right when an attempt builds on the result of the one before.
+
+## Who explores and who leads
+
+The lead gives each research path a question, a way to measure results and any restrictions. Each sub agent chooses an approach, tries independent ideas side by side, and assesses what it learned against its starting point. The lead follows the best score across the project.
+
+- Before a path runs an idea it says it in one line: `roguescientist ideas "what you are about to try"`. The command shows what the other paths are on, so that no two run the same experiment, and names what was already said or measured that shares its words with the new idea. It is a match of words only: the same idea said in other words is not found. A path that has said two or more ideas since it last started an experiment is told the count. `roguescientist ideas` with no words lists what every path has said.
+- The agent that leads adds its value afterwards, from results: it keeps what holds when checked, puts together what two paths found apart, moves compute to what climbs, ends what does not, and starts further paths. A task of the lead names an approach only when a result gives the reason.
+- While the goal is open a path does not stop at its first result. Each report is kept in the record and sent to nobody, and the path goes on with its next idea. The lead reads what a path reported when it chooses: `roguescientist paths` says in a line how every path stands, and `roguescientist path NAME` gives that path's reports (`all` for every one whole). `roguescientist lines` puts the paths in groups whose tasks say alike and says of each group what it took and what came of it (`roguescientist lines NAME` names the paths of one group); the person reads the same on the Analytics page, and the lead is not told of the command. A path ends when the lead ends it (`roguescientist path end NAME "why"`), when its time is up (every path has 60 minutes, `ROGUESCIENTIST_PATH_MINUTES`; the lead may give it fewer and never more), when the goal ends, or when it runs nothing in a turn. Its end is said to the lead with one account: how long it worked, what it wrote in the score file, how many reports are in the record, and its last report. A path asked only for words ends with its answer.
+- When the lead's request has started its paths and left something unused, its next turn begins with what the request came to: which paths started, which models have no path, and which compute is given to none, and how often an agent's service answered "too many requests" in the last ten minutes. Where nothing was left unused, no turn begins for it, and that the paths started is said with the next thing the lead has to act on. A reply that asks for paths ends the lead's turn, so the paths start at once. From then on nothing asks the lead to go on while paths are at work. A turn of its own begins when a path ends, fails or asks for compute, when the best score makes a real gain (one that covers a hundredth of the way still to go), and when it has hardly moved for long. What is said then reaches it also in the middle of a turn, before its next step.
+- While the best score still hardly moves after a plateau was said, the same agents are asked again each time an hour has passed since minds from outside were last heard, asked by Rogue Scientist or by the lead with `roguescientist think`: a few lines of each, and each is told how the earlier answers began. The long round at the highest effort comes once for a plateau. A further round is not asked while the lead waits out a usage limit or waits for the person, and one that only thinks holds none of the places for agents at work.
+- Before the first path of a run Rogue Scientist asks the agents it asks at a plateau, once, as soon as a brief is on the Board: what would an agent beginning on this problem be least likely to take, and which other field has solved a problem of this shape. Each answers in a few lines, with no tools, and all answers reach the lead together within 5 minutes. A request for paths made while they think is not started, and the answer says by when they are in.
+- With the paths a request has started the lead reads how their tasks stand beside those before them: which line of work each joins, what that line took and how many of its paths improved the best, or that a path begins a line of its own. It is a fact about the words of the tasks and says nothing about what to start.
+- What minds from outside name as worth a look is kept as rows. Each mind ends its answer with a line for every direction it named ("Direction: NAME (FIELD): one sentence"), and `roguescientist directions` lists them: who named each, which paths took it up, which the lead looked at itself and what that showed (`roguescientist directions done NAME "what it showed"`), which it set aside and why, and which have no answer yet. A path takes a direction up with `from="NAME"` on its request. The lead sets one aside with `roguescientist directions aside NAME "why"`. Two minds are taken to name one direction when the names they gave share half their words: the same direction named in other words makes two rows.
+- While directions have no answer, a path that reads like the line of work with the most attempts is not started: its task is nearest to a path of that line and shares more than half of what their words weigh, every word of each task counted. A path of another kind starts, and so does one that takes a direction up. The lead decides each direction, and the order holds only that it decides on the record.
+- The same holds while the best score stands still: from when the plateau was said to the lead until a real gain, a path that reads like the line of work with the most attempts is not started, whether or not a direction waits for an answer. What comes back says since when the best has stood, after how many attempts, and which line the path joins. A path that takes a direction up starts. The lead's own experiments are not held back. A path whose task is open ("explore on your own") reads like no line and starts: what makes such paths alike is what they do, and that is not known when they are asked for.
+- With the sentence of a plateau the lead reads what the work since was made of, as counts: how many jobs ended and how long half of them and the longest ran, how many asked for a GPU, how many paths were started and with how many of their 60 minutes, which machines are given to no path, and the GPU hours left on Kaggle. It is said with the plateau and at no other time, and says nothing about what to run.
+- The score file has one measure at a time: what the last row with a number calls it ("name"), and where an agent leads research paths, what its own last such row calls it. A path's row that gives a number under another name stays in the record and counts toward nothing: not the best, not the chart, not a gain. One line under the chart says how many such rows there are and what they were called.
+- A measure has noise: the difference below which two scores cannot be told apart. It is how far the score of one method moves when it is trained again with another seed, and, for a score worked out on a sample of rows, how far the difference between two methods scored on those same rows moves on another sample. That is not the uncertainty of one score: both methods are scored on the same rows. It is a threshold, and more than one standard error of that difference: of many attempts scored on the same rows, about one in six lies more than one standard error above the best by chance. A score worked out on a sample has noise also when the program repeats itself exactly, and it is `0` only where no sample is in the score (the length of a tour, the side of a packing). The lead writes it in the row of the baseline (`"noise": 0.0004`), and again in the first row of any other measure it begins. A later row may say the noise of its own score against the best before it. A row is read against the noise it says itself. A row that says none is read against the noise of the measure: what the baseline's row said, until a row with a note, a noise and no score says it anew. Paths wait for it as they wait for the baseline. A best that is better than the last gain by no more than the noise is no gain: the Attempts list says "within the noise" and gives it no star, the conversation is told "Best within the noise, not counted as a gain" (its code is saved all the same), no path is counted as having improved the best by it, no gain is announced to the lead, and the time the best has stood goes on. Small steps add up: a best counts once it stands more than the noise above the last one that counted.
+- Every line of work is also read against itself: its own best and where it began, how often it bettered its own best, and how many attempts it has made since (`roguescientist lines`). A method that pays rarely reads as paying there: three gains in four thousand attempts, where each attempt alone reads as no gain. `roguescientist lines` begins with how the attempts are spread over the lines, as a count: "as if over 6.5 of the 9 lines" is the number of lines that would hold the attempts if each held the same share. It says how evenly the work lies among what was tried and nothing of what was never tried: for that, read the directions with no answer. The Board says the same under the heading of its Attempts card, as one row of three counts: the spread, the directions with no answer, and how many attempts gave a score the record did not hold. None of the three is marked as too low.
+- An attempt that changed nothing is written to the score file with its note and no score, and the check is not run on a file that was scored already. In a run of 2026-12-10, 338 of 399 scored attempts restated a score the record held, and 117 jobs were a full check.
+- What each agent does in research is the person's to set, in Settings under "Agents in research" (`research_roles` and `think_models` in the config file): given research paths and asked to think, asked to think only, given paths only, or not used, and on which model it thinks. A model can be set apart from its agent (`model_roles`): Claude to think and its Sonnet models to be given paths, for example. The lead is then told only the models of an agent that may be given a path, and a path asked for on another is not started. What follows is how it stands with no word of the person's.
+- Not every agent is given a path. The ones with a small free allowance (Grok, Gemini via Antigravity, OpenRouter, NVIDIA, the Gemini API, Z.ai and Groq, unless the setting `thinks_only` says otherwise) are kept for thinking, and so are the open models reached through Hugging Face, which are paid from the person's credit there: a path is a long conversation with tools and such an allowance ends it in minutes, and one question with one answer fits. When the best score has hardly moved, Rogue Scientist asks the strongest model of each other family than the lead's what has not been looked at, and asks each agent kept for thinking the same in short, all at the same time and none seeing what another says in that round. Where minds were asked before, each is told how those earlier answers began, a line each, and what the lead is told of the round says so. The answers reach the lead together, with the sentence about the score. The lead can also ask one of them itself at any time: `roguescientist think AGENT "question"` prints the answer, and `roguescientist think` alone lists who can be asked. An agent asked so has no tools and sees nothing of the work, so the question has to hold all it needs.
+- Compute that the lead gave to a path and that stands unused is said to the lead once: a path at work that has run no job for two minutes. It is said again of that path only when its compute has stood unused twice as long as when it was last said, so the minutes an agent takes to write its next experiment are not said each time.
+- The agent that leads never waits for a free slot behind its own sub agents.
+- When the service of an agent answers that there are too many requests at once, the call waits and is tried again. The wait is shown in that conversation, and `roguescientist goal` says how often it happened in the last ten minutes, for which models, and how long the calls waited.
+
+## Who decides where a job runs
+
+The agent that leads allots the compute. It knows what is connected (`roguescientist compute resources`) and what is free (`roguescientist compute now`), and the sub agents know what their work needs.
+
+- Each research path is started with a share: the machines it may use while it runs, written on the request for it (`compute="local:6 kaggle"`). A request for a path with no share is not started.
+- A path's jobs run on the machines of its share and nowhere else. Which job goes to which of them is the path's choice when it starts the job. `roguescientist compute mine` says what a path has, and how much of this computer is given to no path.
+- A path that needs other or more asks: `roguescientist compute ask "a GPU for 20 minutes, the search is much faster on one"`. The lead gets the request as a message from that path and answers by changing the share: `roguescientist compute allot PATH local:8 kaggle`.
+- A path whose share the lead changed without being asked hears it with the next compute command it runs, once.
+- A path that fails while others are at work is said to the lead at once, with the compute it leaves unused. The lead can start further paths at any time, beside those at work.
+- Every path is told that all attempts are in the one score file, each with its path's name, and that each path's files are in the folder of its name: a path can read what the others tried at any time. It is given a summary of the attempts so far when it starts, and what the others add while it works is said with its next compute command.
+- `roguescientist compute shares` shows the lead what each path has, what it runs now and what was asked and not answered.
+- The sub agents a path brings in itself (for ideas that can run side by side) work inside that path's share.
+- A conversation on a router of free models stays with the model the router first gave it. When that model no longer answers, the router chooses again.
+- Every model an agent offers is a choice of its own, as the models behind a router are: several paths can go to the same agent with a different model each, at the same time. A request starts as many paths as it names; how many agents work at once is `limits.max_concurrent_agents`, and what is beyond it waits for a free place. `roguescientist goal` says which models of each agent have had a path.
+- The swarm grows: the fast and light models of each agent begin, several side by side, and the stronger models of the same families come in when there are results to build on. Each new path is given the attempts so far. The agent that leads judges the moment from the results.
+
+Rogue Scientist chooses no machine in the Laboratory. It keeps the shares, refuses a job outside one, and says the numbers when asked.
+
+## The agent leads research as its orchestrator
+
+The agent the person talks to leads the work. When more than one approach is worth trying, it gives each to a sub agent as a research path of its own, and the paths run at the same time:
+
+    <roguescientist-delegate agent="ID" model="NAME" path="short-name" compute="local:6 kaggle">A complete, self-contained task.</roguescientist-delegate>
+
+- `path` is the name the person follows it by. The sub agent adds it to every row it writes to the score file and keeps its files in a folder of that name.
+- `compute` is the path's share of the machines. A request for a path with no share is not started.
+- `minutes="N"` is optional: it gives a path less than its hour, never more. Rogue Scientist ends a path at its time, with what it brought.
+- A sub agent is a small researcher: it plans its path, runs its experiments side by side, climbs and reports. It can bring in sub agents of its own for ideas that can run side by side; those cannot bring in others.
+- In `ask` mode the person approves each request in their own conversation, also when a sub agent asks for one. In `allow-all`, the mode a new home starts in, the sub agents start at once.
+
+A request for research paths starts when the record shows a brief with its goal on the Board, a measured baseline in the score file with the noise of its measure, and a look at the compute. Rogue Scientist names whichever prerequisites are missing. Any outside views Rogue Scientist asked for at the start also need to come in or reach their deadline.
+
+Light and fast models do the many attempts. A heavy model is used where its thinking changes the outcome. Which model takes which path is the orchestrator's choice each time, from the models signed in.
+
+The compute is the orchestrator's to allot too. When a conversation starts, and when it is first kept at a goal, Rogue Scientist gives it all the compute there is: each machine, what it has, what it costs, how a job is sent to it, and what this computer is doing right now. The orchestrator writes each path's share on the request that starts it.
+
+The lead chooses how many paths to request, which models to use and where to allot compute. `roguescientist goal` shows how long the score has stood still. Rogue Scientist asks outside models for views at a plateau and the lead decides what to try next. Rogue Scientist also uses a second view to check a claim that the goal cannot be reached when another model is available.
+
+## What ends a goal
+
+A goal has a deadline when the person names one. Rogue Scientist ends a goal in these cases.
+
+- a score the person named is reached. The best result known of others is no such score: it is a fact, kept with the goal as "known", it ends nothing, and Rogue Scientist uses it only to tell a gain worth the name from one that is not;
+- the person stops a turn, or asks the agent to pause;
+- the agent says the goal cannot be reached, and says so again after another model has looked at it;
+- something is broken: a turn fails twice running, two turns in a row are stopped at a limit, or eight turns in a row that Rogue Scientist asked for log no attempt.
+
+If the lead needs an answer from the person, Rogue Scientist pauses the lead's next turn and keeps the goal. Its research paths can keep working. A usage limit is waited out until it resets, within any deadline the person set. A turn in which nothing has come from the agent for `limits.max_quiet_minutes` (20 by default) is stopped as broken, and the agent is asked to go on.
+
+While an agent or a job is at work, Rogue Scientist keeps the computer from going to sleep (macOS; `keep_awake: false` turns it off). Where the computer sleeps all the same, as under a closed lid, the time it slept is not counted against the minutes of a research path, the quiet minutes of a turn or the time a best score has stood (nor is the time Rogue Scientist was closed), and each conversation that was at work is told: "This computer slept from 00:30 to 02:21 (1h 51m). ..."
+
+Quitting Rogue Scientist with `Ctrl+Q` keeps the goal: it is restored when the conversation is opened again. The research paths that were at work end with the window, and the lead starts new ones.
+
+The Sub agents pane shows the paths at work as a tree under the lead. Above it stands how many are at work, how many experiments have ended, and how many of those the paths ran and how many the lead ran. A path is two lines: what it is doing now in words (running experiments and where, thinking, thinking with its compute unused, waiting for its service) with for how long, then its idea, how many experiments it has finished and how much of its compute has something on it. A click on a path opens it: its model and its compute, the ideas it ran with the newest first, the experiments of an idea with the score each reported, or the last line it wrote where it reported none, and a star on the one whose score is the path's best in the score file, its last report to the lead, and a line that opens its conversation. A second click closes it.
+
+## Finish a competition run
+
+In a Rogue Scientist-run model session, a direct request such as `Solve Squares. https://www.kaggle.com/competitions/squares-in-squares` keeps the tool loop open when the lead returns a plan. Rogue Scientist checks for a completed candidate and a separate checker in the same project, both observed during the run. The checker must return a finite score for that candidate and stage the same artifact bytes. A plan, an unattached score, or a receipt from before the request leaves the task open. The session displays a reason if the model reports a blocker, repeatedly takes no action, or reaches its configured round limit. External submissions still require a separate decision.
+
+Set `ROGUESCIENTIST_LOCAL_CPU_ONLY=1` when launching Rogue Scientist to restrict Rogue Scientist Compute discovery and dispatch to the local machine. Kaggle competition metadata and file downloads remain available. The model provider still supplies inference.
+
+## Record the choice behind a scored trial
+
+Start from a completed baseline job in the same project. Give the lead the objective, score direction and compute constraints. For a local CPU task, the lead can check the machine with `roguescientist compute resources --provider local --json`, work alone or request a helper, and record its choice before launching a candidate.
+
+Rogue Scientist loads its scored-experiment skill for competition runs in the model harness. The Board follows the conversation’s Compute jobs, including baseline and checker jobs. It keeps failed attempts and checker errors visible. A verification receipt attaches to the artifact bytes that were checked. Editing or removing those bytes changes the Board status to **Needs verification again**.
+
+For countable work, the checker can add `coverage` to its `verified_local` metrics row. Use `accepted` for distinct cases the candidate actually supplied and passed, `total` for the evaluation population, `unit` for the case name, and optionally `fallback` for cases given a default result. The Board shows **Coverage not reported by checker** when these figures are unavailable.
+
+For classification, the Board can compare a verified validation, holdout, or out-of-fold prediction CSV with the checker's staged label CSV (or, once the checker has ended and its copy is removed, with the project's file when its bytes are still those the checker was given). It shows a confusion matrix only when the joined IDs reproduce the receipt's accuracy and coverage. With matching baseline predictions it also counts corrected and newly wrong cases. Press **E** on the Board to see the misclassified IDs. Unlabeled submission predictions are excluded.
+
+Pass `--decision plan.json` to `roguescientist compute submit`. The plan contains the lead session ID, helper session IDs, the two reasons, the baseline job ID and the direction. Rogue Scientist tells the lead its session ID and returns helper IDs with helper reports. An empty helper list records a solo decision.
+
+```json
+{
+  "session": "LEAD_SESSION_ID",
+  "helpers": [],
+  "modelReason": "I can test this deterministic change directly against the checker.",
+  "machineReason": "The packing checker uses CPU geometry and fits in local RAM.",
+  "baseline": "BASELINE_JOB_ID",
+  "direction": "min"
+}
+```
+
+Use the same workload and metric for both jobs. The worker compares the final finite local `score` with the baseline and saves an improved, tied, worse or unscored outcome. Positive improvement means better in either direction. In Rogue Scientist, open **Compute → Jobs → Decision** for the machine, models, reasons and local result. `roguescientist research evidence JOB_ID` also includes the independently verified comparison once both jobs have verification receipts. The comparison describes the whole attempt. Measuring a helper's individual contribution requires a separate controlled experiment.
+
+## What the Board picked in two real runs
+
+On December 6, 2026, GPT via Codex led two fresh projects in Rogue Scientist. Each prompt contained just “Solve Squares” or “Solve Titanic” and the corresponding Kaggle competition link. Rogue Scientist ran the jobs on the local CPU. The lead wrote a brief and score records. Neither prompt requested a plot, and the lead supplied no chart layout. Both scores below come from independent local checker jobs. Neither run submitted to Kaggle.
+
+### Squares in Squares
+
+The grid baseline scored **28.9376699166**. The candidate scored **28.0772402955**, a **2.97% reduction**. The checker accepted all **1,000 puzzles**, covering **500,500 square placements** with zero fallback. Compared with the grid, 30 puzzles changed and 970 stayed the same.
+
+During the run, the Board drew the score history from `roguescientist-score.jsonl` and showed job status, verification and puzzle coverage. When the same session reopened with the visual fixes, Rogue Scientist recognized the baseline and candidate packing files. It drew the two layouts at the same scale and made all 30 changed puzzle IDs selectable. For puzzle 5, the enclosing side fell from 3 to 2.7071533.
+
+Candidate `job-b17bd776607448b8` · checker `job-854fe586199142f4`.
+
+### Titanic
+
+On a fixed, stratified 25% validation split, the sex-only baseline got **171 of 223** passengers right (76.68%). Logistic regression got **184 of 223** right (**82.51%**), a gain of **5.83 percentage points**. Random forest scored 80.27% and gradient boosting scored 79.82%. The checker also checked the format and IDs of all 418 test predictions. Kaggle withholds those labels, so the accuracy above applies only to the 223 validation passengers.
+
+During the run, the Board drew a baseline and verified-score line and bars for candidate scores from Compute. When the lead wrote the score file, the accuracy chart replaced the Compute view. After the fixes, reopening that session kept the candidate comparison and added a confusion matrix by joining the checked predictions to the validation labels. It counted **20 baseline mistakes corrected**, **7 previously correct predictions now wrong**, and **39 remaining errors**. Press **E** to see those passengers.
+
+Candidate `job-2987f5606972443d` · checker `job-bdbdf19aa1dc4977`. An earlier run measured 756 of 891 correct using out-of-fold predictions, but its test launcher blocked the command that attached verification. The result documented above comes from the fresh repeat with a completed receipt.
+
+## From a competition to a verified submission file
+
+From the project directory, find a competition, inspect its evaluation and rules, then download its inputs.
+
+```sh
+roguescientist research kaggle search titanic --joined
+roguescientist research kaggle inspect titanic
+roguescientist research kaggle download titanic > data.json
+```
+
+Rogue Scientist hashes the downloaded archive, checksums the extracted files, and reports the snapshot directory. A repeated download verifies and reuses that directory. Use `--refresh` to ask Kaggle for the current archive. The `files`, `notebooks`, `discussions`, `leaderboard` and `submissions` commands read the corresponding competition records. To retrieve notebook code or messages, use `kaggle notebook OWNER/NOTEBOOK[/VERSION]` or `kaggle discussion COMPETITION TOPIC_ID`. Downloading a notebook only copies its files. Rules acceptance stays with the account holder. [Kaggle competitions](https://github.com/Kaggle/kaggle-cli/blob/main/docs/competitions.md) · [Kaggle notebooks](https://github.com/Kaggle/kaggle-cli/blob/main/docs/kernels.md)
+
+For Titanic, copy `titanic.py` and `check_titanic.py` from `examples/research` into your project. Use the same snapshot for both runs.
+
+```sh
+snapshot=$(python3 -c 'import json,os; print(os.path.relpath(json.load(open("data.json"))["directory"]))')
+for method in majority sex; do
+  roguescientist compute submit --name "Titanic $method" --input titanic.py --input "$snapshot" \
+    --output holdout.csv --output submission.csv -- python3 titanic.py "$method" "$snapshot"
+done
+```
+
+Use the returned job ID with `compute wait`. To verify the sex-based rule, set `best` to that run's ID. The checker independently reconstructs the holdout and checks the full competition file against the official sample.
+
+```sh
+result=".roguescientist-compute/$best"
+roguescientist compute submit --name "Check Titanic predictions" --input check_titanic.py \
+  --input "$snapshot" --input "$result/holdout.csv" --input "$result/submission.csv" \
+  -- python3 check_titanic.py "$snapshot" "$result"
+```
+
+After the checker completes, use `roguescientist research verify "$best" CHECKER_JOB_ID`. Rogue Scientist requires a completed second job, a `verified_local` metric naming the subject job, and a matching checksum for at least one subject artifact staged by the checker. The checker determines whether the evaluation itself is sound. Use `research evidence JOB_ID` for the command, recorded metrics, staged input hashes, current artifact hashes and linked receipts. Jobs run directly in the project without declared inputs have no input snapshot.
+
+### When a job fails
+
+A job that cannot start is refused when it is submitted, and no job is made of it. On this computer that is a program that is not there: the refusal names the versions of it that are (`python3` where `python` was asked for). On another machine it is the script the command starts, when that file belongs to the project and was not named as an input. Both end with "Nothing was started."
+
+A job that started and failed says why in one line: Rogue Scientist's own reason where it has one, otherwise the last line the program wrote, such as the closing line of a Python traceback. The Compute pane shows that line under the failed job, and `roguescientist compute status` and `roguescientist compute jobs` print it with the job. The log of a job that failed on this computer also says which programs the project's other jobs ended well with, and how many each: a project can hold two Pythons with different packages, and a script started with the wrong one fails on its first import.
+
+Every job can read its own id from `ROGUESCIENTIST_JOB_ID`, on each machine.
+
+### Kaggle
+
+Select **Compute → Resources → Run on Kaggle CPU**, or pass `--runtime kaggle` to `compute submit`. Rogue Scientist creates a private, versioned Kaggle script with internet access disabled. It runs on processors, or with a GPU when the job says it needs one (`--needs gpu`, within the account's weekly GPU hours). Kaggle retains the notebook in your account. Only send files suitable for that private workspace.
+
+Declared inputs travel inside the script while the script stays under 768 KiB, which is about 0.4 MiB of files. More than that, up to 1 GiB, is packed into one archive and uploaded as a private dataset attached to the script. Rogue Scientist deletes that dataset when the job has ended. What the job writes comes back as files, up to 1 GiB including metrics. Final logs are limited to 32 KiB. A job larger than the limit is refused when it is submitted, with the sizes, and nothing is started.
+
+Data that Kaggle holds already is attached on Kaggle and never sent from this computer. `--competition NAME` gives the job a competition's own files, by the short name in the competition's address, and `--dataset OWNER/NAME` gives it a dataset. Both can be repeated. Kaggle attaches a competition's data only for an account that has joined the competition and accepted its rules. The files appear under `/kaggle/input`, and the job's log begins with where each one is. If Kaggle does not attach something, the log says so. Attaching data is not a submission to the competition. If Kaggle could not remove the dataset Rogue Scientist uploaded for a job, the job's log names it so you can remove it.
+
+The Compute pane shows the account's weekly GPU hours as Kaggle reports them, and the agent is told the same number. A Kaggle job has no network, so nothing can be read from it while it runs. When it ends, the job reports how much of the machine's processors, memory and GPU its command used, and the pane and the agent both see that. Stopping a Kaggle job removes its notebook from your account, together with the files that were sent, so nothing of a stopped job comes back. Rogue Scientist only ever removes a notebook it made for that job.
+
+Kaggle is the free machine beside this computer: it suits a long run that should not hold this computer, and it starts in minutes, not seconds. Agents may start jobs there by themselves. They may also take Colab's free machine (`roguescientist compute allocate`) and start Hugging Face jobs on an account that pays from prepaid credit (below). Colab units and a Hugging Face account billed after use cost money, so those are yours to approve in **Compute**.
+
+The job uses the existing Compute worker, artifact directory and metrics board. An explicit `--minutes` sets the notebook time limit. The default is ten minutes. Account eligibility and remaining quota are determined by Kaggle. Rogue Scientist records elapsed time. Kaggle quota consumption is unknown unless confirmed by the provider. Stop may report that remote completion is unconfirmed. Use the notebook on Kaggle to check it, then `compute recover JOB_ID` to reconcile a confirmed version. Recovery never creates another notebook.
+
+## From a Hub revision to a local experiment
+
+Use **Research → HF models** or **HF datasets**. Select an item for its card, files and estimates. **Set revision** accepts a tag, branch, or commit. Downloads resolve it to a commit. **Cached files** lists revisions in the shared Hub cache.
+
+```sh
+roguescientist research hf search model facebook-fasttext-language-identification-lid.176.ftz
+roguescientist research hf inspect dataset papluca/language-identification
+roguescientist research hf preview dataset papluca/language-identification --split test --limit 3
+```
+
+The preview reports available configs, splits and schema. If the provider omits a schema, Rogue Scientist labels the schema inferred from the sample. Add `--stream --limit N` for up to N JSON Lines without downloading the whole split. `hf estimate` reports selected weight file sizes and, when available, parameter count and FP16 parameter storage. Actual runtime memory depends on the model, batch and workload. [Hub CLI](https://huggingface.co/docs/huggingface_hub/en/guides/cli)
+
+To reproduce the language identification run, copy `examples/research/language_id.py` into the project. Download and stage the two pinned files, then submit them to the same local Compute worker.
+
+```sh
+roguescientist research hf download model Serkan007/facebook-fasttext-language-identification-lid.176.ftz \
+  lid.176.ftz --revision 6dd7746e0cf2c6a328b718bb83a06b16e61131d9 --stage > model.json
+roguescientist research hf download dataset papluca/language-identification test.csv \
+  --revision aa56583bf2bc52b0565770607d6fc3faebecf9e2 --stage > data.json
+model=$(python3 -c 'import json; print(json.load(open("model.json"))["files"][0]["projectPath"])')
+data=$(python3 -c 'import json; print(json.load(open("data.json"))["files"][0]["projectPath"])')
+roguescientist compute submit --name "Language identification" --input language_id.py \
+  --input "$model" --input "$data" --input model.json --input data.json --output predictions.csv \
+  -- uv run --no-config --no-project --python 3.12 --script language_id.py "$model" "$data"
+```
+
+### External submissions and publication
+
+A completed job's artifacts stay in the project. **Prepare submission** or **Prepare publication** snapshots the selected artifact and its evidence locally. To prepare from an agent or shell, use one of these forms.
+
+```sh
+roguescientist research prepare kaggle COMPETITION JOB_ID submission.csv
+roguescientist research prepare dataset OWNER/REPO JOB_ID predictions.csv evaluations/predictions.csv
+roguescientist research prepare model OWNER/REPO JOB_ID model.bin weights/model.bin
+```
+
+CSV preparation checks headers, row count, missing cells, and recognizable ID columns against the competition's downloaded sample. If more than one sample is possible, pass `--sample FILE`. Competition-specific value ranges and scoring belong in the experiment's verifier. This version supports CSV competitions with a static reference sample.
+
+The command **Review submission and publication requests** opens the Research library on its requests, and the library opens on them by itself while one is pending. Each request has a second row: the name of the job its file came from, when it was prepared, and the six letters its buttons name it by. The answer of `research prepare` says where the person approves, and that it is not the Inbox.
+
+**Research → Review requests** shows the file, byte count, SHA-256, job and destination. **Keep local** closes the dialog. **Withdraw** retires the local request. Explicit confirmation sends the frozen bytes. For the Hub, choose an existing model or dataset repository you can write to. Rogue Scientist records its visibility and parent commit and checks both again before upload. For Kaggle, Rogue Scientist saves the provider submission reference. When Kaggle has scored a submission the person sent, Rogue Scientist says the public and private score to the agent that leads in that project, once. Use `research scores RELEASE_ID` to refresh public and private scores when Kaggle supplies them. Historical submissions have their own provider references. Rogue Scientist only attributes a leaderboard result to a job through its receipt.
+
+A request with an uncertain response is locked against automatic retry. Inspect the destination before preparing another request. The agent CLI exposes preparation and inspection. External writes through Rogue Scientist require the interactive workspace. Ordinary shell permissions still apply to agents running other software directly.
+
+### Run on Hugging Face compute
+
+Open **Laboratory → Compute → Resources → Hugging Face Jobs**. Choose **Connect Hugging Face** once and refresh Resources after signing in. Choose **Log in with your browser**, then use **Open in browser** or **Copy link** in the terminal pane. **Copy code** copies the separate device code requested by Hugging Face. For ordinary terminal text in the Mac app, drag to select it and press **⌘C**. The provider requires an eligible account with a positive credit balance. **Hardware and prices** reads the current catalog, including CPU and GPU flavors. [Hugging Face Jobs guide](https://huggingface.co/docs/huggingface_hub/en/guides/jobs)
+
+Choose **Run on Hugging Face** and enter a container image, hardware flavor, command and whole-minute time limit. The prefilled CPU example prints 5050. Review the account, current per-minute rate, time limit, estimated compute cost and command. **Start paid job** approves one execution. Rogue Scientist checks the account and rate again before dispatch. The estimate is based on the quoted rate. Billing is managed by Hugging Face.
+
+Use **Compute → Jobs** to follow the job, stop it, or recover monitoring after an interruption. The Hub enforces a server-side timeout. At completion Rogue Scientist saves the last 200 console lines (up to 32 Ki characters) as `hf-output.txt` under the job's local artifacts. The command runs inside the selected image, so include its dependencies in that image.
+
+A job may name `inputs` and `outputs`, as on any other machine. Rogue Scientist packs the inputs (up to 1 GiB), uploads them to a private dataset repository of your account named `roguescientist-jobs`, and the job fetches them before the command starts. What the command writes comes back the same way, and the job's folder in that repository is deleted when the job has ended. The image needs Python 3 for this. To fetch and return the files, the container receives your Hub token as a job secret, and the review dialog says so. The command itself is started without the token. A job without inputs and outputs runs as before, and no token is forwarded. Bucket mounts are outside this version.
+
+On an account that pays from prepaid credit, an agent may start Hugging Face jobs by itself with `roguescientist compute submit --runtime hf --flavor NAME --image IMAGE --minutes N`. Prepaid credit is all that such an account can spend, so nothing can be charged beyond it. Rogue Scientist reads the balance from Hugging Face before each job, keeps back what the jobs still running can cost, and refuses a job whose longest run could cost more than what is free. The agent that leads the work is told the balance, the part of it that ends first and the price of each machine, and chooses from that. `roguescientist compute credit` prints the balance and `roguescientist compute prices` lists the machines. The Compute pane shows the same balance on the Hugging Face line. On an account billed after use, every job is still yours to approve in the pane.

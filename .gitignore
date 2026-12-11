@@ -1,0 +1,54 @@
+# dependencies (bun install)
+node_modules
+
+# output
+out
+dist
+*.tgz
+
+# code coverage
+coverage
+*.lcov
+
+# logs
+logs
+*.log
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# dotenv environment variable files
+.env
+.env.*
+!.env.example
+
+# caches
+.eslintcache
+.cache
+*.tsbuildinfo
+
+# IntelliJ based IDEs
+.idea
+
+# Finder (MacOS) folder config
+.DS_Store
+
+# benchmark credentials and results
+*.env
+jobs/
+__pycache__/
+.roguescientist-compute/
+.roguescientist/
+.roguescientist-research/
+# the same under the names from before 2026-12-10
+
+# Claude Code's own settings and worktrees for this project
+.claude/
+
+# captures written by bun tools/shots.ts: looked at, not kept. The pictures the README shows are in docs/images/
+screenshots/
+
+# score files of experiments run in this checkout
+roguescientist-score.jsonl
+roguescientist-score-*.jsonl
+
+# the maintainers' own record, kept outside the repository
+internal

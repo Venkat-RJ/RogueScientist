@@ -1,0 +1,73 @@
+# Rogue Scientist: example configuration
+#
+# Copy to ~/.roguescientist/config.yaml (or run `roguescientist config path` to see the location).
+# Every key is optional. Unknown or invalid values are reported in
+# Settings and by `roguescientist config check`; the rest of the file still loads.
+# An endpoint, agent or workflow with a mistake in it is left out whole.
+#
+# Changing a setting inside Rogue Scientist rewrites this file without comments. A file
+# with comments or other hand edits is first copied next to it as
+# config.yaml.bak (then config.yaml.bak.2 and so on: an earlier copy is never
+# overwritten). A file that cannot be parsed is not rewritten at all.
+#
+# Secrets never go in this file. Reference an environment variable with
+# api_key_env and export the key in your shell. An endpoint, ACP agent or MCP
+# server that holds something that looks like a key is not loaded.
+
+theme: roguescientist              # roguescientist | gruvbox | catppuccin | tokyo-night | nord | rose-pine | lab-coat
+default_agent: auto        # auto | openai | anthropic | openrouter | <endpoint id>
+# default_model: your-model-id    # only used when default_agent names a provider
+default_mode: general      # general | laboratory. The mode of new tabs; Ctrl+G o switches a tab
+permission_mode: allow-all # allow-all | ask | accept-edits | read-only. allow-all: agents edit and run commands without asking
+mascot: true
+startup: new              # new | restore (reopen last time's tabs and panes)
+helpers: ask              # ask | off. ask: an agent may bring in other agents (helpers, research paths); you approve each request unless permission_mode is allow-all
+
+# Added to every agent's system prompt where the runtime supports it.
+# instructions: Prefer small, reviewable changes.
+
+# A shortcut needs ctrl or alt, or a key that types nothing (f1 to f12, escape,
+# the arrow keys): a plain letter would be taken away from what you type.
+keys:
+  leader: ctrl+g           # command mode: one more key picks the action
+  palette: ctrl+p
+  sessions: f2
+  models: f3
+  inbox: f4
+  logs: f5
+  help: f1
+  cancel: ctrl+c
+  newline: ctrl+j
+  quit: ctrl+q
+
+# The two limits in minutes go up to 35791 (a little under 25 days, the longest
+# a timer runs); a larger number is lowered to that. 0 means no limit.
+limits:
+  max_concurrent_agents: 24  # agents running a turn at once: a lead, its research paths and their sub agents
+  max_turn_minutes: 0        # a turn's age at which it is stopped; 0 disables (training can take hours)
+  max_quiet_minutes: 20      # minutes with nothing from the agent before its turn is stopped; 0 disables
+  max_retries: 1             # retries of a failed workflow step
+  max_messages: 12           # agent-to-agent messages per workflow run
+  max_review_rounds: 2       # review and revise rounds
+  max_run_minutes: 60        # whole workflow run; 0 disables
+  max_tool_rounds: 0         # tool-call rounds in one turn of a model run by Rogue Scientist; 0: no limit
+
+# Direct model endpoints (anything that speaks the OpenAI chat completions API).
+# Hosted endpoints bill your own account with that provider.
+endpoints:
+  ollama:
+    name: Ollama
+    base_url: http://localhost:11434/v1
+    category: local
+  # OpenRouter free models are built in. Use a separate endpoint for other models.
+  # openrouter-custom:
+  #   name: OpenRouter
+  #   base_url: https://openrouter.ai/api/v1
+  #   api_key_env: OPENROUTER_API_KEY
+  #   category: hosted
+  #   models: [qwen/qwen3-coder, deepseek/deepseek-chat]
+  # vllm:
+  #   name: Lab GPU box
+  #   base_url: http://gpu-box.local:8000/v1
+  #   category: open-weight
+  #   context_window: 131072

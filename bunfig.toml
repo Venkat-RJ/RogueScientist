@@ -1,0 +1,3 @@
+# Read by Bun when it starts in this directory. Only the tests are configured here.
+[test]
+preload = ["./tests/preload.ts"]

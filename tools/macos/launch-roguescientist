@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+resources="$(cd "$(dirname "$0")" && pwd -P)"
+project="${HOME}"
+if [ "${1:-}" = "--cwd" ] && [ "$#" -eq 2 ]; then
+  project="$2"
+elif [ "$#" -ne 0 ]; then
+  echo "Usage: Rogue Scientist [--cwd directory]" >&2
+  exit 2
+fi
+cd "$project"
+project="$(pwd -P)"
+
+# Finder starts GUI apps without the CLI provider paths commonly set by a shell.
+export PATH="$resources/runtime:$HOME/.local/bin:$HOME/.local/node/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec "$resources/Ghostty.app/Contents/MacOS/ghostty" \
+  --config-default-files=false \
+  --config-file="$resources/ghostty.conf" \
+  --working-directory="$project" \
+  -e "$resources/roguescientist/bin/roguescientist" --cwd "$project"

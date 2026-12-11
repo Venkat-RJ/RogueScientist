@@ -1,0 +1,8 @@
+[project]
+name = "roguescientist-harbor"
+version = "0.1.0"
+description = "Harbor adapter that runs benchmark tasks through Rogue Scientist's headless mode"
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+include = ["roguescientist_harbor*"]

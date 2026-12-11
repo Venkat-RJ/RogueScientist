@@ -1,0 +1,368 @@
+/**
+ * A second model on a plateau. When the score of an experiment has stood still (src/board/keep.ts counts the turns),
+ * Rogue Scientist brings in another model: first for ideas, then for a turn at the work itself. Which model, and what it is
+ * told, is decided here and not by the agent that is stuck: that agent would describe the problem as it sees it,
+ * and how it sees it is why it is stuck. So the task is built from what is on record: the brief, and the attempts of
+ * the score file with what each reached.
+ *
+ * The other model is a helper like any other (src/collab/helpers.ts): a conversation of its own in a pane of its
+ * own, whose reply goes back to the asking agent as one message. While it works the asking agent is not asked to go
+ * on, so a turn "at the work itself" is the other model taking over for that stretch: its attempts are rows of the
+ * same score file, and the agent that was leading goes on from what it reached.
+ */
+import type { Lab, LiveSession } from "../core/lab"
+import type { Provider } from "../core/types"
+import type { HelperAsk } from "../collab/helpers"
+import { SCORE_FILE, latestBrief, precise } from "../ui/kit/board"
+import { readScoreFile } from "./judge"
+import { kept, targetText, type SecondLevel } from "./keep"
+import { stillReached } from "../providers/limits"
+import { ideasOf } from "../collab/ideas"
+import { lastAssistantText } from "../core/reduce"
+import { DIRECTION_FORM } from "./directions"
+
+/** The makers of the models an agent runs on, as far as a name says: two agents of one family think alike more than two of different ones. */
+export function familyOf(p: { id: string; name: string }): string {
+  const t = `${p.id} ${p.name}`.toLowerCase()
+  return /claude|anthropic/.test(t) ? "anthropic" : /codex|gpt|openai|chatgpt/.test(t) ? "openai" : /gemini|antigravity|google/.test(t) ? "google" : /\bgrok\b|\bxai\b/.test(t) ? "xai" : p.id
+}
+
+/**
+ * Who is asked: an agent of another family when one is available, otherwise another agent, otherwise another model
+ * of the same agent, and failing all of these the same agent again, which at least starts without the conversation
+ * that led to the plateau. `prefer` (ROGUESCIENTIST_SECOND, an agent's id or name) is taken when it is available.
+ */
+export function chooseSecond(lab: Lab, lead: LiveSession, prefer = process.env.ROGUESCIENTIST_SECOND): { provider: Provider; model?: string; same: boolean } | undefined {
+  const all = lab.pathChoices()
+  if (!all.length) return undefined
+  const wanted = prefer?.trim().toLowerCase()
+  const named = wanted ? all.find(p => p.id.toLowerCase() === wanted || p.name.toLowerCase() === wanted) : undefined
+  const mine = all.find(p => p.id === lead.record.provider)
+  const family = mine ? familyOf(mine) : lead.record.provider
+  const other = named ?? all.find(p => p.id !== lead.record.provider && familyOf(p) !== family) ?? all.find(p => p.id !== lead.record.provider)
+  if (other && other.id !== lead.record.provider) return { provider: other, same: false }
+  if (!mine) return undefined
+  const model = (lab.models.get(mine.id) ?? []).find(m => m.id !== lead.record.model && !m.default && lab.mayResearch(mine.id, m.id))?.id
+  return { provider: mine, ...(model ? { model } : {}), same: true }
+}
+
+/** A model that reasons at length, by its name: the wrong one for a quick opinion. */
+const HEAVY = /high|max|deep|think|pro\b/i
+/** For an opinion, the agent's usual model unless that is one that reasons at length and it has a quicker one. */
+export function quickModel(lab: Lab, provider: Provider): string | undefined {
+  const models = lab.models.get(provider.id) ?? []
+  const usual = models.find(m => m.default) ?? models[0]
+  if (!usual || !HEAVY.test(usual.id)) return undefined
+  return models.find(m => !HEAVY.test(m.id))?.id
+}
+/** How long a second opinion may take before Rogue Scientist ends it (ROGUESCIENTIST_OPINION_MS). */
+export const OPINION_MS = Number(process.env.ROGUESCIENTIST_OPINION_MS) || 150_000
+/**
+ * How long a turn at the work, or a check of a claim, may take before Rogue Scientist ends it (ROGUESCIENTIST_HANDS_MS). The model is
+ * told ten minutes; a few more are left for it to end by itself. Without a limit one call that never came back held
+ * the asking agent at "waiting for 1 agent" for the rest of its goal (a live run, 2026-12-07).
+ */
+export const HANDS_MS = Number(process.env.ROGUESCIENTIST_HANDS_MS) || 15 * 60_000
+
+const few = (text: unknown, max: number) => { const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : ""; return t.length > max ? t.slice(0, max - 1) + "…" : t }
+
+/** What the other model is told: the problem as the brief has it, what was tried and what each attempt reached, and what is wanted of it. */
+export function secondTask(level: SecondLevel, lead: LiveSession, leadName: string, still: number, minutes = 10, claim?: string, tries?: number): string {
+  const cwd = lead.record.cwd
+  const brief = latestBrief([...lead.history, ...lead.items])?.brief
+  const read = readScoreFile(cwd)
+  const lower = read?.goal === "min"
+  const rows = (read?.rows ?? []).slice(-12).reverse().map(r => {
+    const what = r.out ? "does not count" : !Number.isFinite(r.score) ? "failed, no score" : precise(r.score) + (read?.best?.n === r.n ? " (the best)" : "")
+    return `- row ${r.n}: ${few(r.row.note, 160) || "no note"}: ${what}`
+  })
+  const stuck = `${leadName} is working in this directory on the problem below and has stopped making progress: its last ${tries ? `${tries} attempts` : still === 1 ? "turn" : `${still} turns`} brought ${kept.get(lead.record.id)?.crawl ? "next to no gain (each under a hundredth of the way still to go)" : "no real gain"}.`
+  const meanwhile = tries ? "the other agent goes on working meanwhile and reads your answer when its turn ends, so be quick" : "the other agent waits for you meanwhile"
+  // what the person asked for now, which may be newer than the brief: a brief written for "shorter than 812" was
+  // read as the goal by the second model, which then said the goal was met while the person had asked for 805
+  const aim = kept.get(lead.record.id)
+  const goal = aim?.objective ? `The goal the person set, which is what counts: ${aim.objective}${/[.!?]$/.test(aim.objective) ? "" : "."}${aim.target ? ` It is reached when the best score is ${targetText(aim.target, read?.goal)}.` : ""}` : ""
+  const about = [
+    goal,
+    brief?.problem ? `Problem: ${few(brief.problem, 600)}` : "",
+    brief?.measure ? `Measured: ${few(brief.measure, 400)}` : "",
+    brief?.budget ? `Budget: ${few(brief.budget, 200)}` : "",
+    read?.best ? `Best so far: ${precise(read.best.score)} (${lower ? "lower" : "higher"} is better), after ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}.` : "",
+    rows.length ? `What was tried, newest first (every attempt is a row of ${SCORE_FILE}):\n${rows.join("\n")}` : "",
+  ].filter(Boolean).join("\n")
+  // the agent said the goal cannot be reached: that claim is what is to be judged, from the record and not from its telling
+  if (claim) return [
+    `A check is wanted. ${leadName} is working in this directory on the problem below and now says that the goal cannot be reached. Its reason: ${claim}${/[.!?]$/.test(claim) ? "" : "."}`,
+    about,
+    `You have about two minutes, and the other agent waits for you meanwhile. Open a file only when your answer depends on what is in it, and two files at most. Do not change any file and run no command.`,
+    `Reply first with one sentence: does that reason show that the goal cannot be reached, yes or no, and why. A search that found nothing is not such a reason; a bound that follows from the problem is. If it does not show it, name at most three ways of a different kind from what was tried that could still get there, the most promising first, each with the cheapest way to find out.`,
+  ].filter(Boolean).join("\n\n")
+  if (level === "opinion") return [
+    `A second opinion is wanted. ${stuck}`,
+    about,
+    `You have about two minutes, and ${meanwhile}: answer from what is said here. Open a file only when an idea depends on what is in it, and two files at most. Do not change any file and run no command: ideas are wanted from you, not attempts.`,
+    `Reply with at most three ideas of a different kind from what was tried, the most promising first. For each one say what to do, why it could beat the best score, and the cheapest way to find out. If you think the best score is at or near what is possible, say so and say why.`,
+  ].filter(Boolean).join("\n\n")
+  return [
+    `It is your turn at this problem. ${stuck} Ideas from a second model did not move it either, so you work on it yourself now, for this one turn, and ${leadName} goes on afterwards from what you reach.`,
+    about,
+    `Choose one approach of a different kind from what was tried and run it, in about ${minutes} minutes. Write every attempt as a row of ${SCORE_FILE} in the form the rows there already have, with a note that begins with a name for the attempt, three to six words, then a colon and the detail. Do not change the program that measures the score. When you beat the best, save the result the way the best so far is saved, so that the next agent starts from it.`,
+    `Reply with the result in one sentence (better, the same, worse or failed, and by how much), then what you tried and why it helped or did not, then what you would try next.`,
+  ].filter(Boolean).join("\n\n")
+}
+
+/** The request for the helper, or why nobody can be asked. */
+export function secondAsk(lab: Lab, lead: LiveSession, level: SecondLevel, still: number, claim?: string, tries?: number): { ask: HelperAsk; who: string } | undefined {
+  const chosen = chooseSecond(lab, lead)
+  if (!chosen) return undefined
+  const leadName = lab.providers.get(lead.record.provider)?.name ?? "Another agent"
+  // ideas are wanted quickly; a turn at the work itself gets the agent's usual model
+  const model = chosen.model ?? (level === "opinion" ? quickModel(lab, chosen.provider) : undefined)
+  const who = chosen.provider.name + (model ? ` (${model})` : chosen.same ? ", in a conversation of its own" : "")
+  return { ask: { agent: chosen.provider.id, ...(model ? { model } : {}), task: secondTask(level, lead, leadName, still, undefined, claim, tries) }, who }
+}
+
+/**
+ * A fresh mind, when the score of work that an agent leads has hardly moved.
+ *
+ * In a run of 12 hours the one that led started 48 paths, nearly all asked for an "independent" construction, and
+ * the score made one real gain, by putting together what others had published. The person knew this problem
+ * (2026-12-09): a language model thinks and gets stuck in a local optimum. The conversation of the one that leads is
+ * full of the approach it is on, and every path is briefed by it. So the way out has to come from outside it: a
+ * model that has seen nothing of the run, the strongest there is and mostly of another family than the one that
+ * leads (Claude where Codex leads, and the other way round), which only thinks: the person wanted it at the highest
+ * effort, running no experiment and no attempt, a fresh mind that thinks, answers and speaks.
+ *
+ * It is not given a score to beat: the person held that the first place as the whole purpose would bias it, and
+ * that pure curiosity should drive it. It is asked what has not been looked at.
+ */
+/** How long a fresh mind may think before Rogue Scientist ends it (ROGUESCIENTIST_FRESH_MS). */
+export const FRESH_MS = Number(process.env.ROGUESCIENTIST_FRESH_MS) || 30 * 60_000
+/**
+ * The model taken as the strongest of a family, where the agent has it. An agent's list of models does not say which
+ * is strongest, so this is a name and not a live fact: ROGUESCIENTIST_FRESH_MODEL names another, and the agent's usual model
+ * is taken where neither is in its list.
+ */
+const STRONGEST: Record<string, string[]> = { anthropic: ["fable"] }
+
+/**
+ * The families the person named for a fresh mind. Claude and GPT, for each other: Claude where Codex leads, and the
+ * other way round. And Grok beside either, as one more fresh mind (2026-12-09). Each of them that is not the family
+ * of the one that leads is asked, at the same time.
+ */
+const FRESH_FAMILIES = ["anthropic", "openai", "xai"]
+/**
+ * Who thinks: one agent of each family the person named, other than the family of the one that leads, whose service
+ * has not said that a limit is reached. Where none of those can be asked, one agent of any other family.
+ *
+ * And with them every agent the person keeps for thinking (`thinks_only`), each on its usual model. The person
+ * wanted, of the services with a small free allowance (2026-12-09), the same fresh mind approach for them too: the
+ * usage limit there is very small, and as mere runners of experiments their diversity would not be fully used.
+ * In that run they had been given 14 paths, 12 of which failed at their start:
+ * a path is hundreds of replies, a view from outside is one. These are asked for a few lines (`short`), since the
+ * one that leads reads all the answers together.
+ *
+ * Who may be asked, and on which model, is the person's to set (`research_roles` and `think_models` in the
+ * settings, the rows "Agents in research" on the screen): by default every model can be one that thinks, and the
+ * person can change that (2026-12-09). So every agent that may think is asked: the families named above at
+ * length, every other in short. One the person gave no thinking to is not asked, and each model the person named
+ * for an agent gives an answer of its own. ROGUESCIENTIST_FRESH_MODEL, where it is set, still names the model of the long
+ * question.
+ */
+export function chooseFreshAll(lab: Lab, lead: LiveSession, now = Date.now(), wanted = process.env.ROGUESCIENTIST_FRESH_MODEL): Array<{ provider: Provider; model?: string; short?: boolean }> {
+  const all = lab.modelChoices()
+  const mine = all.find(p => p.id === lead.record.provider)
+  const family = mine ? familyOf(mine) : lead.record.provider
+  const free = (p: Provider) => { const l = lab.limits.get(p.id); return !l || !stillReached(l, now) }
+  const others = all.filter(p => p.id !== lead.record.provider && familyOf(p) !== family && free(p) && lab.mayThink(p.id))
+  const named = FRESH_FAMILIES.map(f => others.find(p => familyOf(p) === f)).filter((p): p is Provider => !!p)
+  // every other agent that may think: one kept for thinking whatever its family, and one that is also given paths
+  // where it is of another family than the one that leads
+  // where none of the named families and nobody kept for thinking can be asked, one agent of any other family is asked at length
+  const kept = all.filter(p => p.id !== lead.record.provider && free(p) && lab.thinksOnly(p.id) && !named.includes(p))
+  const atLength = named.length || kept.length ? named : others.slice(0, 1)
+  const thinkers = all.filter(p => p.id !== lead.record.provider && free(p) && !atLength.includes(p) && (lab.thinksOnly(p.id) || (lab.mayThink(p.id) && familyOf(p) !== family)))
+  // the models the person named for an agent, those of them the agent has (all of them while its list is not known)
+  // and not one the person keeps from thinking (`model_roles`): a mark on such a model stays in the file and is not used
+  const chosen = (provider: Provider) => { const ids = (lab.models.get(provider.id) ?? []).map(m => m.id), mine = lab.thinkModels(provider.id).filter(m => lab.mayThink(provider.id, m)); return ids.length ? mine.filter(m => ids.includes(m)) : mine }
+  const long = atLength.flatMap(provider => {
+    const models = (lab.models.get(provider.id) ?? []).map(m => m.id), w = wanted?.trim()
+    if (w && models.includes(w)) return [{ provider, model: w }]
+    const mine = chosen(provider)
+    if (mine.length) return mine.map(model => ({ provider, model }))
+    // the strongest of its family that may think, and where that one may not, its usual model or the first that may
+    const model = (STRONGEST[familyOf(provider)] ?? []).find(m => models.includes(m) && lab.mayThink(provider.id, m)) ?? lab.usualFor(provider.id, "think")
+    return [{ provider, ...(model ? { model } : {}) }]
+  })
+  // a service that marks several of its models for this is asked once for each of them (Hugging Face: two makers)
+  const short = thinkers.flatMap(provider => {
+    const mine = chosen(provider)
+    const marked = mine.length ? mine : (lab.models.get(provider.id) ?? []).filter(m => m.thinks && lab.mayThink(provider.id, m.id)).map(m => m.id)
+    const usual = lab.usualFor(provider.id, "think")
+    return marked.length ? marked.map(model => ({ provider, model, short: true })) : [{ provider, ...(usual ? { model: usual } : {}), short: true }]
+  })
+  return [...long, ...short]
+}
+/**
+ * The model an agent is asked on when it only thinks and the person named none, in words for the settings: the one
+ * taken as the strongest of a family that gets the long question, the models a service marks for this (Hugging
+ * Face: one of each of two makers, read from its price list), and else its usual model.
+ */
+export function usualThinking(lab: Lab, p: Provider): string {
+  const models = lab.models.get(p.id) ?? [], ids = models.map(m => m.id)
+  const strong = FRESH_FAMILIES.includes(familyOf(p)) ? (STRONGEST[familyOf(p)] ?? []).find(m => ids.includes(m) && lab.mayThink(p.id, m)) : undefined
+  if (strong) return strong
+  const marked = models.filter(m => m.thinks && lab.mayThink(p.id, m.id)).map(m => m.id.split("/").at(-1)!)
+  if (marked.length) return `by price, one of each maker (${marked.join(", ")})`
+  const usual = lab.usualFor(p.id, "think") ?? (models.find(m => m.default) ?? models[0])?.id
+  return usual ? `its usual model (${usual})` : "its usual model"
+}
+/** The first of them. */
+export const chooseFresh = (lab: Lab, lead: LiveSession, now = Date.now(), wanted = process.env.ROGUESCIENTIST_FRESH_MODEL): { provider: Provider; model?: string } | undefined => chooseFreshAll(lab, lead, now, wanted)[0]
+
+/**
+ * The view across fields, asked with every question to a mind from outside. The paths of a run ask alike because
+ * one agent writes all their tasks (86 paths in 11 lines of work, one of which took 42% of the attempts, a live run,
+ * 2026-12-09), and "what has not been looked at" is still answered from inside the problem's own field. The person
+ * said yes to this sentence on 2026-12-09, as one of three things to build.
+ */
+export const CROSS = "Say also which other field has solved a problem of this shape, and what that field would try first."
+/** What every question to a mind from outside ends with: the view across fields, and each direction on a line that can be kept as a row. */
+const ENDS = `${CROSS} ${DIRECTION_FORM}`
+
+/** How long minds asked for a few lines may think before Rogue Scientist ends them: before the first paths, and in a further round of a plateau (ROGUESCIENTIST_START_MS). */
+export const START_MS = Number(process.env.ROGUESCIENTIST_START_MS) || 5 * 60_000
+/**
+ * How long after minds from outside were last heard they are asked again, while the best still has hardly moved
+ *: the time every research path has, and an hour where that was set shorter. The person asked for
+ * every hour, and a run started with paths of ten minutes would otherwise ask every agent kept for thinking six
+ * times an hour, from allowances that are small. ROGUESCIENTIST_AGAIN_MINUTES names another time.
+ */
+export const againMs = (pathMinutes: number) => (Number(process.env.ROGUESCIENTIST_AGAIN_MINUTES) || Math.max(60, pathMinutes)) * 60_000
+/**
+ * What a mind is asked before the first research path: the problem as the brief has it, that nothing was tried, and
+ * what the one that leads has in mind where its brief says so. It is asked for what an agent beginning on this would
+ * be least likely to take, and for the view across fields. A few lines, of every agent: the work has not begun and
+ * waits for none of them longer than START_MS.
+ */
+export function startTask(lead: LiveSession): string {
+  const all = [...lead.history, ...lead.items]
+  const brief = latestBrief(all)?.brief
+  const first = all.find(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as { text?: string } | undefined
+  const minded = (brief?.approaches ?? []).map(a => `- ${few(a.name + (a.why ? `: ${a.why}` : ""), 200)}`)
+  return [
+    "A view from outside is wanted, and only that. You are asked to think: you have no tools here and need none. Your one answer is all that is wanted of you.",
+    "Agents are about to begin work on the problem below. Nothing has been tried yet.",
+    [
+      brief?.problem ? `Problem: ${few(brief.problem, 900)}` : first?.text ? `What the person asked for, in their words: ${few(first.text, 600)}` : "",
+      brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
+    ].filter(Boolean).join("\n"),
+    minded.length ? `What the one that leads them has in mind so far:\n${minded.join("\n")}` : "",
+    `Do not solve it, and do not aim at a score. Name the one direction that an agent beginning on this would be least likely to take and that you think most worth a look: the question it would answer, why the answer could matter, and the first thing someone would do to look into it. ${CROSS} A few lines and no more: several models are asked this at the same time, and their answers are read together. ${DIRECTION_FORM}`,
+  ].filter(Boolean).join("\n\n")
+}
+/** The requests before the first paths, one for each agent that is asked at a plateau, each on its usual effort. */
+export function startAsks(lab: Lab, lead: LiveSession): Array<{ ask: HelperAsk; who: string }> {
+  const task = startTask(lead)
+  return chooseFreshAll(lab, lead).map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), task }, who: c.provider.name + (c.model ? ` (${c.model})` : "") }))
+}
+/** Where it is kept that the minds were asked before the first paths of a conversation: once for a run, also after a restart. */
+export const startKey = (leadId: string) => `start:asked:${leadId}`
+
+/** What the fresh mind is told: the problem in the person's own words and as the brief has it, how long the work has stood, and every approach that was taken, a line each. */
+export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = false): string {
+  // the short question has one size for what the paths said and what minds said before: a small allowance refuses a
+  // long message, and what was added for the one was not taken from the other
+  const before = saidBefore(lab, lead.record.id, short ? 900 : 2400)
+  const brief = latestBrief([...lead.history, ...lead.items])?.brief
+  const first = [...lead.history, ...lead.items].find(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as { text?: string } | undefined
+  // one line for each path, by the name and the task it was given, and what each said it would try (roguescientist ideas)
+  const paths = lab.store.sessions(1000).filter(r => r.parentId === lead.record.id && /^↳ [^·]+ · /.test(r.title) && !THOUGHT.test(r.title)).sort((a, b) => a.createdAt - b.createdAt).map(r => `- ${few(r.title.replace(/^↳ /, ""), 150)}`)
+  const ideas: string[] = []
+  // a service with a small allowance refuses a long message for its size (HTTP 413 from Groq, a live run, 2026-12-09)
+  let room = short ? 2500 - before.join("\n").length : 9000
+  for (const i of [...ideasOf(lab.store, lead.record.id)].reverse()) {
+    const line = `- ${i.path || "the one that leads"}: ${few(i.text, 200)}`
+    if ((room -= line.length) < 0) break
+    ideas.push(line)
+  }
+  if (short) return [
+    "A view from outside is wanted, and only that. You are asked to think: you have no tools here and need none. Your one answer is all that is wanted of you.",
+    `Several agents have worked on the problem below for a long time and have come to a stand: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`,
+    [
+      brief?.problem ? `Problem: ${few(brief.problem, 900)}` : first?.text ? `What the person asked for, in their words: ${few(first.text, 600)}` : "",
+      brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
+    ].filter(Boolean).join("\n"),
+    paths.length ? `The paths that were taken, by name (${paths.length}): ${paths.map(p => p.slice(2).split(" · ")[0]).join(", ")}` : "",
+    ideas.length ? `What the paths said they were about to try, newest first:\n${ideas.join("\n")}` : "",
+    before.length ? `${BEFORE}\n${before.join("\n")}` : "",
+    "You have seen none of that work, and that is why you are asked. Do not improve what is listed, and do not aim at a score. Name the one direction in this problem that nothing above has looked at and that you think most worth a look: the question it would answer, why the answer could matter, and the first thing someone would do to look into it. " + CROSS + " A few lines and no more: several models are asked this at the same time, and their answers are read together. " + DIRECTION_FORM,
+  ].filter(Boolean).join("\n\n")
+  return [
+    "A view from outside is wanted, and only that. You are asked to think: run no command, open no file, change nothing. Your one answer is all that is wanted of you, so take the time it needs.",
+    `Several agents have worked on the problem below for a long time and have come to a stand: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`,
+    [
+      first?.text ? `What the person asked for, in their words: ${few(first.text, 600)}` : "",
+      brief?.problem ? `Problem: ${few(brief.problem, 900)}` : "",
+      brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
+    ].filter(Boolean).join("\n"),
+    paths.length ? `Every path that was taken, in the order they began, by its name and how its task begins (${paths.length}):\n${paths.join("\n")}` : "",
+    ideas.length ? `What the paths said they were about to try, newest first:\n${ideas.join("\n")}` : "",
+    before.length ? `${BEFORE}\n${before.join("\n")}` : "",
+    "You have seen none of that work, and that is why you are asked. Do not improve what is listed, and do not aim at a score: say what in this problem has not been looked at. Give three to five approaches of another kind than everything above. For each: the question it would answer, why the answer could matter, and the first thing someone would do to look into it. If you think everything above shares one assumption that may be wrong, name it first. " + ENDS,
+  ].filter(Boolean).join("\n\n")
+}
+
+/** A conversation that only thought, by its title: a fresh mind or a question of `roguescientist think`. It is no path. */
+export const THOUGHT = /^↳ (fresh-mind|think-)/
+/** How a question to a mind from outside begins the part that says what minds said before. */
+export const BEFORE = "What minds from outside said when they were asked before, newest first, as each began:"
+/** The conversations that only thought for this one, the latest first. */
+const thoughts = (lab: Lab, leadId: string) => lab.store.sessions(1000).filter(r => r.parentId === leadId && THOUGHT.test(r.title)).sort((a, b) => b.createdAt - a.createdAt)
+/**
+ * When a mind from outside was last heard for this conversation, asked by Rogue Scientist or by the one that leads (roguescientist
+ * think): when the last of them ended, and not when it was asked. A first round of a plateau may think for half an
+ * hour, and counted from the asking the next round came when the paths started on its answers had had 25 of their
+ * 60 minutes. Read from the record, so a restart knows it too.
+ */
+export function lastThought(lab: Lab, leadId: string): number | undefined {
+  try { const all = thoughts(lab, leadId); return all.length ? Math.max(...all.map(r => Math.max(r.createdAt, r.updatedAt ?? 0))) : undefined } catch { return undefined }
+}
+/**
+ * How each earlier answer of a mind from outside began, a line each, the latest first, within `room` characters.
+ * A mind asked again an hour later sees none of the earlier answers otherwise, and the same direction came twice
+ * from two models in one round (a live run, 2026-12-09). Only an answer that was given whole, which is what the
+ * one that leads was handed: of a mind that Rogue Scientist ended at its time the half that had come is no answer.
+ */
+function saidBefore(lab: Lab, leadId: string, room: number): string[] {
+  const lines: string[] = []
+  try {
+    for (const r of thoughts(lab, leadId)) {
+      if (!lab.store.events({ sessionId: r.id, type: "turn.completed", limit: 1 }).length) continue
+      const text = lastAssistantText(lab.store.lastItems(r.id, 40)).replace(/\s+/g, " ").trim()
+      if (!text) continue
+      const line = `- ${r.title.replace(/^↳ /, "").split(" · ")[0]}: ${few(text, 170)}`
+      if ((room -= line.length) < 0) break
+      lines.push(line)
+    }
+  } catch { /* asked without it */ }
+  return lines
+}
+
+/**
+ * The requests for fresh minds, one for each agent that is asked: none when no agent of another family can be asked
+ * now. `before` is set where the question says how earlier answers began: what Rogue Scientist then says of these minds says
+ * so too (askFresh in collab/helpers.ts).
+ */
+export function freshAsks(lab: Lab, lead: LiveSession, stood: string, again = false): Array<{ ask: HelperAsk; who: string; before?: true }> {
+  const chosen = chooseFreshAll(lab, lead)
+  if (!chosen.length) return []
+  const told = (task: string) => (task.includes(BEFORE) ? { before: true as const } : {})
+  // a further round of one plateau is a few lines of everyone, each on its usual effort: it comes every hour
+  if (again) { const lines = freshTask(lab, lead, stood, true); return chosen.map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), task: lines }, who: c.provider.name + (c.model ? ` (${c.model})` : ""), ...told(lines) })) }
+  const task = freshTask(lab, lead, stood), shortTask = chosen.some(c => c.short) ? freshTask(lab, lead, stood, true) : ""
+  return chosen.map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), effort: "max" as const, task: c.short ? shortTask : task }, who: c.provider.name + (c.model ? ` (${c.model})` : ""), ...told(c.short ? shortTask : task) }))
+}
+
+/** The first of them. */
+export const freshAsk = (lab: Lab, lead: LiveSession, stood: string): { ask: HelperAsk; who: string } | undefined => freshAsks(lab, lead, stood)[0]

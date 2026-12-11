@@ -1,0 +1,350 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["huggingface_hub==2.6.0"]
+# ///
+"""One approved Hub Job, monitored through the official API."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+# A job's files travel through one private dataset repository of the account: packed and uploaded before the job
+# starts, fetched by the job itself, and what the job writes comes back the same way. The folder of a job is removed
+# when the job has ended. Before this a job on Hugging Face could take no file and gave back only its console text.
+STAGE_REPO = "roguescientist-jobs"
+INPUT_BYTES = 1024 * 1024 * 1024
+OUTPUT_BYTES = 1024 * 1024 * 1024
+
+# What runs in the container in place of the command: it fetches the files, runs the command among them, and sends
+# back what the command wrote. The command itself does not get the account's token.
+BOOT = r'''
+import json, os, subprocess, sys, tarfile, tempfile
+from pathlib import Path
+job = json.loads(os.environ["ROGUESCIENTIST_JOB"])
+try:
+    import huggingface_hub
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "--root-user-action=ignore", "huggingface_hub"], stdout=subprocess.DEVNULL)
+from huggingface_hub import HfApi
+api = HfApi()
+root = Path(tempfile.mkdtemp()).resolve()
+work, artifacts = root / "work", root / "artifacts"
+work.mkdir()
+artifacts.mkdir()
+if job["inputs"]:
+    pack = api.hf_hub_download(job["repo"], job["id"] + "/inputs.tar.gz", repo_type="dataset", local_dir=str(root / "in"))
+    with tarfile.open(pack) as files:
+        try:
+            files.extractall(work, filter="data")
+        except TypeError:
+            files.extractall(work)
+metrics = root / "metrics.jsonl"
+env = dict(os.environ, ROGUESCIENTIST_METRICS_FILE=str(metrics), ROGUESCIENTIST_ARTIFACT_DIR=str(artifacts), ROGUESCIENTIST_JOB_ID=job["id"])
+for name in ("HF_TOKEN", "ROGUESCIENTIST_JOB"):
+    env.pop(name, None)
+run = subprocess.run(job["argv"], cwd=work, env=env)
+found = {p.relative_to(artifacts).as_posix(): p for p in artifacts.rglob("*") if p.is_file()}
+if not run.returncode:
+    for name in job["outputs"]:
+        if name not in found:
+            found[name] = work / name
+if metrics.exists():
+    found["metrics.jsonl"] = metrics
+result, total = dict(exitCode=run.returncode, outputs=[], missing=[]), 0
+with tarfile.open(root / "outputs.tar", "w") as out:
+    for name, path in found.items():
+        if not path.resolve().is_relative_to(root) or not path.is_file():
+            result["missing"].append(name)
+            continue
+        total += path.stat().st_size
+        if total > job["outputLimit"]:
+            result["missing"].append(name)
+            continue
+        out.add(path, arcname=name)
+        result["outputs"].append(name)
+if result["outputs"]:
+    api.upload_file(path_or_fileobj=str(root / "outputs.tar"), path_in_repo=job["id"] + "/outputs.tar", repo_id=job["repo"], repo_type="dataset")
+api.upload_file(path_or_fileobj=json.dumps(result).encode(), path_in_repo=job["id"] + "/result.json", repo_id=job["repo"], repo_type="dataset")
+sys.exit(run.returncode or (1 if result["missing"] else 0))
+'''
+
+
+def staged_files(directory, job):
+    folder = directory / "input"
+    files = sorted(file for file in folder.rglob("*") if file.is_file()) if folder.is_dir() else []
+    return files, list(job.get("outputs") or [])
+
+
+def stage(api, directory, job, repo, files, outputs):
+    """Send the job's files ahead of it. Returns the command to run in the container and what goes with it."""
+    import tarfile
+    if sum(file.stat().st_size for file in files) > INPUT_BYTES:
+        raise ValueError("Hugging Face Jobs take at most %d MiB of declared inputs with a job." % (INPUT_BYTES // 1048576))
+    token = getattr(api, "token", None)
+    if not token:
+        from huggingface_hub import get_token
+        token = get_token()
+    if not token:
+        raise ValueError("Connect a Hugging Face account first.")
+    api.create_repo(repo, repo_type="dataset", private=True, exist_ok=True)
+    if files:
+        pack = directory / "hf-inputs.tar.gz"
+        with tarfile.open(pack, "w:gz", compresslevel=1) as out:
+            for file in files:
+                out.add(file, arcname=file.relative_to(directory / "input").as_posix())
+        api.upload_file(path_or_fileobj=str(pack), path_in_repo=job["id"] + "/inputs.tar.gz", repo_id=repo, repo_type="dataset")
+    request = dict(repo=repo, id=job["id"], argv=job["argv"], outputs=outputs, inputs=bool(files), outputLimit=OUTPUT_BYTES)
+    return ["python3", "-c", BOOT], dict(env={"ROGUESCIENTIST_JOB": json.dumps(request), "HF_HUB_DISABLE_PROGRESS_BARS": "1"}, secrets={"HF_TOKEN": token})
+
+
+def unstage(api, job, repo):
+    """Nothing of a job that has ended stays in the account's repository."""
+    try:
+        api.delete_folder(job["id"], repo_id=repo, repo_type="dataset")
+    except Exception:
+        pass
+
+
+def collect(api, directory, job, repo):
+    """Bring back what the job wrote, file by file under the job's own output directory. Returns what the job reported."""
+    import tarfile
+    fetch = lambda name: api.hf_hub_download(repo, job["id"] + "/" + name, repo_type="dataset", local_dir=str(directory / "hf-download"), force_download=True)
+    try:
+        try:
+            result = json.loads(Path(fetch("result.json")).read_text())
+        except Exception:
+            return None  # the job ended before it could report: its console text is all there is
+        output = Path(job["outputDir"]).resolve()
+        if result.get("outputs"):
+            wanted = set(result["outputs"])
+            with tarfile.open(fetch("outputs.tar")) as pack:
+                for member in pack:
+                    name = member.name
+                    path = output / name
+                    if not member.isfile() or name not in wanted or path.resolve() != path or not path.is_relative_to(output) or ".." in path.parts or name in {"run.log", "hf-output.txt"}:
+                        raise ValueError("Invalid artifact path from Hugging Face")
+                    with pack.extractfile(member) as source:
+                        if name == "metrics.jsonl":
+                            # the job's own measurements are added to the record of what it cost, not put in its place
+                            with Path(job["metricsPath"]).open("ab") as target:
+                                target.write(source.read())
+                            continue
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        with path.open("wb") as target:
+                            while chunk := source.read(1024 * 1024):
+                                target.write(chunk)
+        return result
+    finally:
+        unstage(api, job, repo)
+
+
+def quote(api, flavor):
+    hardware = next((item for item in api.list_jobs_hardware() if item.name == flavor), None)
+    if hardware is None or hardware.availability == "not_available":
+        raise ValueError("Choose available hardware from the Hugging Face hardware list.")
+    if hardware.unit_label != "minute" or not isinstance(hardware.unit_cost_micro_usd, int) or hardware.unit_cost_micro_usd < 0:
+        raise ValueError("Hugging Face did not provide a usable per-minute price.")
+    return dict(flavor=flavor, microUsdPerMinute=hardware.unit_cost_micro_usd, namespace=api.whoami()["name"])
+
+
+def reading(api, identity, seen):
+    """
+    One look at what a running job uses: processors, memory and, where there is one, the GPU. The Hub gives the
+    processors as a share of what the machine has (cpu_usage_pct of cpu_millicores); here it is kept as Rogue Scientist keeps
+    it everywhere, in hundredths of one core, beside how many cores the machine has, with the mean and the most
+    over the run so that the last look alone does not stand for all of it.
+    """
+    # The Hub sends one reading a second. The first of a look says 0 for the processors whatever the job is doing
+    # (seen 2026-12-07 on a job keeping two processes busy; a rate needs two readings), so the third is taken.
+    now = None
+    try:
+        stream = iter(api.fetch_job_metrics(**identity, follow=True))
+        try:
+            for _ in range(3):
+                now = next(stream, now)
+        finally:
+            getattr(stream, "close", lambda: None)()
+    except Exception:
+        if now is None:
+            return seen
+    if not isinstance(now, dict):
+        return seen
+    usage = dict(seen.get("usage", {}))
+    number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+    cores = now.get("cpu_millicores") / 1000 if number(now.get("cpu_millicores")) and now.get("cpu_millicores") else None
+    if cores and number(now.get("cpu_usage_pct")):
+        percent = now["cpu_usage_pct"] * cores
+        looks, total = seen.get("looks", 0) + 1, seen.get("total", 0) + percent
+        usage.update(cpuCount=cores, cpuPercent=percent, cpuAveragePercent=total / looks, cpuPeakPercent=max(seen.get("peak", 0), percent))
+        seen = dict(seen, looks=looks, total=total, peak=usage["cpuPeakPercent"])
+    if number(now.get("memory_used_bytes")):
+        usage["memoryBytes"] = max(now["memory_used_bytes"], 0)
+    if number(now.get("memory_total_bytes")) and now.get("memory_total_bytes"):
+        usage["memoryTotalBytes"] = now["memory_total_bytes"]
+    gpus = [gpu for gpu in (now.get("gpus") or {}).values() if isinstance(gpu, dict)]
+    if gpus:
+        if all(number(gpu.get("utilization")) for gpu in gpus):
+            usage["gpuPercent"] = sum(gpu["utilization"] for gpu in gpus) / len(gpus)
+        if all(number(gpu.get("memory_used_bytes")) and number(gpu.get("memory_total_bytes")) for gpu in gpus):
+            usage["gpuMemoryBytes"] = sum(gpu["memory_used_bytes"] for gpu in gpus)
+            usage["gpuMemoryTotalBytes"] = sum(gpu["memory_total_bytes"] for gpu in gpus)
+    return dict(seen, usage=usage)
+
+
+def account(api):
+    """Who is signed in and how the account pays. With prepaid billing the credit that was loaded is the most a job can cost."""
+    me = api.whoami()
+    return dict(namespace=me["name"], billingMode=me.get("billingMode"))
+
+
+def credits(api):
+    """
+    The credit of the account, as the Hub reports it (GET /api/settings/billing/credits, in the Hub's own API
+    description): the whole balance, each grant or purchase with when it ends, and how the account pays. "prepaid
+    accounts can only use their credits" are the Hub's words for that mode.
+    """
+    from huggingface_hub.utils import build_hf_headers, get_session
+    reply = get_session().get(api.endpoint + "/api/settings/billing/credits", headers=build_hf_headers(token=getattr(api, "token", None)), timeout=15)
+    if reply.status_code != 200:
+        raise ValueError("Hugging Face did not report the account's credit (" + str(reply.status_code) + ").")
+    data = reply.json()
+    if not isinstance(data.get("balanceUsd"), (int, float)) or data["balanceUsd"] < 0:
+        raise ValueError("Hugging Face did not report a usable credit balance.")
+    return dict(balanceUsd=data["balanceUsd"], billingMode=data.get("billingMode"),
+                balances=[dict(type=item.get("type"), balanceUsd=item.get("balanceUsd"), expiresAt=item.get("expiresAt"))
+                          for item in data.get("balances") or [] if isinstance(item.get("balanceUsd"), (int, float))])
+
+
+def hardware(api):
+    """The machines there are, with what each has and costs."""
+    rows = []
+    for item in api.list_jobs_hardware():
+        if item.unit_label != "minute" or not isinstance(item.unit_cost_micro_usd, int):
+            continue
+        gpu = getattr(item, "accelerator", None)
+        rows.append(dict(name=item.name, cpu=str(getattr(item, "cpu", "") or ""), memory=str(getattr(item, "ram", "") or ""),
+                         gpu=(str(getattr(gpu, "quantity", "") or "") + " " + str(getattr(gpu, "model", "") or "")).strip() if gpu else "",
+                         microUsdPerMinute=item.unit_cost_micro_usd, availability=str(item.availability)))
+    return rows
+
+
+def atomic_write(path, text):
+    temp = path.with_suffix(".tmp")
+    temp.write_text(text)
+    temp.replace(path)
+
+
+def execute(api, directory, recovering, pause=time.sleep):
+    job = json.loads((directory / "record.json").read_text())
+    config = job["hf"]
+    receipt = directory / "hf-job.json"
+    stop = directory / "stop"
+    namespace = config["namespace"]
+    files, outputs = staged_files(directory, job)
+    staged = bool(files or outputs)
+    repo = namespace + "/" + STAGE_REPO
+    if receipt.exists():
+        remote = json.loads(receipt.read_text()).get("id")
+        if not remote:
+            raise RuntimeError("Submission outcome unknown. Check Hugging Face Jobs for " + job["id"] + " before starting another job.")
+    else:
+        if recovering:
+            return dict(status="failed", error="No Hugging Face dispatch receipt. Start a new job after review.")
+        current = quote(api, config["flavor"])
+        if current["namespace"] != namespace or current["microUsdPerMinute"] > config["microUsdPerMinute"]:
+            raise ValueError("Hugging Face account or price changed. Review a fresh job.")
+        seconds = int(job["deadlineAt"] / 1000 - time.time())
+        if seconds <= 0 or stop.exists():
+            return dict(status="cancelled")
+        # The files go ahead of the job. Sending them starts nothing that is paid for, so a failure here is a plain one.
+        command, extra = job["argv"], {}
+        if staged:
+            try:
+                command, extra = stage(api, directory, job, repo, files, outputs)
+            except Exception:
+                unstage(api, job, repo)
+                raise
+        # Persist intent before the remote write. An ambiguous dispatch is never repeated.
+        atomic_write(receipt, json.dumps({"namespace": namespace, "name": job["id"]}))
+        remote = api.run_job(image=config["image"], command=command, flavor=config["flavor"],
+                             timeout=seconds, scheduling_timeout=max(5, min(seconds, 86400)),
+                             namespace=namespace, name=job["id"], attempts=1, **extra).id
+        if not remote:
+            raise RuntimeError("Hugging Face did not return a job ID.")
+        atomic_write(receipt, json.dumps({"namespace": namespace, "id": remote}))
+    identity = dict(job_id=remote, namespace=namespace)
+    with Path(job["logPath"]).open("a") as log:
+        log.write("Hugging Face job https://huggingface.co/jobs/" + namespace + "/" + remote + "\n")
+    last_stage = None
+    cancelled = False
+    seen = {}
+    while True:
+        info = api.inspect_job(**identity)
+        state = info.status.stage
+        if state != last_stage:
+            with Path(job["logPath"]).open("a") as log:
+                log.write("Hugging Face status: " + state + "\n")
+            last_stage = state
+        running = getattr(getattr(info, "durations", None), "running_secs", None)
+        usage = {}
+        if isinstance(running, (int, float)) and running >= 0:
+            usage = dict(remoteSeconds=running, estimatedUsd=running * config["microUsdPerMinute"] / 60_000_000)
+            atomic_write(Path(job["metricsPath"]), json.dumps(usage) + "\n")
+        # What the job is using of its machine, as the Hub measures it, read while it runs and kept for the pane
+        # (usage.json in the job's directory, which hf.ts passes on). A reading that does not come is no error.
+        if state == "RUNNING":
+            seen = reading(api, identity, seen)
+        usage.update(seen.get("usage", {}))
+        if usage:
+            atomic_write(directory / "usage.json", json.dumps(usage))
+        if state in {"COMPLETED", "ERROR", "DELETED", "CANCELED", "CANCELLED"}:
+            # A fresh snapshot also makes recovery after a partial download idempotent.
+            output = ""
+            for line in api.fetch_job_logs(**identity, tail=200):
+                output = (output + line.rstrip("\n") + "\n")[-32768:]
+            atomic_write(Path(job["outputDir"]) / "hf-output.txt", output)
+            with Path(job["logPath"]).open("a") as log:
+                log.write(output)
+            reported = collect(api, directory, job, repo) if staged else None
+            if state == "COMPLETED":
+                return dict(status="completed", exitCode=0, usage=usage)
+            missing = (reported or {}).get("missing")
+            return dict(status="cancelled" if state.startswith("CANCEL") else "failed", usage=usage,
+                        error="Missing or invalid artifact: " + ", ".join(missing) if missing else info.status.message or state,
+                        **({"exitCode": reported["exitCode"]} if reported and reported.get("exitCode") else {}))
+        if (stop.exists() or time.time() >= job["deadlineAt"] / 1000) and not cancelled:
+            api.cancel_job(**identity)
+            cancelled = True
+        if time.time() > job["deadlineAt"] / 1000 + 90:
+            return dict(status="disconnected", recoverable=True, error="Remote stop is unconfirmed. Recover the job to check it.")
+        pause(3)
+
+
+def main():
+    from huggingface_hub import HfApi
+    api = HfApi(endpoint="https://huggingface.co")
+    if sys.argv[1] == "quote":
+        return quote(api, sys.argv[2])
+    if sys.argv[1] == "account":
+        return account(api)
+    if sys.argv[1] == "hardware":
+        return hardware(api)
+    if sys.argv[1] == "credits":
+        return credits(api)
+    if os.environ.get("NODE_ENV") == "test":
+        raise ValueError("Live Hugging Face Jobs are disabled during tests.")
+    directory = Path(sys.argv[2])
+    try:
+        return execute(api, directory, sys.argv[1] == "recover")
+    except Exception as error:
+        uncertain = (directory / "hf-job.json").exists()
+        return dict(status="disconnected" if uncertain else "failed", recoverable=uncertain, error=str(error))
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main()))
+    except Exception as error:
+        sys.exit(str(error))

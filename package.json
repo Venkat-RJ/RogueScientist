@@ -1,0 +1,37 @@
+{
+  "name": "roguescientist",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "roguescientist": "bin/roguescientist"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/proper-lockfile": "^4.1.4",
+    "@types/react": "^19.3.3"
+  },
+  "peerDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@opentui/core": "^0.9.13",
+    "@opentui/react": "^0.9.13",
+    "@xterm/headless": "^6.0.0",
+    "jose": "^6.3.0",
+    "openai": "^7.71.0",
+    "proper-lockfile": "^4.1.2",
+    "react": "^19.3.1"
+  },
+  "version": "0.1.0",
+  "scripts": {
+    "start": "./bin/roguescientist",
+    "check": "tsc --noEmit",
+    "test": "bun test",
+    "shots": "bun tools/shots.ts",
+    "gallery": "bun tools/gallery.tsx"
+  },
+  "engines": {
+    "bun": ">=1.3.14"
+  }
+}
