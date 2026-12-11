@@ -140,6 +140,7 @@ for the jobs.
 | `tests/` | One file per part; `fixture-home.ts` and `helpers.ts` build throwaway homes |
 | `tools/` | `shot.ts` and `shots.ts` (captures), `sim-live.ts`, `sim-lines.ts` (the Analytics page), `gallery.tsx`, `samples.ts`, `package-macos.sh` with `macos/` (the Mac app) |
 | `bench/` | Running benchmark tasks through Rogue Scientist |
+| `site/` | The public page, one file. `.github/workflows/pages.yml` publishes it to GitHub Pages with `docs/images/board.png` beside it. To look at a change, copy both into one folder and open `index.html` |
 | `docs/images/` | The pictures the README shows. `bun tools/shots.ts` writes captures of every screen at four sizes to `screenshots/`, which git ignores: take them to look at a change |
 
 The README is the quickstart. Use the [workspace guide](docs/workspace.md)
