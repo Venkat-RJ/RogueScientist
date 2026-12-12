@@ -19,6 +19,11 @@ import { AgentIcon } from "./agent-icon"
 import { KEEP_OPENING } from "../board/keep"
 import { ChangedRow, DelegationCard, HANG, MARK_W, PlanCard, UNDER, ResultsCard, TaskCard, outcomeLine, planCount, writtenCount } from "./kit/runtime"
 import { NAME } from "../core/name"
+import { looksSaid, toolLooks, toolSaid, toolsChanged } from "./kit/acts"
+import { OwnIcon, PathsCard, Placed, SkillCard, ViewsCard, placedExtra, usePlaceWidth } from "./chat-cards"
+import { bestMoved, bestValue, dayOf, hourOf, isSurveyNote, isViewsNote, sameDay, spark, surveyCard, viewsOf, withHeadline, type SurveyCard, type ViewRow } from "./kit/chat"
+import type { SessionRecord } from "../core/types"
+import type { PriorRow } from "../prior/store"
 
 // A call about other agents (wait for them, write to them, end them) has a mark of its own: "↳" is what goes before
 // the name of a subagent that made a call, and "↳ Wait for lines, words" read as one more of theirs when it was the
@@ -310,6 +315,14 @@ interface RowProps {
   work?: string
   /** That turn brought a new best score. */
   won?: boolean
+  /** The row above already says whose this is and when (it is one line of a stretch, opened): no heading of its own. */
+  headless?: boolean
+  /** For the note of the views from outside: the models that were asked, as they stand at a time. */
+  views?: (now: number) => ViewRow[]
+  /** For the note of the literature survey: how it stands. */
+  survey?: SurveyCard
+  /** For a note of a new best: the best before it, and the last few bests with this one. */
+  bests?: { before?: number; last: number[] }
 }
 
 /**
@@ -422,8 +435,12 @@ function ToolRow({ item, expanded, full, selected, width, onToggle, pendingPermi
   const own = titleOf(item)
   const by = item.by && !(find && own !== item.title) ? item.by : undefined
   const calm = calmTitle(item)
+  // a command that ended well and was Rogue Scientist's own: what it did to the run, with what that was about beside it
+  const saidAs = find || sub || job ? undefined : toolSaid(item)
   const shownTitle = find ? item.title : sub ? sub.name || own : calm
-  const head = toolHeading(width, { title: shownTitle, by, note: open || ticking ? "" : purpose, status: warned, parts: parts.filter(Boolean), time })
+  // the icon of a place a row names takes columns of its own beside the words
+  const placeW = usePlaceWidth(), iconsW = saidAs?.did ? placedExtra(shownTitle, placeW) : 0
+  const head = toolHeading(width - iconsW, { title: shownTitle, by, note: open || ticking ? "" : saidAs?.about ?? purpose, status: warned, parts: parts.filter(Boolean), time })
   // while searching, the rows of the output that have what is searched for stand in for the output
   const out = open && item.output && !find?.rows.length ? clipOutput(item.output, full ? OUTPUT_LINES_MORE : OUTPUT_LINES) : undefined
   // Under a running row: its last line of output on the left (or, from an agent that passes none on while a command
@@ -439,13 +456,13 @@ function ToolRow({ item, expanded, full, selected, width, onToggle, pendingPermi
   // opened, the command as it was: all of it when the title could not hold it, and its own words when the row shortened them
   const code = open && !find ? (item.command ? codeLines(item.command, full) : calm !== own ? codeLines(own, full) : undefined) : undefined
   const looked = open && !find ? lookedInAll(item, agent, ticking) : []
-  const markTone = warned ? c.warn : item.status === "ok" || answer ? c.faint : tone
+  const markTone = warned ? c.warn : saidAs?.did ? c.agent : item.status === "ok" || answer ? c.faint : tone
   // after "↳ sweep_a" a second arrow says nothing: what a subagent reported is marked with a dot (Experiment 026)
-  const icon = by && item.toolKind === "agent" ? "·" : ICON[item.toolKind]
+  const icon = by && item.toolKind === "agent" ? "·" : saidAs?.mark ?? ICON[item.toolKind]
   const mark = sub || job ? (unheard ? <text selectable={false} fg={c.muted}>?</text> : <StateMark state={(sub ? SUBAGENT[sub.state] : JOB[job!.state]).state} live={live} />)
     : running ? <Spinner tone={pendingPermission ? "warn" : "agent"} />
     : <text selectable={false} fg={markTone}>{failed ? "✗" : item.status === "unreported" ? "?" : icon}</text>
-  const titleTone = running || live ? c.text : sub || job ? c.muted : tone
+  const titleTone = running || live || saidAs?.did ? c.text : sub || job ? c.muted : tone
   const sideTone = failed || (sub ? sub.state === "failed" : job ? job.state === "failed" || job.state === "killed" : false) ? c.error : c.faint
   // what a subagent was asked, its own counts and what it last said; where a background command writes
   const task = sub?.task ? flat(sub.task) : "", said = sub?.said ? flat(sub.said) : ""
@@ -457,7 +474,8 @@ function ToolRow({ item, expanded, full, selected, width, onToggle, pendingPermi
     <box height={1} flexDirection="row" backgroundColor={selected ? c.raised : undefined} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onToggle(item.id) } }}>
       {by ? <text wrapMode="none" selectable={false} fg={c.muted} flexShrink={0}>{"↳ " + (head.by ? head.by + " " : "")}</text> : null}
       <box width={2} flexShrink={0}>{mark}</box>
-      <text wrapMode="none" selectable={false} fg={titleTone} flexGrow={1} flexShrink={1}>{find?.title.length ? found(head.title, find.title.filter(m => m.end <= (head.title === item.title ? head.title.length : head.title.length - 1)), current, c) : head.title}{head.note ? <span fg={c.faint}>{"  " + head.note}</span> : null}</text>
+      {saidAs?.did ? <><Placed text={head.title} fg={titleTone} room={Bun.stringWidth(head.title) + iconsW} /><text wrapMode="none" selectable={false} fg={c.faint} flexGrow={1} flexShrink={1}>{head.note ? "  " + head.note : ""}</text></>
+        : <text wrapMode="none" selectable={false} fg={titleTone} flexGrow={1} flexShrink={1}>{find?.title.length ? found(head.title, find.title.filter(m => m.end <= (head.title === item.title ? head.title.length : head.title.length - 1)), current, c) : head.title}{head.note ? <span fg={c.faint}>{"  " + head.note}</span> : null}</text>}
       {head.side ? <text wrapMode="none" selectable={false} fg={sideTone} flexShrink={0}>{" "}{head.status ? <span fg={c.warn}>{head.status}</span> : null}{head.side.slice(head.status.length)}</text> : null}
     </box>
     {lastShown || didShown ? <box height={1} flexDirection="row" paddingLeft={2}>
@@ -503,7 +521,7 @@ export function keepShort(text: string): string | undefined {
   return [goal ? `work at the goal: ${goal}` : "go on with the next step", last ? "the last turn" : left ? `${left} left` : ""].filter(Boolean).join(" · ")
 }
 
-export const ItemView = memo(function ItemView({ item, expanded, full, selected, width, onToggle, pendingPermission, find, current, delegation, lead, outcome, folded, plan, cwd, agent, attached, inCard, repeat, oldBoard, oldBrief, work, won }: RowProps) {
+export const ItemView = memo(function ItemView({ item, expanded, full, selected, width, onToggle, pendingPermission, find, current, delegation, lead, outcome, folded, plan, cwd, agent, attached, inCard, repeat, oldBoard, oldBrief, work, won, headless, views, survey, bests }: RowProps) {
   const c = useTheme()
   const framed = useContext(PaneFramedContext)
   const inner = Math.max(10, width - 4)
@@ -544,9 +562,12 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
       // What the person wrote is the one row with a background (the best terminal agents all do this and nothing
       // else has one). A goal they set says that it is one, in a word; a message carried in says from whom.
       // in a frame the band keeps one column clear of the edge at each side, and its words stand where they stood
-      return <box id={item.id} flexShrink={0} marginTop={1} marginLeft={framed ? 1 : 0} marginRight={framed ? 1 : 0} backgroundColor={c.raised} paddingLeft={framed ? 1 : 2} paddingRight={framed ? 0 : 1} paddingTop={1} paddingBottom={1} flexDirection="row" {...(folds || repeat ? press : {})}>
-        <text width={MARK_W} flexShrink={0} wrapMode="none" selectable={false} fg={collab && !goal ? c.muted : c.accent} attributes={BOLD}>{collab && !goal ? "↳ " : "› "}</text>
+      // their own message is headed "You" and the time, as a reply is headed by its agent: who spoke is read at the left edge
+      const own = !collab && !goal && !find
+      return <box id={item.id} flexShrink={0} marginTop={1} marginLeft={framed ? 1 : 0} marginRight={framed ? 1 : 0} backgroundColor={c.raised} paddingLeft={framed ? 1 : 2} paddingRight={framed ? 0 : 1} paddingTop={own ? 0 : 1} paddingBottom={own ? 0 : 1} flexDirection="row" {...(folds || repeat ? press : {})}>
+        <text width={MARK_W} flexShrink={0} wrapMode="none" selectable={false} fg={collab && !goal ? c.muted : c.accent} attributes={BOLD}>{collab && !goal ? "↳ " : own ? "▌ " : "› "}</text>
         <box flexGrow={1} flexShrink={1} minWidth={0}>
+          {own ? <box height={1} flexDirection="row"><text fg={c.accent} attributes={BOLD} wrapMode="none" selectable={false} flexGrow={1}>You</text>{width >= TIME_FROM_WIDTH ? <text fg={c.faint} wrapMode="none" selectable={false} flexShrink={0}>{hourOf(item.ts) + " "}</text> : null}</box> : null}
           {goal ? <text fg={c.accent} attributes={BOLD} wrapMode="none" selectable={false}>Goal</text> : null}
           {collab && !goal ? <text fg={match ? c.warn : c.muted} attributes={BOLD} wrapMode="none">{`${handoff ? handoff.label + " " : ""}from ${item.from ?? "another agent"}`}</text> : null}
           {said}
@@ -559,18 +580,38 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
       </box>
       // A request for help is a thing of its own under what the agent said: who was asked, and how each stands.
       // Until Rogue Scientist has read the request (the reply is still arriving) it reads as a quotation, as before.
-      const prose = localLinks(delegation ? proseAround(item.text) : presentable(item.text), cwd)
+      const text = localLinks(delegation ? proseAround(item.text) : presentable(item.text), cwd)
+      // the first sentence of a reply is its headline; while it still arrives it is plain, so that it does not change under the eye
+      const prose = item.streaming ? text : withHeadline(text)
+      const mark = agent ? agentMark(agent) : undefined, name = mark?.short ?? "Agent"
+      const time = width >= TIME_FROM_WIDTH ? hourOf(item.ts) : "", news = won ? "  ★ new best" : ""
+      const ruleW = Math.max(0, width - 3 - MARK_W - Bun.stringWidth(name) - news.length - (time ? time.length + 2 : 0) - 1)
       return <box id={item.id} flexShrink={0}>
+        {/* A reply is headed by the icon of the company whose model wrote it, the agent's short name and the time, with a
+            thin rule to the edge: whose words these are is seen with several models at work, and where a reply begins
+            is seen in a long conversation. The person asked for the makers' real icons here (2026-12-12). A turn that
+            brought a new best says so in the heading. */}
+        {prose && !headless ? <box flexShrink={0} marginTop={1} height={1} paddingLeft={2} paddingRight={1} flexDirection="row" {...(work ? { onMouseDown: (e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(work) } } } : {})}>
+          <box width={MARK_W} height={1} flexShrink={0}>{agent ? <AgentIcon name={agent} /> : <text fg={c.agent} selectable={false}>●</text>}</box>
+          <text wrapMode="none" selectable={false} flexShrink={0}>
+            <span fg={c.text} attributes={BOLD}>{name}</span>
+            {news ? <span fg={c.good}>{news}</span> : null}
+            {time ? <span fg={c.faint}>{"  " + time}</span> : null}
+            <span fg={c.border}>{" " + "─".repeat(ruleW)}</span>
+          </text>
+        </box> : null}
         {/* A reply begins with its agent's own mark in its own colour, so that whose words these are is seen with
             several models at work; a turn that brought a new best score has a star there. Pictures in that place
             were tried and read as a toy. Nothing under it says what the turn took (the person found a line of its commands
             and its duration a nuisance): a click on the reply opens what it ran. A reply that opens with a card has the
             card's own mark. */}
-        {prose ? <box flexShrink={0} marginTop={1} paddingLeft={2} paddingRight={1} flexDirection="row" {...(work ? { onMouseDown: (e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(work) } } } : {})}>
-          <text width={MARK_W} flexShrink={0} wrapMode="none" selectable={false} fg={won ? c.good : agent ? agentMark(agent).color : c.agent}>{prose.trimStart().startsWith("```roguescientist") ? "  " : won ? "★ " : (agent ? agentMark(agent).glyph : "●") + " "}</text>
+        {prose ? <box flexShrink={0} marginTop={headless ? 1 : 0} paddingLeft={2} paddingRight={1} flexDirection="row" {...(work ? { onMouseDown: (e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(work) } } } : {})}>
+          <text width={MARK_W} flexShrink={0} wrapMode="none" selectable={false}>{"  "}</text>
           <box flexGrow={1} flexShrink={1} minWidth={0}><RichText content={prose} streaming={item.streaming} width={Math.max(10, width - 2 - MARK_W - 1)} oldBoard={oldBoard} oldBrief={oldBrief} /></box>
         </box> : null}
-        {delegation ? <DelegationCard delegation={delegation} lead={lead} width={width} open={expanded} selected={selected} onPress={() => onToggle(item.id)} /> : null}
+        {/* research paths are a card: each with whose model works on it, how far into its hour it is and how it stands */}
+        {delegation ? (delegation.helpers.length && delegation.helpers.every(h => h.path) ? <PathsCard delegation={delegation} width={width} open={expanded} selected={selected} onPress={() => onToggle(item.id)} />
+          : <DelegationCard delegation={delegation} lead={lead} width={width} open={expanded} selected={selected} onPress={() => onToggle(item.id)} />) : null}
         {outcome?.files.length ? <ChangedRow files={outcome.files} width={width} /> : null}
       </box>
     }
@@ -596,6 +637,15 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
     case "notice":
     {
       const room = Math.max(8, width - 2 - MARK_W - 1)
+      // What Rogue Scientist started by itself before the first paths is a card that says how it stands now: the other
+      // models asked for a view, and the literature survey as a skill in use. The note's own words open under it.
+      if (item.level === "info" && !find && ((views && isViewsNote(item.text)) || (survey && isSurveyNote(item.text)))) {
+        const who = /literature survey with (.+?): it searches/.exec(item.text)?.[1]
+        return <box id={item.id} flexShrink={0} backgroundColor={selected ? c.raised : undefined} onMouseDown={(e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(item.id) } }}>
+          {views && isViewsNote(item.text) ? <ViewsCard views={views} width={width} /> : <SkillCard survey={survey!} who={who} width={width} />}
+          {expanded ? <box paddingLeft={4} paddingRight={1} flexShrink={0}>{wrapText(item.text, room - 2).map((row, i) => <text key={i} fg={c.faint} wrapMode="none">{row}</text>)}</box> : null}
+        </box>
+      }
       // What Rogue Scientist says once, because something ended: the work it kept the agent at. Why, and how long it went on,
       // is the line under it; the whole account is a click away.
       const over = item.level === "info" && !find ? /^Rogue Scientist no longer keeps this agent working: ([\s\S]+?)\. It was asked to go on ([^:.]+)/.exec(item.text) : null
@@ -622,10 +672,36 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
       // A note that is not a warning is one row, and opens to the whole of it. The rows are laid out here, broken at
       // spaces: left to the terminal's own wrapping, "28.07710356" ended one row with "28." and began the next.
       const folds = !find && noticeFolds(item, width), shut = folds && !expanded
-      const rows = shut ? [crop(noticeLine(item.text), room)] : wrapText(item.text, room)
-      return <box id={item.id} flexShrink={0} paddingLeft={2} paddingRight={1} marginTop={item.level === "info" ? 0 : 1} backgroundColor={selected ? c.raised : undefined}
+      // A new best, shut: the score, how far it moved from the best before it, and the last few bests as a small chart.
+      const short = best && shut ? bestInShort(item.text)! : "", value = short ? bestValue(short) : undefined
+      if (short && value !== undefined) {
+        // the best before it is the one this conversation saw, or the one the note itself names
+        const was = Number(/ · was (-?[\d,]*\.?\d+)/.exec(short)?.[1]?.replace(/,/g, "") ?? NaN)
+        const moved = bestMoved(value, bests?.before ?? (Number.isFinite(was) ? was : undefined)), chart = spark(bests?.last ?? []), time = width >= TIME_FROM_WIDTH ? hourOf(item.ts) : ""
+        const head = short.split(" · ")[0]!, rest = short.split(" · ").slice(1).filter(p => !/^was /.test(p)).join(" · ")
+        const used = Bun.stringWidth(head) + (moved ? 2 + Bun.stringWidth(moved) : 0) + (chart ? 3 + chart.length : 0) + (time ? time.length + 1 : 0)
+        return <box id={item.id} flexShrink={0} height={1} flexDirection="row" paddingLeft={2} paddingRight={1} marginTop={1} backgroundColor={selected ? c.raised : undefined} onMouseDown={(e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(item.id) } }}>
+          <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}>
+            <span fg={c.good}>{"★ "}</span><span fg={c.good} attributes={BOLD}>{crop(head, room)}</span>
+            {moved ? <span fg={c.good}>{"  " + moved}</span> : null}
+            {chart && room - used >= 0 ? <span fg={c.good}>{"   " + chart}</span> : null}
+            {rest && room - used >= 12 ? <span fg={c.faint}>{"   " + crop(rest, room - used - 3)}</span> : null}
+          </text>
+          {time ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + time}</text> : null}
+        </box>
+      }
+      // What Rogue Scientist says of itself is begun by its own icon, and says when: read at the left edge, it is not the agent's.
+      const own = item.level === "info" && !best && !find
+      const time = own && shut && width >= TIME_FROM_WIDTH ? hourOf(item.ts) : ""
+      const rows = shut ? [crop(noticeLine(item.text), room - (time ? time.length + 1 : 0))] : wrapText(item.text, room)
+      return <box id={item.id} flexShrink={0} paddingLeft={2} paddingRight={1} marginTop={item.level === "info" ? 0 : 1} backgroundColor={selected ? c.raised : undefined} flexDirection={own ? "row" : "column"}
         {...(folds ? { onMouseDown: (e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(item.id) } } } : {})}>
         {find ? <box flexDirection="row"><text fg={fg} flexShrink={0} selectable={false}>{glyph + " "}</text><box flexGrow={1} flexShrink={1}><FoundRows id={item.id} find={find} current={current} c={c} fg={fg} /></box></box>
+          : own ? <>
+            <box width={MARK_W} height={1} flexShrink={0}><OwnIcon /></box>
+            <box flexGrow={1} flexShrink={1} minWidth={0}>{rows.map((row, i) => <text key={i} wrapMode="none" fg={shut ? c.muted : c.faint}>{row}</text>)}</box>
+            {time ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + time}</text> : null}
+          </>
           : rows.map((row, i) => <text key={i} wrapMode="none"><span fg={fg}>{i ? "  " : glyph + " "}</span><span fg={best && !shut && i ? c.faint : fg} attributes={best && shut ? BOLD : 0}>{row}</span></text>)}
       </box>
     }
@@ -646,7 +722,20 @@ export interface Known {
   cwd?: string
   /** Its agent's process is attached, or another Rogue Scientist runs its turn: what runs in the background is reported on. See RowProps.attached. */
   attached?: boolean
+  /** The conversations this one started, and the name of a service as the person knows it: for the card of the views from outside. */
+  children?: SessionRecord[]
+  nameOf?: (provider: string) => string
+  /** The project's record of prior work: for the card of the literature survey. */
+  prior?: PriorRow[]
 }
+
+/**
+ * A model that keeps its reasoning to itself leaves an entry that says only that it reasoned. It says nothing a
+ * person can use, and one stood between every two commands of a turn: it is not a row. While searching it is there
+ * like everything else.
+ */
+const SAYS_NOTHING = /^Reasoned\b[^\n]*\nThis model did not give the text of its reasoning\.?\s*$/
+export const shownInChat = (items: Item[]) => (items.some(i => i.kind === "reasoning" && SAYS_NOTHING.test(i.text)) ? items.filter(i => !(i.kind === "reasoning" && SAYS_NOTHING.test(i.text))) : items)
 
 /**
  * The rows a conversation is drawn in, newest last: its entries, with runs of quiet steps as one row each, and only
@@ -655,7 +744,7 @@ export interface Known {
  */
 export function transcriptRows(items: Item[], limit: number, o: { searching?: boolean; alone?: (id: string) => boolean; /** The last answers of the turns that have ended: the work of each is one row. */ ends?: ReadonlySet<string> } = {}): { rows: Array<Item | Steps>; hidden: number } {
   if (o.searching) { const rows = items.length > limit ? items.slice(items.length - limit) : items; return { rows, hidden: items.length - rows.length } }
-  const all = quietRows(items, o.alone, o.ends)
+  const all = quietRows(shownInChat(items), o.alone, o.ends)
   let shown = 0, from = all.length
   while (from > 0 && shown < limit) { from--; const row = all[from]!; shown += isSteps(row) ? row.items.length : 1 }
   // only what the rows before these hold: a note the chat never shows (a goal, which is on the Board) counted as
@@ -670,7 +759,7 @@ export function transcriptRows(items: Item[], limit: number, o: { searching?: bo
  */
 export function conversationRows(items: Item[], limit: number, o: Parameters<typeof transcriptRows>[2] & { open?: ReadonlySet<string>; waits?: (id: string) => boolean } = {}): { rows: Array<Item | Steps | Stretch>; hidden: number } {
   if (o.searching) return transcriptRows(items, limit, o)
-  return cutRows(stretchRows(quietRows(items, o.alone, o.ends)), limit, s => s.live || !!o.open?.has(s.id) || (!!o.waits && s.rows.some(r => !isSteps(r) && o.waits!(r.id))))
+  return cutRows(stretchRows(quietRows(shownInChat(items), o.alone, o.ends)), limit, s => s.live || !!o.open?.has(s.id) || (!!o.waits && s.rows.some(r => !isSteps(r) && o.waits!(r.id))))
 }
 /** The id of the row a message or a reply has while it is one line of a stretch. */
 export const lineId = (id: string) => `${id}.line`
@@ -732,12 +821,12 @@ export const LineRow = memo(function LineRow({ id, voice, who, what, ts, open, s
   const name = voice === "agent" ? own?.short ?? "Agent" : who, time = width >= TIME_FROM_WIDTH
   const room = Math.max(0, width - 3 - MARK_W - Bun.stringWidth(name) - 2 - (time ? 6 : 0))
   return <box id={id} flexShrink={0} height={1} flexDirection="row" paddingLeft={2} paddingRight={1} backgroundColor={selected ? c.raised : undefined} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onToggle(id) } }}>
-    <text width={MARK_W} flexShrink={0} wrapMode="none" selectable={false} fg={mark.color}>{mark.glyph + " "}</text>
+    <box width={MARK_W} height={1} flexShrink={0}>{voice === "agent" && agent ? <AgentIcon name={agent} /> : voice === "roguescientist" ? <OwnIcon /> : <text wrapMode="none" selectable={false} fg={mark.color}>{mark.glyph}</text>}</box>
     <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}>
       <span fg={c.muted} attributes={BOLD}>{crop(name, Math.max(4, width - 3 - MARK_W))}</span>
       <span fg={c.faint}>{open ? "  ▾" : room >= 6 ? "  " + crop(what, room) : ""}</span>
     </text>
-    {time ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + clock(ts)}</text> : null}
+    {time ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + hourOf(ts)}</text> : null}
   </box>
 })
 
@@ -747,11 +836,34 @@ export const LineRow = memo(function LineRow({ id, voice, who, what, ts, open, s
  */
 export function StepsRow({ steps, open, selected, width, onToggle, live = true, outcome, children }: { steps: Steps; open: boolean; selected: boolean; width: number; onToggle: (id: string) => void; /** Nothing has come after these steps yet: the last of them is where the agent has got to. */ live?: boolean; /** What the turn did, when these steps are all the work of a turn that has ended. */ outcome?: Outcome; children?: React.ReactNode }) {
   const c = useTheme()
+  const changed = useMemo(() => (steps.turn && outcome ? toolsChanged(steps.items) : ""), [steps.items, steps.turn, !!outcome])
+  const placeW = usePlaceWidth()
+  // steps that all only read how the run stands say what they read: "Read  jobs ×2 · shares · the goal"
+  const read = useMemo(() => { const tools = steps.items.filter((i): i is Tool => i.kind === "tool"), looks = tools.map(toolLooks); return !steps.turn && !steps.cut && tools.length && looks.every(l => l) ? looksSaid(looks.flat() as string[]) : "" }, [steps.items, steps.turn, steps.cut])
   // All the work of a finished turn: how long it took and how much it was, between what was asked and what was
   // answered. The commands, Rogue Scientist's notes on them and the files they wrote are under it, a click away.
   // What a turn that has ended ran is not a row: the reply is what is read, and a click on it opens this. With the
   // keyboard on it, it is the one line that says what the turn took. A turn that Rogue Scientist cut and took up again is the same.
-  if ((steps.turn && outcome) || steps.cut) { if (!open && !selected) return <box id={steps.id} flexShrink={0} /> }
+  // What the turn changed in the run is the one thing of its work that stays in sight: the jobs it started, the
+  // shares it gave, the directions it named. A turn that only read and computed leaves no row.
+  if ((steps.turn && outcome && !changed) || steps.cut) { if (!open && !selected) return <box id={steps.id} flexShrink={0} /> }
+  if (steps.turn && outcome && changed) {
+    const failed = outcome.failed ? `${outcome.failed} ${outcome.failed === 1 ? "command" : "commands"} failed` : ""
+    const time = width >= TIME_FROM_WIDTH && steps.items[0] ? 6 : 0
+    const room = Math.max(0, width - 5 - time - placedExtra(changed, placeW)), said = crop(changed, room)
+    const failedShown = failed && room - Bun.stringWidth(said) >= failed.length + 3 ? failed : ""
+    return <box id={steps.id} flexShrink={0}>
+      <box height={1} flexDirection="row" paddingLeft={2} paddingRight={1} backgroundColor={selected ? c.raised : undefined} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onToggle(steps.id) } }}>
+        <box width={MARK_W} flexShrink={0}><text selectable={false} fg={selected ? c.accent : c.agent}>{open ? "▾" : "▸"}</text></box>
+        <Placed text={said} fg={c.muted} room={room + placedExtra(said, placeW)} />
+        <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}>
+          {failedShown ? <><span fg={c.faint}>{" · "}</span><span fg={c.warn}>{failedShown}</span></> : null}
+        </text>
+        {time ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + hourOf(steps.items[0]!.ts)}</text> : null}
+      </box>
+      {open ? children : null}
+    </box>
+  }
   if (steps.turn && outcome) {
     const bests = steps.items.filter(i => i.kind === "notice" && bestInShort(i.text) !== undefined).length
     const wrote = outcome.written ? writtenCount(outcome.written.text) : 0
@@ -764,7 +876,7 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
           <span fg={outcome.failed ? c.warn : c.faint}>{head}</span>
           <span fg={c.faint}>{crop(said ? "  " + said : "", Math.max(0, width - 5 - Bun.stringWidth(head) - (width >= TIME_FROM_WIDTH ? 6 : 0)))}</span>
         </text>
-        {width >= TIME_FROM_WIDTH && steps.items[0] ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + clock(steps.items[0].ts)}</text> : null}
+        {width >= TIME_FROM_WIDTH && steps.items[0] ? <text fg={c.faint} flexShrink={0} selectable={false} wrapMode="none">{" " + hourOf(steps.items[0].ts)}</text> : null}
       </box>
       {open ? children : null}
     </box>
@@ -772,8 +884,9 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
   const sum = stepsSummary(steps)
   const took = sum.ms >= 1000 ? span(sum.ms) : ""
   const cutBests = steps.cut ? steps.items.filter(i => i.kind === "notice" && bestInShort(i.text) !== undefined).length : 0
-  const head = steps.cut ? (steps.times ? `${steps.times} turns ended early` : "Ended early") : `${sum.count} steps`
+  const head = steps.cut ? (steps.times ? `${steps.times} turns ended early` : "Ended early") : read ? "Read" : `${sum.count} steps`
   const said = steps.cut ? [`${sum.count} steps`, cutBests ? `${cutBests} new ${cutBests === 1 ? "best" : "bests"}` : ""].filter(Boolean).join(" · ")
+    : read ? crop(read, Math.max(0, width - 5 - 6 - (took ? took.length + 1 : 0)))
     : [sum.kinds, sum.bySub ? `${sum.bySub} by subagents` : ""].filter(Boolean).join(" · ")
   const failed = sum.failed ? `${sum.failed} failed` : ""
   const room = Math.max(0, width - 5 - (took ? took.length + 1 : 0))
@@ -782,7 +895,7 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
   const failedShown = failed && left >= failed.length + 3 ? failed : ""
   left -= failedShown ? failedShown.length + 3 : 0
   // once the agent has gone on, the command it ran last is no longer where it is: the row then says how many and how long
-  const last = live && !open && sum.last && left >= 14 ? crop(`last: ${flat(calmTitle(sum.last))}`, left - 3) : ""
+  const last = live && !open && !read && sum.last && left >= 14 ? crop(`last: ${flat(calmTitle(sum.last))}`, left - 3) : ""
   return <box id={steps.id} flexShrink={0}>
     <box height={1} flexDirection="row" paddingLeft={2} paddingRight={1} backgroundColor={selected ? c.raised : undefined} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onToggle(steps.id) } }}>
       <box width={MARK_W} flexShrink={0}><text selectable={false} fg={selected ? c.accent : c.faint}>{open ? "▾" : "▸"}</text></box>
@@ -795,6 +908,17 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
       {took ? <text wrapMode="none" selectable={false} fg={c.faint} flexShrink={0}>{" " + took}</text> : null}
     </box>
     {open ? children : null}
+  </box>
+}
+
+/** When a row of the conversation was: an entry's own time, the first of a run of steps, the first of a stretch. */
+const partTs = (r: Item | Steps | Stretch): number | undefined => (isStretch(r) ? (r.rows[r.from] ?? r.rows[0]) && partTs((r.rows[r.from] ?? r.rows[0])!) : isSteps(r) ? r.items[0]?.ts : r.ts)
+/** The day that begins, as a thin rule with its date in the middle. */
+function DayRule({ ts, width }: { ts: number; width: number }) {
+  const c = useTheme()
+  const words = `  ${dayOf(ts)}  `, room = Math.max(0, width - 3 - words.length), left = Math.floor(room / 2)
+  return <box flexShrink={0} height={1} marginTop={1} paddingLeft={2} paddingRight={1}>
+    <text wrapMode="none" selectable={false}><span fg={c.border}>{"─".repeat(left)}</span><span fg={c.muted}>{words}</span><span fg={c.border}>{"─".repeat(room - left)}</span></text>
   </box>
 }
 
@@ -824,7 +948,19 @@ export function Transcript({ items, expanded, full, selectedId, width, onToggle,
   // the reply whose board the pane beside the conversation shows: the boards handed over before it are no longer drawn anywhere
   const boardId = useMemo(() => latestBoard(items)?.itemId, [items])
   const briefId = useMemo(() => latestBrief(items)?.itemId, [items])
-  const view = (item: Item, w = width) => <ItemView key={item.id} item={item} expanded={expanded.has(item.id)} full={full?.has(item.id)} selected={item.id === selectedId} width={w} onToggle={onToggle}
+  // each note of a new best, with the best before it and the last few with it
+  const bestsOf = useMemo(() => {
+    const out = new Map<string, { before?: number; last: number[] }>(), seen: number[] = []
+    for (const i of items) { if (i.kind !== "notice") continue; const short = bestInShort(i.text), v = short ? bestValue(short) : undefined; if (v === undefined) continue; out.set(i.id, { ...(seen.length ? { before: seen[seen.length - 1]! } : {}), last: [...seen.slice(-7), v] }); seen.push(v) }
+    return out
+  }, [items])
+  const own = (item: Item) => {
+    if (item.kind !== "notice" || item.level !== "info" || finds) return {}
+    if (known?.children && isViewsNote(item.text)) { const at = item.ts, kids = known.children, nameOf = known.nameOf ?? ((p: string) => p); return viewsOf(kids, at, Date.now(), nameOf).length ? { views: (now: number) => viewsOf(kids, at, now, nameOf) } : {} }
+    if (known?.prior && isSurveyNote(item.text)) { const survey = surveyCard(known.prior, item.ts); return survey ? { survey } : {} }
+    return {}
+  }
+  const view = (item: Item, w = width, headless = false) => <ItemView key={item.id} item={item} headless={headless} bests={bestsOf.get(item.id)} {...own(item)} expanded={expanded.has(item.id)} full={full?.has(item.id)} selected={item.id === selectedId} width={w} onToggle={onToggle}
     pendingPermission={pendingIds.has(item.id)} find={finds?.get(item.id)} current={currentHit?.itemId === item.id ? currentHit.n : undefined}
     delegation={known?.delegations.get(item.id)} lead={known?.delegations.has(item.id) ? known.lead : undefined} outcome={known?.outcomes.get(item.id)} folded={grouped.has(item.id)} plan={known?.planId === item.id} cwd={known?.cwd} agent={known?.lead?.name}
     attached={known?.attached} inCard={carded.has(item.id)} repeat={repeats.get(item.id)} work={workOf.get(item.id)?.id} won={workOf.get(item.id)?.items.some(i => i.kind === "notice" && bestInShort(i.text) !== undefined)} oldBoard={item.kind === "assistant" && boardId !== undefined && item.id !== boardId} oldBrief={item.kind === "assistant" && briefId !== undefined && item.id !== briefId} />
@@ -832,27 +968,34 @@ export function Transcript({ items, expanded, full, selectedId, width, onToggle,
     {hidden > 0 ? <box flexShrink={0} paddingLeft={2} height={1} onMouseDown={e => { if (e.button === 0) onShowEarlier() }}>
       <text fg={c.agent} selectable={false} wrapMode="none">{crop(`↑ ${hidden} earlier ${hidden === 1 ? "item" : "items"} · click or PgUp for more`, Math.max(8, width - 3))}</text>
     </box> : null}
-    {parts.map(part => {
+    {parts.map((part, n) => {
       const steps = (r: Steps, w: number) => <StepsRow key={r.id} steps={r} open={expanded.has(r.id)} selected={r.id === selectedId} width={w} onToggle={onToggle} live={r === rows[rows.length - 1]} outcome={r.turn ? known?.outcomes.get(r.turn) : undefined}>{expanded.has(r.id) ? r.items.map(i => view(i, w)) : null}</StepsRow>
-      const plain = (row: Item | Steps, w: number) => {
+      const plain = (row: Item | Steps, w: number, headless = false) => {
         if (isSteps(row)) return row.turn && workOf.has(row.turn) ? null : steps(row, w)
         const ran = workOf.get(row.id)
-        return ran ? <React.Fragment key={row.id}>{view(row, w)}{steps(ran, w)}</React.Fragment> : view(row, w)
+        return ran ? <React.Fragment key={row.id}>{view(row, w, headless)}{steps(ran, w)}</React.Fragment> : view(row, w, headless)
       }
-      if (!isStretch(part)) return plain(part, width)
+      // between two days, the day that begins: a long run is read by its days
+      const ts = partTs(part), before = n > 0 ? partTs(parts[n - 1]!) : undefined
+      const day = ts !== undefined && (before !== undefined ? !sameDay(ts, before) : hidden === 0 && !sameDay(ts, Date.now())) ? <DayRule key={`day-${ts}`} ts={ts} width={width} /> : null
+      if (!isStretch(part)) return day ? <React.Fragment key={`d-${part.id}`}>{day}{plain(part, width)}</React.Fragment> : plain(part, width)
       // under a stretch everything stands two columns in: a message and a reply as one line that opens to what it
       // always was, the rest (a command that runs, a note, the agent's newest words) as it always was
       const w = Math.max(20, width - 2)
-      return <StretchRow key={part.id} stretch={part} selected={part.id === selectedId} width={width} onToggle={onToggle}>
-        {part.open ? stretchLines(part).map(({ row, line }) => {
-          if (!line || isSteps(row)) return plain(row, w)
+      return <React.Fragment key={part.id}>{day}<StretchRow stretch={part} selected={part.id === selectedId} width={width} onToggle={onToggle}>
+        {part.open ? stretchLines(part).map(({ row, line }, k, all) => {
+          // a stretch that passes midnight says so where it does: its rows give the hour alone
+          const at = partTs(row), prior = k > 0 ? partTs(all[k - 1]!.row) : undefined
+          const turned = at !== undefined && prior !== undefined && !sameDay(at, prior) ? <DayRule key={`day-${at}`} ts={at} width={w} /> : null
+          if (!line || isSteps(row)) return turned ? <React.Fragment key={`d-${row.id}`}>{turned}{plain(row, w)}</React.Fragment> : plain(row, w)
           const id = lineId(row.id), open = expanded.has(id)
           return <React.Fragment key={id}>
+            {turned}
             <LineRow id={id} voice={line.voice} who={line.who} what={line.what} ts={row.ts} open={open} selected={id === selectedId} width={w} onToggle={onToggle} agent={known?.lead?.name} />
-            {open ? plain(row, w) : null}
+            {open ? plain(row, w, true) : null}
           </React.Fragment>
         }) : null}
-      </StretchRow>
+      </StretchRow></React.Fragment>
     })}
   </>
 }

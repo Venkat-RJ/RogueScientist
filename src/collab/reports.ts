@@ -52,7 +52,7 @@ export function pathsNow(store: Store, leadId: string, read: ScoreRead | undefin
     const time = store.get<PathTime | null>(pathTimeKey(x.sessionId), null)
     const ended = store.get<PathEnded | null>(pathEndedKey(x.sessionId), null)
     const own = (read?.rows ?? []).filter(row => String(row.row.path ?? "").trim() === x.share.path)
-    const scores = own.filter(row => !row.out && Number.isFinite(row.score)).map(row => row.score)
+    const scores = own.filter(row => !row.out && !row.outside && Number.isFinite(row.score)).map(row => row.score)
     const best = scores.length && read?.goal ? (read.goal === "min" ? Math.min(...scores) : Math.max(...scores)) : undefined
     return [{
       path: x.share.path, sessionId: x.sessionId, ...(r.model ? { model: r.model } : {}), atWork: r.status === "working" || r.status === "waiting",

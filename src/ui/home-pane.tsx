@@ -16,10 +16,12 @@ import { MascotPicture } from "./mascot-picture"
 import { ServiceIcon } from "./service-icon"
 import { targetLabel } from "./session-pane"
 import { forget, paneKey, remember } from "./memory"
+import { useAccounts } from "./accounts"
 import { detectedCount, detectedShown, foldRepeats, gitFacts, recentPlan, agentRows, stageColumns, stageWidth, standingOf, STAGE_NAME, welcomeShape, welcomeStage, welcomeTop } from "./status-text"
 
 /** The scientist and the name are drawn in the halves of characters: the pixels every terminal has. */
 const HALVES: ImageMode = { protocol: "blocks" }
+const KAGGLE_ONLY = ["kaggle"] as const
 const CHECKING = "Checking model providers…", COLAB = "Set up Google Colab"
 
 type Recent = { key: string; /** How many more there are of it, where one thing asked several times is one row. */ more?: number; title: string; provider: string; cwd: string; updatedAt: number; status?: SessionRecord["status"]; roguescientist?: SessionRecord; native?: NativeSessionRef }
@@ -94,6 +96,7 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   // whenever this is drawn, so that it is there the moment it has been set
   const judge = inLab && shape.here ? judgeFor(cwd)?.command ?? "" : ""
   const offerColab = !!app.compute && !reviewing && height >= 15
+  const accounts = useAccounts(app, KAGGLE_ONLY)
   const localLogins = [...app.lab.providers.keys()].flatMap(id => app.lab.availability.get(id)?.localLogin ?? [])
   const showLogins = localLogins.length > 0 && height >= 15
   const changes = !git ? "" : git.changed === 0 ? "nothing changed" : git.changed === 1 ? "1 file changed" : `${git.changed} files changed`
@@ -173,6 +176,10 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   const colab = <box flexShrink={0} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); openColabSetup(app) } }}>
     <text fg={c.agent} attributes={BOLD} selectable={false} wrapMode="none">{COLAB}</text>
   </box>
+  // Kaggle, where it is not connected yet: said here, where a run is started, and a click opens its row of the settings
+  const kaggle = offerColab && accounts.kaggle?.state === "not connected" ? <box flexShrink={0} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); app.open("settings", { goTo: "Kaggle" }) } }}>
+    <text fg={c.warn} selectable={false} wrapMode="none">Kaggle: not connected</text>
+  </box> : null
   const connectSaid = connectHint ?? "Connect a provider or add a model endpoint in settings."
   const warnSaid = `! Your default agent "${wanted}" is unavailable: ${app.lab.availability.get(wanted)?.detail ?? "not configured"}. Using ${effective ? providerName(effective.provider) : "nothing"} for now. Change it in settings.`
   const emptySaid = app.discovery.state.running ? "Reading your Claude Code and Codex history…" : `${effective ? "Type above to start. " : ""}Earlier Claude Code and Codex conversations will appear here.`
@@ -269,7 +276,7 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
           <span fg={c.text}>{crop(git.branch, colsW.folder)}</span>
           {changed ? <><span fg={c.faint}>{changed.slice(0, changed.lastIndexOf("·") + 1)}</span><span fg={git.changed ? c.warn : c.faint}>{changed.slice(changed.lastIndexOf("·") + 1)}</span></> : null}
         </text>)}
-      {colsW.compute ? column(colsW.compute, heading("▦", c.agent, "Compute"), <><box width={2} height={1} flexShrink={0}><ServiceIcon id="colab" /></box><text selectable={false}>{" "}</text>{colab}</>, faint("optional", colsW.compute)) : null}
+      {colsW.compute ? column(colsW.compute, heading("▦", c.agent, "Compute"), <><box width={2} height={1} flexShrink={0}><ServiceIcon id="colab" /></box><text selectable={false}>{" "}</text>{colab}</>, kaggle ?? faint("optional", colsW.compute)) : null}
     </box>
     const under = (label: string, text: string) => <box height={1} width={boxW} flexShrink={0} paddingLeft={2}>
       <text wrapMode="none" selectable={false}><span fg={c.faint}>{pad(label, 8)}</span><span fg={c.text}>{crop(text, Math.max(1, boxW - 12))}</span></text>
@@ -384,6 +391,7 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
     {offerColab ? <box height={1} flexDirection="row">
       <text fg={c.faint} selectable={false}>{"Optional  "}</text>
       {colab}
+      {kaggle ? <><text selectable={false}>{"   "}</text>{kaggle}</> : null}
     </box> : null}
     {hereRow}
     {beforeRow}

@@ -9,6 +9,17 @@ export interface Release {
   remotePath: string; visibility: string; parent?: string; sha256: string; bytes: number
   validation?: {sample: string; sha256: string; archiveSha256: string; rows: number; columns: string[]}
   status: "withdrawn" | "pending" | "sending" | "sent" | "unknown"; remote?: Record<string, unknown>; error?: string
+  /**
+   * One request waits for a destination, the newest: a request that is prepared takes the place of those that
+   * waited for the same destination and file name. `replaces` is how many it took the place of, and `replacedBy`,
+   * on one of those, the request that did. Fifteen requests stood pending in one project, each prepared when the
+   * score had improved, and the person could not tell which one was asked of them (the Santa run, 2026-12-12).
+   */
+  replaces?: number; replacedBy?: string
+  /** What the file is, in a few words of the agent that prepared it, for the person who is asked (`--note`). */
+  note?: string
+  /** When the provider took it, where the person sent it. */
+  sentAt?: number
 }
 export const releaseRoot = () => join(new ComputeService().root, "releases")
 export const releaseDir = (id: string) => join(releaseRoot(), stateId(id))
@@ -41,6 +52,67 @@ export function releaseFacts(id: string): { job?: string; at?: number } {
   return { ...(job ? { job } : {}), ...(at ? { at } : {}) }
 }
 
+/**
+ * What a request shows the person who is asked to send it: the score its file has here and what was checked of it,
+ * when it was prepared and sent, the line the agent gave of it, and what the provider made of it. Read from what
+ * was kept with the request when it was prepared, so that the card says of the file what was true of those bytes.
+ */
+export interface RequestFacts {
+  job?: string; at?: number; note?: string
+  /** The score of the file here: the one a separate check gave, or else the last the job itself wrote. */
+  score?: number
+  /** How much of the file a check accepted, where one said: "1,000 of 1,000 puzzles". */
+  checked?: { accepted: number; total: number; unit?: string }
+  /** The rows of a competition file, as read against the competition's sample. */
+  rows?: number
+  sentAt?: number
+  /** The provider's answer to a file that was sent: its scores once it is done with the file, or that it could not score it. */
+  given?: { final: boolean; failed?: boolean; public?: string; private?: string }
+}
+export function requestFacts(r: Release): RequestFacts {
+  type Row = { scoreKind?: unknown; score?: unknown; coverage?: unknown }
+  const proof = readState<{ job?: { name?: unknown }; verification?: Row | null; localMetrics?: Row[] }>(join(releaseDir(r.id), "evidence.json"))
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
+  const rows = Array.isArray(proof?.localMetrics) ? proof.localMetrics : []
+  const told = proof?.verification && finite(proof.verification.score) ? proof.verification : rows.findLast(m => finite(m.score))
+  const cover = (v: unknown) => { const c = v as { accepted?: unknown; total?: unknown; unit?: unknown } | undefined; return c && finite(c.accepted) && finite(c.total) && c.total > 0 ? { accepted: c.accepted, total: c.total, ...(typeof c.unit === "string" && c.unit.trim() ? { unit: c.unit.trim() } : {}) } : undefined }
+  const checked = cover(told?.coverage) ?? cover(rows.findLast(m => cover(m.coverage))?.coverage)
+  const scores = r.status === "sent" ? scoreReceipt(r.id) : null
+  // a provider that has no score writes none, or the word for none in its own language ("None" from Kaggle's client)
+  const num = (v: unknown) => (v === undefined || v === null || /^(|none|null|nan)$/i.test(String(v).trim()) ? undefined : String(v).trim())
+  const status = String(scores?.status ?? "").toUpperCase()
+  const note = typeof r.note === "string" && r.note.trim() ? r.note.replace(/\s+/g, " ").trim() : undefined
+  return {
+    ...releaseFacts(r.id), ...(note ? { note } : {}),
+    ...(told && finite(told.score) ? { score: told.score } : {}), ...(checked ? { checked } : {}),
+    ...(r.validation && finite(r.validation.rows) ? { rows: r.validation.rows } : {}),
+    ...(finite(r.sentAt) ? { sentAt: r.sentAt } : {}),
+    ...(scores ? { given: { final: scored(scores), ...(status.includes("ERROR") || status.includes("FAIL") ? { failed: true } : {}), ...(num(scores.publicScore) ? { public: num(scores.publicScore)! } : {}), ...(num(scores.privateScore) ? { private: num(scores.privateScore)! } : {}) } } : {}),
+  }
+}
+/**
+ * The requests of a project as the person is shown them: one that waits is shown only while it is the newest
+ * request for its destination and file name. Requests prepared before one took the place of another stand side by
+ * side in the record until the next is prepared (fifteen in one run, 2026-12-12): the older of them are not what
+ * is asked. That holds whatever became of the newest: the person sent the newest of sixteen, and the one before
+ * it, with a worse score, then stood there as the next to send, and so would each of the others in turn.
+ */
+export function standing(all: Release[], at: (r: Release) => number | undefined = r => releaseFacts(r.id).at): Release[] {
+  const newest = new Map<string, { r: Release; at: number }>()
+  const key = (r: Release) => [r.kind, r.destination, r.remotePath].join("\0")
+  for (const r of all) {
+    const t = at(r) ?? 0, had = newest.get(key(r))
+    if (!had || t >= had.at) newest.set(key(r), { r, at: t })
+  }
+  return all.filter(r => r.status !== "pending" || newest.get(key(r))?.r === r)
+}
+/**
+ * The requests of a project that the person is shown, each with the time it is listed by (when it was sent, or
+ * else when it was prepared): the one that waits, and what was sent. One that was removed is not among them.
+ */
+export function shownOf(project: string): Array<{ r: Release; at: number }> {
+  try { return standing(releases(project)).filter(r => r.status !== "withdrawn").map(r => ({ r, at: r.sentAt ?? releaseFacts(r.id).at ?? 0 })) } catch { return [] }
+}
 /** When a request was prepared, as a row says it: the time of day, and the day where it was not today. */
 export function preparedAt(at: number, now = Date.now()): string {
   const d = new Date(at), two = (n: number) => String(n).padStart(2, "0")
@@ -53,8 +125,17 @@ export function requestRow(id: string, now = Date.now()): string {
   return [f.job, f.at ? `prepared ${preparedAt(f.at, now)}` : "", id.slice(-6)].filter(Boolean).join(" · ")
 }
 
-/** Where the person approves a request: said with every request an agent prepares, which had written "ready for approval in the Inbox". */
-export const APPROVAL = 'Nothing is sent until the person approves it. The person does that in the Research library under "Review requests" (the command "Review submission and publication requests"), not in the Inbox. Rogue Scientist says the score to the one that leads when the provider has given it.'
+/**
+ * Where the person approves a request: said with every request an agent prepares. It is the Inbox, under "Needs
+ * you", where everything that waits for the person stands. For a time the requests stood in a window of their own
+ * (the Research library) and this sentence had to say "not in the Inbox", since agents wrote "ready for approval in
+ * the Inbox" by themselves; the person asked why a request was not there (the Santa run, 2026-12-12).
+ */
+export const APPROVAL = 'Nothing is sent until the person approves it. The request stands in the person\'s Inbox under "Needs you", where they send it or remove it. Rogue Scientist says the score to the one that leads when the provider has given it.'
+
+/** What an agent is told with a request it prepared: where the person approves it, and what it took the place of. */
+export const approvalSaid = (r: Pick<Release, "replaces" | "note">) =>
+  APPROVAL + (r.note ? "" : ' The person is shown the score of the file, what was checked of it and one line of yours about what the file is: say that line with --note "..." when you prepare a request.') + (r.replaces ? ` One request waits for a destination, the newest: this one took the place of ${r.replaces === 1 ? "the request" : `the ${r.replaces} requests`} that waited before it, and ${r.replaces === 1 ? "that one is" : "those are"} withdrawn.` : "")
 
 /** A score is final when the provider says it is done with the file, one way or the other. */
 export const scored = (scores: Record<string, unknown> | null | undefined) => {

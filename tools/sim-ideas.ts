@@ -8,7 +8,7 @@
  * a task in the Laboratory. This script then writes answers of minds from outside into that home's record as they
  * would have come (directions named, and directions thought of and left out), has one taken up and one set aside,
  * and adds a direction as the one that leads would (roguescientist directions add). Then it prints the command's
- * rows and the screen: the pane under the sub agents, with an idea opened, and at two smaller sizes.
+ * rows and the screen: the pane under the Board, with an idea opened, and at two smaller sizes.
  *
  * What to look for: only what waits is listed, the latest first; the edge says how many wait and how many are
  * answered; an idea a mind left out says so under its name; an opened idea is read whole.

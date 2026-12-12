@@ -147,6 +147,12 @@ describe("which paths improved the best", () => {
     ]))
     expect([...by]).toEqual([["c", 1]])
   })
+  test("a result from outside that is held moves the best and is no gain of the line that wrote its row: what is made from it is", () => {
+    const by = improvedBy(rows([
+      { score: 30, goal: "min" }, { score: 20, path: "a", origin: "outside", source: "a public file" }, { score: 25, path: "b" }, { score: 19, path: "c", note: "made from the public file" },
+    ]))
+    expect([...by]).toEqual([["c", 1]])
+  })
   test("no score file, no gains", () => { expect(improvedBy(undefined).size).toBe(0) })
 })
 

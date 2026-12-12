@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
-import { makeLab, until } from "./helpers"
+import { makeLab, tempDir, until } from "./helpers"
 import { simProvider } from "../src/providers/sim"
 import { titleFrom } from "../src/core/lab"
 import { cut, short, type AgentEvent, type Item, type Provider } from "../src/core/types"
@@ -299,7 +299,8 @@ describe("regressions from the review of the store and the session manager", () 
     const { lab } = await makeLab({}, [provider])
     const s = lab.createSession({ target: { provider: "scripted" }, cwd: "/tmp" })
     await lab.send(s.record.id, "go"); await lab.waitForTurn(s.record.id)
-    expect(s.record.usage).toEqual({ inputTokens: 20, outputTokens: 7, cachedTokens: undefined, contextTokens: 100, contextWindow: 1000 })
+    // and with them the sum of the conversation's whole life: what the running count grew by (Lab.count)
+    expect(s.record.usage).toEqual({ inputTokens: 20, outputTokens: 7, cachedTokens: undefined, contextTokens: 100, contextWindow: 1000, spent: { input: 20, cached: 4, written: 0, output: 7 } })
     await lab.shutdown()
   })
 
@@ -496,5 +497,24 @@ describe("regressions from the review of the store and the session manager", () 
     // what can be encoded as it is stays as it was
     store.set("plain", { a: [1, { b: null }], c: "x" })
     expect(store.get<unknown>("plain", null)).toEqual({ a: [1, { b: null }], c: "x" })
+  })
+
+  test("an open entry of the Inbox is there after a restart, however many newer ones were written", () => {
+    // a live run (2026-12-12): 590 entries, the newest 200 were loaded at a restart and the one that waited for the person was not among them
+    const path = join(tempDir(), "roguescientist.db"), first = new Store(path)
+    const entry = (n: number, kind: "blocked" | "failed" | "completed", state: "open" | "dismissed") =>
+      first.saveAttention({ id: `a${n}`, sessionId: "s1", kind, title: `entry ${n}`, createdAt: 1000 + n, state })
+    entry(0, "blocked", "open"); entry(1, "failed", "open")
+    for (let n = 2; n < 300; n++) entry(n, "completed", n % 2 ? "open" : "dismissed")
+    first.close()
+    const again = new Store(path), all = again.attention(), open = all.filter(a => a.state === "open")
+    expect(open.length).toBe(151)
+    expect(open.filter(a => a.kind === "blocked").map(a => a.title)).toEqual(["entry 0"])
+    // of the ones that are closed, the newest only: the limit still holds for them
+    expect(all.length - open.length).toBe(149)
+    expect(again.attention(10).filter(a => a.state !== "open").map(a => a.id)).toEqual(["a298", "a296", "a294", "a292", "a290", "a288", "a286", "a284", "a282", "a280"])
+    // newest first, as before
+    expect(all[0]!.id).toBe("a299")
+    again.close()
   })
 })

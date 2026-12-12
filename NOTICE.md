@@ -20,5 +20,15 @@ Kaggle, Hugging Face and Colab Python clients also have their own sign-in.
 Rogue Scientist can use the Hugging Face CLI token for inference.
 [Credential options](docs/providers.md) · [Data sharing](docs/configuration.md#data-sharing)
 
+## Pictures of services
+
+The small pictures in `assets/agents/` and `assets/services/` are the marks
+of their owners. They stand beside a name only to say which service an
+agent or a job runs on. Those of Grok, Groq, NVIDIA, OpenRouter and Z.ai
+are from the LobeHub icon set (`@lobehub/icons-static-png`, MIT licence,
+Copyright (c) 2023 LobeHub).
+
+## The Mac package
+
 The Mac package includes Ghostty and Bun. Their licence files are copied
 into the app's notices directory during packaging.

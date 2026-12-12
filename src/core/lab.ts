@@ -4,10 +4,11 @@
  * is what the headless CLI drives directly.
  */
 import type {
-  AgentEvent, AgentSession, AttentionItem, Availability, Item, JobState, Limits, ModelInfo, NativeSessionRef, OpenOptions, PermissionMode,
+  AgentEvent, AgentSession, AttentionItem, Availability, Item, JobState, Limits, ModelInfo, NativeSessionRef, OpenOptions, PermissionMode, Spent, Usage,
   PermissionOption, PermissionRequest, Provider, SessionRecord, Source, Space, Target,
 } from "./types"
 import { cut, defaultModelId, short, SPACE_NAME, uid, type Effort } from "./types"
+import { spentBefore } from "./spent"
 import { Bus } from "./bus"
 import { mergeLimits, namedATime, stillReached } from "../providers/limits"
 import { findItem, lastAssistantText, reduceItems, settleOpen } from "./reduce"
@@ -189,6 +190,8 @@ const modePrefaceKey = (sessionId: string) => `mode-preface:${sessionId}`
 const CLOSED = "Rogue Scientist was closed while this turn was running. The agent process ended with it; send a message to continue."
 /** The same, of a conversation that is kept at work (src/board/keep.ts): nothing is asked of the person, so it is no warning. */
 const CLOSED_KEPT = "Rogue Scientist was closed while this turn was running. The agent is kept at work here, so it goes on by itself when Rogue Scientist is open again."
+/** Whether a notice says that the turn of its conversation ended with the Rogue Scientist that ran it. */
+export const saysClosed = (text: string) => text === CLOSED || text === CLOSED_KEPT
 const ELSEWHERE = "This conversation has a turn running in another Rogue Scientist window or command."
 /** With no key pressed or click for this long, nobody is taken to be at the keyboard. */
 export const AWAY_MS = 2 * 60_000
@@ -1098,7 +1101,7 @@ export class Lab {
       case "usage":
         // A figure the event leaves out keeps the one already known. One it names without a value is taken away:
         // that is how an adapter says the counts of the last turn no longer hold.
-        this.touch(s, { usage: { ...s.record.usage, ...e.usage } })
+        this.touch(s, { usage: { ...s.record.usage, ...e.usage, spent: this.count(s, e) } })
         return
       case "limits": {
         const id = s.record.provider, before = this.limits.get(id)
@@ -1813,6 +1816,32 @@ export class Lab {
   }
   openAttention(): AttentionItem[] { this.watch(); return this.attention.filter(a => a.state === "open") }
   attentionFor(sessionId: string): AttentionItem[] { this.watch(); return this.attention.filter(a => a.state === "open" && a.sessionId === sessionId) }
+
+  /** The running sums of each conversation as its service last said them, in this process: what they grew by is what was used. */
+  private counted = new Map<string, { input: number; cached: number; output: number }>()
+  /**
+   * What a conversation has used over its whole life, with what this event adds. A service says a running sum that
+   * begins at nothing with every process and every new thread, and the record held that sum as it was last said: a
+   * run opened again showed the tokens since it was opened. Here what the sum grew by is added, and a sum that is
+   * smaller than the one before has begun anew, so all of it is added. An adapter that counts by the reply says
+   * what the reply used (`used`). A conversation from before this was kept starts from what its record holds.
+   */
+  private count(s: LiveSession, e: { usage: Usage; used?: Partial<Spent> }): Spent {
+    const id = s.record.id, n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0)
+    const was = s.record.usage?.spent
+    const had = this.counted.get(id)
+    // the first count that is kept: what the record holds from before is the start (core/spent.ts)
+    const sum: Spent = was ? { ...was } : spentBefore(this.store, s.record)
+    if (e.used) {
+      sum.input += n(e.used.input); sum.cached += n(e.used.cached); sum.written += n(e.used.written); sum.output += n(e.used.output)
+      return sum
+    }
+    const now = { input: e.usage.inputTokens === undefined ? had?.input ?? 0 : n(e.usage.inputTokens), cached: e.usage.cachedTokens === undefined ? had?.cached ?? 0 : n(e.usage.cachedTokens), output: e.usage.outputTokens === undefined ? had?.output ?? 0 : n(e.usage.outputTokens) }
+    const grew = (a: number, b: number | undefined) => (b === undefined ? a : a >= b ? a - b : a)
+    sum.input += grew(now.input, had?.input); sum.cached += grew(now.cached, had?.cached); sum.output += grew(now.output, had?.output)
+    this.counted.set(id, now)
+    return sum
+  }
 
   /** Stop every agent process. Called on exit: Rogue Scientist does not keep agents running in the background. */
   async shutdown() {

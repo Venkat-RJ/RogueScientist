@@ -463,9 +463,11 @@ export function Arriving({ width }: { width: number }) {
 }
 
 /** Under a block that failed its checks and so stayed the code it is: why. */
-function Refused({ reason }: { reason: string }) {
+function Refused({ reason, what }: { reason: string; what?: string }) {
   const c = useTheme()
-  return <text fg={c.faint} wrapMode="word" selectable={false}>{`↑ shown as written, not drawn: ${reason}`}</text>
+  // data for a block is not shown as written: the row says what it was meant as, and why it is not drawn
+  const an = what && /^[aeiou]/.test(what) ? "An" : "A"
+  return <text fg={c.faint} wrapMode="word" selectable={false}>{what ? `◇ ${an} ${what} the agent handed over is not drawn: ${reason}` : `↑ shown as written, not drawn: ${reason}`}</text>
 }
 
 /** One block, drawn with the component its type calls for. `live`: it is still arriving, and what is shown is what has arrived. */
@@ -499,6 +501,6 @@ export function RichText({ content, streaming, width, oldBoard, oldBrief }: { co
   // a card keeps a row clear above itself; prose that follows one needs the same, or it reads as part of the card
   return <>{parts.map((p, i) => (p.kind === "text" ? <box key={i} flexShrink={0} marginTop={i ? 1 : 0}><Markdown content={p.text} streaming={streaming && i === parts.length - 1} width={width} /></box>
     : p.kind === "block" ? <BlockView key={i} block={p.block} width={width} tight={stub(i) && (i === 0 || stub(i - 1))} />
-    : p.kind === "refused" ? <Refused key={i} reason={p.reason} />
+    : p.kind === "refused" ? <Refused key={i} reason={p.reason} what={p.what} />
     : p.block ? <BlockView key={i} block={p.block} width={width} live /> : <Arriving key={i} width={width} />))}</>
 }

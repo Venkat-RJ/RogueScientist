@@ -4,12 +4,12 @@ import { basename, join } from "node:path"
 import { homedir } from "node:os"
 import { ComputeService } from "../compute/service"
 import { fileDigest } from "../compute/input-manifest"
-import { atomically, childPath, readState, writeState } from "../compute/state"
+import { atomically, childPath, entries, readState, writeState } from "../compute/state"
 import { evidence } from "./evidence"
 
 import { releaseDir as dir, releaseRecord as record, releaseRoot as root, type Release } from "./release-state"
 
-export async function prepareRelease(kind: string, destination: string, jobId: string, artifact: string, remotePath?: string, project = process.cwd(), sample?: string) {
+export async function prepareRelease(kind: string, destination: string, jobId: string, artifact: string, remotePath?: string, project = process.cwd(), sample?: string, note?: string) {
   if (kind !== "kaggle" && kind !== "model" && kind !== "dataset") throw new Error("Choose kaggle, model or dataset.")
   if (!(kind === "kaggle" ? /^[a-z\d][a-z\d_-]*$/i : /^[\w.-]+\/[\w.-]+$/).test(destination)) throw new Error("Invalid destination.")
   const proof = await evidence(jobId)
@@ -48,10 +48,19 @@ export async function prepareRelease(kind: string, destination: string, jobId: s
       validation = JSON.parse(out)
     }
     const request: Release = { id, project: proof.job.project, jobId, kind, destination, artifact, remotePath: path,
-      visibility, parent, validation, sha256, bytes: statSync(payload).size, status: "pending" }
+      visibility, parent, validation, sha256, bytes: statSync(payload).size, status: "pending",
+      ...(note?.trim() ? { note: note.replace(/\s+/g, " ").trim().slice(0, 160) } : {}) }
     writeState(join(dir(id), "evidence.json"), proof)
-    writeState(record(id), request)
-    return request
+    // One request waits for a destination, the newest: those that waited for it are withdrawn in the same step
+    // that writes this one, so that no moment holds two and none is lost where the writing fails.
+    return atomically(root(), () => {
+      const older = entries(root()).flatMap(x => readState<Release>(record(x)) ?? []).filter(r =>
+        r.id !== id && r.status === "pending" && r.project === request.project && r.kind === kind && r.destination === destination && r.remotePath === path)
+      for (const r of older) writeState(record(r.id), { ...r, status: "withdrawn", replacedBy: id })
+      if (older.length) request.replaces = older.length
+      writeState(record(id), request)
+      return request
+    })
   } catch (error) { rmSync(dir(id), { recursive: true, force: true }); throw error }
 }
 
@@ -83,6 +92,7 @@ export async function sendApproved(reviewed: Release, dispatch: (recordPath: str
   try {
     req.remote = await dispatch(record(req.id))
     req.status = "sent"
+    req.sentAt = Date.now()
   } catch (error) {
     req.status = "unknown"
     req.error = String(error)

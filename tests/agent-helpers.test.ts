@@ -266,6 +266,7 @@ describe("helpers on request", () => {
     const [kid] = t.children(lead)
     expect(kid!.title).toBe("↳ anneal · say hello")
     const brief = (t.lab.session(kid!.id)!.items.find(i => i.kind === "user") as { text: string }).text
+    expect(brief).toContain("Known of models at research, and true of you"); expect(brief).toContain("countering it is yours")
     expect(brief).toContain('yours is named "anneal"'); expect(brief).toContain('Add "path": "anneal" to every row you append to the score file')
     expect(brief).toContain("This Mac now: 3% of its 15 processor cores busy"); expect(brief).toContain("You have about 15 minutes: Rogue Scientist ends your work then")
     expect(brief.endsWith("\n\nTask:\nsay hello")).toBe(true)

@@ -231,7 +231,8 @@ export function improvedBy(read: ScoreRead | undefined): Map<string, number> {
   const steps = bestSteps(read)
   for (const row of read.rows) {
     // the first row that counts is where the run began, and no gain
-    if (!steps.real.has(row.n) || row.n === steps.first) continue
+    // a result brought in from outside moved the best and is no gain of the line that wrote its row
+    if (!steps.real.has(row.n) || row.n === steps.first || row.outside) continue
     const path = typeof row.row.path === "string" ? row.row.path.trim() : ""
     if (path) by.set(path, (by.get(path) ?? 0) + 1)
   }

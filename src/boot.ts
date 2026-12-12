@@ -14,7 +14,7 @@ import { endStragglers } from "./providers/emitter"
 import { buildProviders } from "./providers/registry"
 import { Store } from "./store/db"
 import { Workspace } from "./workspace/workspace"
-import { panesOf, type Pane } from "./workspace/layout"
+import { panesOf, place, type Pane } from "./workspace/layout"
 import { BLOCKS_HINT, LAB_HINT, REPLY_HINT, SWITCHED_TO_GENERAL, SWITCHED_TO_LAB } from "./ui/kit/blocks"
 import { computeCharts } from "./board/compute-scores"
 import { Feed } from "./board/feed"
@@ -28,7 +28,7 @@ import { join } from "node:path"
 import { boardProblems, dataFiles, feedbackText, refusedBlocks, refusedBoards, seenHint } from "./board/feedback"
 import { boardFacts, layoutProblems, tooShort } from "./board/seen"
 import { helperScoreHint, triedHere } from "./board/memory"
-import { KEEP_OPENING, Keeper, bestScore, goalOfBrief, keeping, kept, paceOf, stillWords, gainSaid, standStep, type StoodTold } from "./board/keep"
+import { KEEP_OPENING, Keeper, bestScore, goalOfBrief, keeping, kept, paceWith, stillWords, gainSaid, standStep, type StoodTold } from "./board/keep"
 import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
 import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, THOUGHT, againMs, freshAsks, lastThought, secondAsk, startAsks, startKey } from "./board/second"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
@@ -41,6 +41,7 @@ import { RowWatch, backNotice, bestNotice, cutNotice, cutText, turnsOf, type Cut
 import { boardDir } from "./store/paths"
 import { SCORE_FILE, boardShown, clock, latestBoard, latestBrief, pictureSources, scoreFileFault, sourcesOf, spreadSources, wholeSources, wideSources } from "./ui/kit/board"
 import { NAME } from "./core/name"
+import { KNOWN_OF_THE_LEAD } from "./collab/drawbacks"
 import { SURVEY, recordHas, surveyKey, surveySaid, surveyTask } from "./prior/survey"
 import { addRow as addPriorRow, keepSurvey, readRows as priorRows, surveyOf } from "./prior/store"
 import { searchRoutes } from "./prior/search"
@@ -169,7 +170,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       // whether sub agents can see the other attempts and the history of attempts too).
       const history = s.record.runId || !inLab ? undefined : triedHere(asker ?? s.record.cwd)
       const own = s.record.runId ? undefined : asker ? [helperScoreHint(asker), history].filter(Boolean).join("\n\n") || undefined
-        : inLab ? [`${BLOCKS_HINT}\n${seenHint(boardDir(s.record.id))}`, LAB_HINT, SCORED_HINT, lab.config.helpers === "off" ? undefined : [ORCHESTRATE, computeMapNow()].filter(Boolean).join("\n\n"), lookups(machines) || undefined, history, judgeHint(s.record.cwd)].filter(Boolean).join("\n\n")
+        : inLab ? [`${BLOCKS_HINT}\n${seenHint(boardDir(s.record.id))}`, LAB_HINT, SCORED_HINT, KNOWN_OF_THE_LEAD, lab.config.helpers === "off" ? undefined : [ORCHESTRATE, computeMapNow()].filter(Boolean).join("\n\n"), lookups(machines) || undefined, history, judgeHint(s.record.cwd)].filter(Boolean).join("\n\n")
         : REPLY_HINT
       if (history && historyTold.get(s.record.id) !== history) {
         historyTold.set(s.record.id, history)
@@ -271,8 +272,6 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     // is used): the conversation, the other models, the Board. The middle one is put between the conversation and
     // its board once for a conversation, when the window has the room; closed by the person, it stays closed.
     const columned = new Set<string>()
-    /** The rows a window has to have for Compute, the sub agents and the ideas to be read one under the other. */
-    const IDEAS_ROWS = 36
     const middle = (id: string) => {
       if (columned.has(id)) return
       const at = ws.locate(id)
@@ -296,26 +295,86 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const top = ws.attach("right", { type: "compute" }, at.pane.id, [at.pane.id, board.id])
       if (top) ws.attach("down", { type: "others", sessionId: id }, top.id, [top.id])
     }
-    // Under the sub agents, what was thought of and has no answer yet (ui/ideas-pane.tsx): the person wanted the
-    // ideas of a run in the second column under the sub agents (2026-12-11). It is put there once for a
-    // conversation, so closed by the person it stays closed, and a column from before the pane was there gets it
-    // when the run is opened again. It waits for the sub agents to be on the screen and for a window with the
-    // rows for three panes in the column: asked once at the start, before the size of the window was known, it
-    // was left out of a run that was opened again in a window of 57 rows (a live run, 2026-12-11).
-    const ideasPut = new Set<string>()
+    // What was thought of and has no answer yet (ui/ideas-pane.tsx) stands under the Board, in a few rows under the
+    // attempts. It stood in the second column under the sub agents (the person's wish of 2026-12-11), where it took
+    // a third of that column to say "No idea is waiting" while the tree of the sub agents at work had five rows:
+    // the person wanted what the sub agents do as it happens to have the room, and the ideas smaller or under the
+    // attempts (2026-12-12). It is put there once for a conversation, so closed by the person it stays closed. It
+    // waits for the sub agents to be on the screen and for a window with the rows: asked once at the start, before
+    // the size of the window was known, it was left out of a run that was opened again in a window of 57 rows.
+    //
+    // A run from before has it in the second column: it is moved once, when its tab is in front.
+    const IDEAS_ROWS = 36, IDEAS_TAKES = 7
+    const ideasPut = new Set<string>(), ideasMoved = new Set<string>()
+    const ideasRight = (id: string) => `ideas:right:${id}`
     const ideasUnder = (id: string) => {
+      const at = ws.locate(id)
+      if (!at) return
+      const now = ws.allPanes(at.tab), mine = (type: string) => now.find(p => p.content.type === type && "sessionId" in p.content && p.content.sessionId === id)
+      const board = mine("board"), ideas = mine("ideas")
+      if (ideas && board && !ideasMoved.has(id)) {
+        if (lab.store.get<boolean>(ideasRight(id), false)) ideasMoved.add(id)
+        else if (at.tab.id === ws.tab.id && at.tab.root && ws.bounds.h >= IDEAS_ROWS) {
+          const tiles = place(at.tab.root, ws.bounds).tiles, x = (pane: Pane) => tiles.find(t => t.panes.some(p => p.id === pane.id))?.rect.x
+          ideasMoved.add(id); lab.store.set(ideasRight(id), true)
+          if (x(ideas) !== x(board)) { ws.closePane(ideas.id); ws.attach("down", { type: "ideas", sessionId: id }, board.id) }
+          return
+        }
+      }
       if (ideasPut.has(id)) return
+      if (ideas) { ideasPut.add(id); return }
+      if (!board || !mine("others") || ws.bounds.h < IDEAS_ROWS) return
+      ideasPut.add(id); ideasMoved.add(id); lab.store.set(ideasRight(id), true)
+      ws.attach("down", { type: "ideas", sessionId: id }, board.id)
+    }
+    // At the foot of the second column, what the run has used so far (ui/spent-pane.tsx): the person wanted the
+    // time, the tokens, the compute and the money of a run on the main page while it runs (2026-12-12). Put there
+    // once for a conversation, under the sub agents, when the window has the rows.
+    const SPENT_ROWS = 46, SPENT_TAKES = 5
+    const spentPut = new Set<string>()
+    const spentUnder = (id: string) => {
+      if (spentPut.has(id)) return
       const at = ws.locate(id)
       if (!at) return
       const now = ws.allPanes(at.tab)
-      if (now.some(p => p.content.type === "ideas" && p.content.sessionId === id)) { ideasPut.add(id); return }
+      if (now.some(p => p.content.type === "spent" && p.content.sessionId === id)) { spentPut.add(id); return }
       const under = now.find(p => p.content.type === "others" && p.content.sessionId === id)
-      if (!under || ws.bounds.h < IDEAS_ROWS) return
-      ideasPut.add(id)
-      // the three of the column share its rows alike: left to halve the rows of the sub agents, Compute kept half
-      // the column for a few rows of bars and the list of sub agents was cut to one row
-      const compute = now.find(p => p.content.type === "compute")
-      ws.attach("down", { type: "ideas", sessionId: id }, under.id, [...(compute ? [compute.id] : []), under.id])
+      if (!under || ws.bounds.h < SPENT_ROWS) return
+      spentPut.add(id)
+      ws.attach("down", { type: "spent", sessionId: id }, under.id)
+    }
+    // The rows of the two columns beside the conversation, given once for a conversation; after that the sizes are
+    // the person's. In the second column the Spent pane takes a few rows at its foot, Compute a quarter of the rest
+    // and the sub agents all that is left: what they do as it happens is what the person watches. With a quarter
+    // of the column the Spent pane was thirteen rows, five of them empty ("the spend screen is taking so much
+    // space", the person, 2026-12-12), and with a third each the sub agents had sixteen rows, ten of them the
+    // list of services. Under the Board the ideas take a few rows.
+    const rowsDone = new Set<string>()
+    const rowsOnce = (id: string) => {
+      const at = ws.locate(id)
+      if (!at) return
+      const now = ws.allPanes(at.tab), mine = (type: string) => now.find(p => p.content.type === type && "sessionId" in p.content && p.content.sessionId === id)
+      const once = (group: string, weights: () => Record<string, number> | undefined) => {
+        const key = `rows:${group}:${id}`
+        if (rowsDone.has(key)) return
+        if (lab.store.get<boolean>(key, false)) { rowsDone.add(key); return }
+        const w = weights()
+        // with another pane open among them the column is no group of these: tried again when it is
+        if (w && ws.weigh(w)) { rowsDone.add(key); lab.store.set(key, true) }
+      }
+      const rows = ws.bounds.h - 2
+      once("second", () => {
+        const compute = now.find(p => p.content.type === "compute"), others = mine("others"), spent = mine("spent")
+        // while the ideas are still in this column it is not yet the column that is shared out
+        if (!compute || !others || !spent || (mine("ideas") && !ideasMoved.has(id))) return undefined
+        const rest = Math.max(2, rows - SPENT_TAKES), top = Math.round(rest / 4)
+        return { [compute.id]: top, [others.id]: rest - top, [spent.id]: SPENT_TAKES }
+      })
+      once("board", () => {
+        const board = mine("board"), ideas = mine("ideas")
+        if (!board || !ideas || !ideasMoved.has(id)) return undefined
+        return { [board.id]: Math.max(1, rows - IDEAS_TAKES), [ideas.id]: IDEAS_TAKES }
+      })
     }
     // A Laboratory conversation has its Board beside it from its first message, and the column for the other models
     // between the two: what is read where does not change as the work goes on.
@@ -325,7 +384,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         for (const p of ws.allPanes(tab)) {
           const id = shows(p), s = id ? lab.session(id) : undefined
           if (!id || !s || s.record.parentId || s.record.runId || !(s.items.length || s.history.length)) continue
-          if (columned.has(id)) { ideasUnder(id); continue }
+          if (columned.has(id)) { ideasUnder(id); spentUnder(id); rowsOnce(id); continue }
           if (!ws.state.tabs.some(t => ws.allPanes(t).some(q => q.content.type === "board" && q.content.sessionId === id))) {
             if (ws.bounds.w < 2 * 44) continue
             ws.adopt(p.id, { type: "board", sessionId: id }, [])
@@ -615,7 +674,8 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
               const told = stoodTold.get(id) ?? (() => { try { return store.get<StoodTold>(`stood:said:${id}`, {}) } catch { return {} } })()
               stoodTold.set(id, told)
               const toldWas = JSON.stringify(told)
-              const score = bestScore(s.record.cwd, paceOf(k))
+              // read with the pace of the best: what it gained in the time worked (src/board/pace.ts)
+              const score = bestScore(s.record.cwd, paceWith(k, againMs(PATH_MINUTES), (from, to) => { look(); return away.between(from, to) }))
               const seen = gainTold.get(id) ?? {}
               gainTold.set(id, seen)
               const gain = gainSaid(score, seen)
@@ -636,7 +696,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
                 // with the sentence, what the work since was made of: how long its jobs ran, the minutes its paths
                 // were given and the compute that stands unused (standFacts in collab/left.ts)
                 try {
-                  const from = Math.max((score?.moved ? score.moved.at : score?.at) ?? k.since, k.since)
+                  const from = Math.max((score?.pace?.stands ? score.pace.from : score?.moved ? score.moved.at : score?.at) ?? k.since, k.since)
                   const made = standFacts(store, id, from, compute.listJobs(), machines, PATH_MINUTES, at)
                   if (made) step.fact = `${step.fact} ${made}`
                 } catch { /* the sentence is said without them */ }

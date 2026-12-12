@@ -110,7 +110,7 @@ describe("interface end to end", () => {
     expect(s.granted).not.toContain("Permission needed"); expect(s.granted).toContain("± Changed 1 file")
     expect(s.granted).toContain("sad dads add a salad as said") // the message typed meanwhile was sent once the turn ended
     expect(s.command).toContain("Ask before every action again"); expect(s.command).toContain("Takes back what you always allowed here: every later edit request")
-    expect(s.takenback).toContain("Nothing is always allowed any more. Sim Claude was restarted so that it forgets what it was allowed as") // the agent was told too, so it starts afresh
+    expect(s.takenback).toContain("Nothing is always allowed any more. Sim Claude was restarted so that it forgets what it was") // the agent was told too, so it starts afresh
   }, T)
 
   test("keys pressed in the first moment after a request appears are not an answer", async () => {
@@ -297,7 +297,7 @@ describe("interface end to end", () => {
     expect(s.command).toContain("▸ Stop every running agent (2)")
     expect(s.ask).toContain('"slow task one", "edit the config file" will be stopped where they'); expect(s.ask).toContain("Keep running"); expect(s.ask).toContain("Stop them all")
     expect(s.stopped).not.toContain("needs you"); expect(s.stopped).not.toContain("running"); expect(s.stopped).not.toContain("Permission needed")
-    expect(s.stopped!.match(/· Cancelled/g)?.length).toBe(2); expect(s.stopped).toContain("of the slow task."); expect(s.stopped).toContain("I'll update the cache module.") // what was written stays
+    expect(s.stopped!.match(/◆ Cancelled/g)?.length).toBe(2); expect(s.stopped).toContain("of the slow task."); expect(s.stopped).toContain("I'll update the cache module.") // what was written stays
     expect(row(s.after!, "edit the config file")).toContain("· edit the config file"); expect(row(s.after!, "slow task one")).toContain("· slow task one")
   }, T)
 
@@ -517,7 +517,7 @@ describe("interface end to end", () => {
     expect(s.stopped).not.toMatch(/Working \d+s/)
     // neither is lost: the message that was queued first, then what was being written when the turn was stopped
     expect(box(s.stopped!).slice(0, 3)).toEqual(["and then add a test for the retry", "", "half a thought"])
-    expect(flat(s.sent!)).toMatch(/› and then add a test for the retry half a thought/) // sent as one message, both parts in it
+    expect(flat(s.sent!)).toMatch(/You \d\d:\d\d and then add a test for the retry half a thought/) // sent as one message, both parts in it
     expect(s.sent).toContain("Here is what I found for and then add a test for the retry.")
     expect(box(s.sent!)[0]).toBe("Reply…")
   }, T)

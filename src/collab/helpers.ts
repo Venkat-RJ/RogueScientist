@@ -24,6 +24,7 @@ import { titleFrom } from "../core/lab"
 import { EFFORTS, uid, type Effort, type PermissionRequest, type Provider } from "../core/types"
 import { distinct, span } from "../ui/kit/layout"
 import { KEEP_OPENING, KEEP_TOGETHER, kept } from "../board/keep"
+import { KNOWN_OF_A_PATH } from "./drawbacks"
 import { readScoreFile } from "../board/judge"
 import { stillReached } from "../providers/limits"
 import { providerForRuntime } from "./runner"
@@ -727,6 +728,8 @@ export class Helpers {
       "You cannot see their conversation: everything you need is in the task below. Other agents may be working in this directory at the same time, so change only what the task asks for.",
       ...(ask.path ? [
         `You work on one research path of several that run at the same time, and yours is named "${ask.path}". You are its researcher: find your own ideas, plan, try, measure, climb, and report what you reached and what you learned. Where the task below names no approach, the approach is yours to find, and an idea that only you would have is worth more here than the one every path would try first.`,
+        // the person, 2026-12-12: a model is told its own drawback and takes care of it; no file of how to think
+        KNOWN_OF_A_PATH,
         `Before you run an idea, say it in one line: roguescientist ideas "what you are about to try" --as ${selfId}. It is shown to the other paths, and the command shows you what they are on now, so that no two of you run the same experiment: when another path has yours already, take a different one. Nobody approves an idea and you wait for no one: say it and run it.`,
         // true only for a path of the one that leads, while its goal is open (goesOn)
         ...(!lead.record.parentId && this.lab.spaceOf(lead) === "laboratory" && kept.get(lead.record.id)?.objective ? [`Your path does not end with its first result. What you report is kept in the record, where ${asker} reads it when it chooses: it is sent to nobody, and while the goal is open you are then asked to go on with your next idea. So write when you have learned something, not when you have run out: a turn in which you run nothing ends your path. ${asker} is told when your path ends, with your last report and what you wrote in the score file.`] : []),
@@ -909,7 +912,7 @@ export class Helpers {
     if (h.started) parts.push(`It worked for ${span(Date.now() - h.started - sleptBetween(h.started))}${h.minutes ? ` of its ${h.minutes} minutes` : ""}.`)
     try {
       const read = readScoreFile(lead.record.cwd), own = (read?.rows ?? []).filter(r => String(r.row.path ?? "").trim() === h.path)
-      const scores = own.filter(r => !r.out && Number.isFinite(r.score)).map(r => r.score)
+      const scores = own.filter(r => !r.out && !r.outside && Number.isFinite(r.score)).map(r => r.score)
       parts.push(`It wrote ${rowsWords({ rows: own.length, scored: scores.length, ...(scores.length && read?.goal ? { best: read.goal === "min" ? Math.min(...scores) : Math.max(...scores) } : {}) }).replace(/^No row of its own is/, "no row of its own").replace(/\.$/, "")}${own.length && read?.best ? `; the best of the run is ${precise(read.best.score)}` : ""}.`)
     } catch { /* said without it */ }
     let count = 0

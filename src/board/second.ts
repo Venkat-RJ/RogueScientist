@@ -74,7 +74,7 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
   const read = readScoreFile(cwd)
   const lower = read?.goal === "min"
   const rows = (read?.rows ?? []).slice(-12).reverse().map(r => {
-    const what = r.out ? "does not count" : !Number.isFinite(r.score) ? "failed, no score" : precise(r.score) + (read?.best?.n === r.n ? " (the best)" : "")
+    const what = r.out ? "does not count" : !Number.isFinite(r.score) ? "failed, no score" : precise(r.score) + (read?.best?.n === r.n ? " (the best)" : "") + (r.outside ? " (a result from outside)" : "")
     return `- row ${r.n}: ${few(r.row.note, 160) || "no note"}: ${what}`
   })
   const stuck = `${leadName} is working in this directory on the problem below and has stopped making progress: its last ${tries ? `${tries} attempts` : still === 1 ? "turn" : `${still} turns`} brought ${kept.get(lead.record.id)?.crawl ? "next to no gain (each under a hundredth of the way still to go)" : "no real gain"}.`

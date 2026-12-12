@@ -391,6 +391,20 @@ export class Store {
     }))
   }
 
+  /** The words of every event of one kind in a conversation, the oldest first, and nothing else of them. */
+  summaries(sessionId: string, type: string): string[] {
+    return (this.db.query("SELECT summary FROM events WHERE session_id = ? AND type = ? ORDER BY id").all(sessionId, type) as { summary: string }[]).map(r => r.summary)
+  }
+  /**
+   * Where turns began and ended, after the event `afterId`: a message to an agent begins a turn, and the turn ends
+   * when it completes, is stopped, fails, reaches a limit or its process ends. Read for the time agents worked
+   * (src/board/spent.ts), a few rows at each look once the first has read them all.
+   */
+  turnMarks(afterId = 0): Array<{ id: number; sessionId: string; ts: number; start: boolean }> {
+    return (this.db.query("SELECT id, session_id, ts, type FROM events WHERE id > ? AND session_id IS NOT NULL AND type IN ('prompt','turn.completed','turn.cancelled','turn.error','turn.limit','process.closed') ORDER BY id").all(afterId) as any[])
+      .map(r => ({ id: r.id, sessionId: r.session_id, ts: r.ts, start: r.type === "prompt" }))
+  }
+
   // ── attention ───────────────────────────────────────────────────────────
   saveAttention(a: AttentionItem) {
     // an id asked again (an agent that numbers its requests from 1 after a restart) is the new request, not the old one reopened
@@ -399,8 +413,14 @@ export class Store {
       resolution=excluded.resolution, request=excluded.request, owner=excluded.owner`)
       .run(a.id, a.sessionId, a.kind, a.title, a.detail ?? null, a.createdAt, a.state, a.resolution ?? null, a.request ? encode(a.request) : null, a.owner ?? null))
   }
+  /**
+   * The entries of the Inbox: every one that is still open, and the newest `limit` of the rest. The limit used to
+   * hold for all of them, so a restart brought back the newest 200 only, whatever their state: in a live run
+   * (2026-12-12, 590 entries) the top row went from "1 needs you, 2 failed, 443 done" to "2 failed, 197 done", and
+   * the one entry that waited for the person was open in the database and on no screen.
+   */
   attention(limit = 200): AttentionItem[] {
-    return (this.db.query("SELECT * FROM attention ORDER BY created_at DESC LIMIT ?").all(limit) as any[]).map(r => ({
+    return (this.db.query("SELECT * FROM attention WHERE state = 'open' OR id IN (SELECT id FROM attention WHERE state != 'open' ORDER BY created_at DESC LIMIT ?) ORDER BY created_at DESC").all(limit) as any[]).map(r => ({
       id: r.id, sessionId: r.session_id, kind: r.kind, title: r.title, detail: r.detail ?? undefined, createdAt: r.created_at,
       state: r.state, resolution: r.resolution ?? undefined, request: r.request ? JSON.parse(r.request) : undefined, owner: r.owner ?? undefined,
     }))

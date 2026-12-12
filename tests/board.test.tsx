@@ -1029,14 +1029,29 @@ describe("the score file: a score that is drawn without a board", () => {
     expect(attemptsOf(scorePanel(f)!, f).map(a => [a.n, a.score, a.note, a.best])).toEqual([[5, "NaN", "lr 3", false], [3, "2.18", "correction of row 2", true], [2, "1.50", "lr 0.3 · taken back: copied the wrong number", false]])
     const judged = scoreView(scorePanel(file(rows.map(r => r.row)))!, { ...file(rows.map(r => r.row)), disproved })
     expect(judged.figures[0]!.value).toBe("2.18"); expect(judged.plot.notes).toContain("row 2 (1.5) does not count: the judge printed 2.41")
-    // A result from outside is shown beside the work and is never its best: a path logged published packings as an
-    // attempt of its own, and the Board called them the best of the run.
+    // A number that was only reported outside is shown beside the work and is no result held here.
     const outside = [...rows, { n: 4, row: { score: 1.1, origin: "reference", source: "published packings", note: "Published records import" } }]
     expect(readScore(outside)).toMatchObject({ best: { n: 2, score: 1.5 }, tried: 4 }); expect(readScore(outside).rows[3]!.out).toEqual({ by: "reference", why: "published packings" })
     const o = file(outside.map(r => r.row)), ov = scoreView(scorePanel(o)!, o)
-    expect(ov.figures.map(m => [m.label, m.value])).toEqual([["best so far", "1.5"], ["from outside", "1.1"], ["tried", "4"]])
+    expect(ov.figures.map(m => [m.label, m.value])).toEqual([["best so far", "1.5"], ["reported outside", "1.1"], ["tried", "4"]])
     expect(ov.plot.notes.some(n => n.includes("row 4"))).toBe(false); expect(ov.plot.lines[0]!.every).toEqual([2.2, 1.5, 2.18])
-    expect(attemptsOf(scorePanel(o)!, o)[0]).toMatchObject({ n: 4, note: "Published records import · from outside, not counted: published packings", best: false })
+    expect(attemptsOf(scorePanel(o)!, o)[0]).toMatchObject({ n: 4, note: "Published records import · a number reported outside, not held here: published packings", best: false })
+    // A result from outside that is held here is knowledge like any other: it counts, it is the best while nothing is
+    // better, and the label says where it is from. The best that was made here stands beside it.
+    const held = [...rows, { n: 4, row: { score: 1.1, origin: "outside", source: "published packings", note: "Published records, replayed here" } }]
+    const hr = readScore(held)
+    expect(hr).toMatchObject({ best: { n: 4, score: 1.1, outside: { source: "published packings" } }, own: { n: 2, score: 1.5 }, tried: 4 }); expect(hr.rows[3]!.out).toBeUndefined()
+    const h = file(held.map(r => r.row)), hv = scoreView(scorePanel(h)!, h)
+    expect(hv.figures.map(m => [m.label, m.value])).toEqual([["best so far, from outside", "1.1"], ["made here", "1.5"], ["tried", "4"]])
+    expect(hv.plot.lines[0]!.every).toEqual([2.2, 1.5, 2.18, 1.1])
+    expect(attemptsOf(scorePanel(h)!, h)[0]).toMatchObject({ n: 4, note: "Published records, replayed here · from outside: published packings", best: true })
+    // what was made from it by work here is the best like any attempt, and the held result then stands beside it
+    const built = [...held, { n: 5, row: { score: 1.05, note: "made from the published packings" } }], br = readScore(built)
+    expect(br).toMatchObject({ best: { n: 5, score: 1.05 }, own: { n: 5, score: 1.05 } }); expect(br.best!.outside).toBeUndefined()
+    const bf = file(built.map(r => r.row))
+    expect(scoreView(scorePanel(bf)!, bf).figures.map(m => [m.label, m.value])).toEqual([["best so far", "1.05"], ["from outside", "1.1"], ["tried", "5"]])
+    // one that a later row took back does not count, from outside or not
+    expect(readScore([...held, { n: 5, row: { retracts: 4, note: "the file was not valid" } }])).toMatchObject({ best: { n: 2, score: 1.5 }, own: { n: 2 } })
     // two totals that agree in their first twelve digits are one result, in the line of the best as in the best row
     expect(bestSoFar([22.08151351088039, 22.08151351088036, 22.07], "min")).toEqual([22.08151351088039, 22.08151351088039, 22.07])
     // every attempt failed: tried, and none that counts
@@ -1915,6 +1930,20 @@ describe("the brief's share of the Board", () => {
     expect(briefShare(14)).toBe(6)
     // it had half: with a long brief the chart under it was out of sight
     for (const h of [20, 30, 40, 55, 80]) expect(briefShare(h)).toBeLessThan(h / 2)
+  })
+  test("beside Compute it is as tall as Compute, so the two end on one line, and never more than its share", async () => {
+    const { briefBeside, briefShare } = await import("../src/ui/kit/board")
+    // the Board has a title row of its own above its body: the brief ends where Compute ends
+    expect(briefBeside({ y: 1, h: 47 }, 46, { y: 1, h: 13 })).toBe(12)
+    // a Compute the person made tall does not push the chart out: the brief keeps to its share
+    expect(briefBeside({ y: 1, h: 47 }, 46, { y: 1, h: 30 })).toBe(briefShare(46))
+    // no Compute on the screen, one that does not stand level with the Board, or one of a few rows: its share, said by nothing here
+    expect(briefBeside({ y: 1, h: 47 }, 46, undefined)).toBeUndefined()
+    expect(briefBeside({ y: 1, h: 47 }, 46, { y: 20, h: 13 })).toBeUndefined()
+    expect(briefBeside({ y: 1, h: 47 }, 46, { y: 1, h: 5 })).toBeUndefined()
+    // a Board shown larger than its tile (zoomed) is not beside Compute
+    expect(briefBeside({ y: 1, h: 47 }, 54, { y: 1, h: 13 })).toBeUndefined()
+    expect(briefBeside(undefined, 46, { y: 1, h: 13 })).toBeUndefined()
   })
   test("a press: a brief that is cut opens whole, then shuts, then is as it was", async () => {
     const { briefNext } = await import("../src/ui/kit/board")

@@ -11,7 +11,7 @@
  */
 import { readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { SCORE_FILE, outWords, precise, preciseAll, type ScoreRow } from "../ui/kit/board"
+import { SCORE_FILE, outWords, outsideWords, precise, preciseAll, type ScoreRow } from "../ui/kit/board"
 import { readScoreFile } from "./judge"
 import { provenanceLine, provenanceOf } from "./provenance"
 
@@ -22,7 +22,7 @@ const stem = SCORE_FILE.replace(/\.jsonl$/, "")
 /** The score file, and score files moved away under a name that begins the same way. */
 export const isScoreFile = (name: string) => name === SCORE_FILE || (name.startsWith(`${stem}-`) && name.endsWith(".jsonl"))
 
-interface Tried { n: number; score: number; note: string; out?: ScoreRow["out"]; none?: true }
+interface Tried { n: number; score: number; note: string; out?: ScoreRow["out"]; outside?: ScoreRow["outside"]; none?: true }
 const day = (ms: number) => { const d = new Date(ms), two = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}` }
 const cut = (t: string) => { const one = t.replace(/\s+/g, " ").trim(); return one.length > NOTE ? `${one.slice(0, NOTE - 1)}…` : one }
 
@@ -39,7 +39,7 @@ export function triedHere(cwd: string): string | undefined {
     const read = readScoreFile(cwd, f.name)
     if (!read?.goal || !read.tried) continue
     const { goal, baseline, name } = read, top = read.best
-    const rows: Tried[] = read.rows.map(r => ({ n: r.n, score: r.score, note: typeof r.row.note === "string" || typeof r.row.note === "number" ? cut(String(r.row.note)) : "", out: r.out, ...(r.none ? { none: true as const } : {}) }))
+    const rows: Tried[] = read.rows.map(r => ({ n: r.n, score: r.score, note: typeof r.row.note === "string" || typeof r.row.note === "number" ? cut(String(r.row.note)) : "", out: r.out, ...(r.outside ? { outside: r.outside } : {}), ...(r.none ? { none: true as const } : {}) }))
     const lower = goal === "min", better = (a: number, b: number) => (lower ? a < b : a > b)
     // the newest file is told in more detail: the three best attempts that differ in what they tried, and the last three
     const detail = out.length === 0
@@ -57,7 +57,7 @@ export function triedHere(cwd: string): string | undefined {
     // one that gave no score did not fail, and is not said to have: a row with a note and no score is a trial that gave none
     const none = !read.unscored ? "" : read.unscored === read.tried ? ` ${read.tried === 1 ? "It has" : "None of them has a"}${read.tried === 1 ? " no" : ""} score.` : ` ${precise(read.unscored)} of them ${read.unscored === 1 ? "has" : "have"} no score.`
     out.push(`- ${f.name}, last written ${day(f.mtime)}: ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}${name ? ` at "${name}"` : ""}, ${lower ? "lower" : "higher"} is better.${none}${failed} ${top ? `The best is ${topText}${beaten}.` : "None has a score that counts."}`)
-    const said = (r: Tried) => `row ${precise(r.n)}: ${r.none ? "no score" : texts[shown.indexOf(r)]}${r.note ? `, ${r.note}` : ""}${r.out ? ` (${outWords(r.out)})` : ""}`
+    const said = (r: Tried) => `row ${precise(r.n)}: ${r.none ? "no score" : texts[shown.indexOf(r)]}${r.note ? `, ${r.note}` : ""}${r.out ? ` (${outWords(r.out)})` : r.outside ? ` (${outsideWords(r.outside)})` : ""}`
     if (best.some(r => r.note)) out.push(`  ${best.length === 1 ? "The best attempt" : "The best attempts"}: ${best.map(said).join("; ")}.`)
     // where the best came from, as Rogue Scientist saw it written: which conversation and turn, and where the code it ran is kept
     const from = detail && top && f.name === SCORE_FILE ? provenanceOf(cwd, top) : undefined
@@ -99,5 +99,5 @@ export function addedByOthers(cwd: string, after: number, mine: string): { upTo:
 /** What a helper is told about the score its asker keeps, when there is one: where it is and how to add to it. */
 export function helperScoreHint(askerCwd: string): string | undefined {
   try { const st = statSync(join(askerCwd, SCORE_FILE)); if (!st.isFile() || st.size === 0) return undefined } catch { return undefined }
-  return `The conversation that asked for you keeps the score of its experiment in ${join(askerCwd, SCORE_FILE)}: one JSON line for every attempt, which Rogue Scientist draws for the person as it grows. If your task has you try something and measure it by that score, append one line for each of your attempts in the form of the lines already there, with a "note" that says in a few words what you tried. Only append: never rewrite the file or remove a line. A line that turns out wrong is taken back with a line of its own, {"retracts": N, "note": "why"}, N being its row number in the file, counted from 1. An attempt that changed nothing (what there is to score is a file that was scored already) gets its note and no "score": the number is in the record already, and the check is not run again for it. A result that you did not find yourself (a published solution, a file of someone else's) gets "origin": "reference" and "source": "where it is from" in its line: it is shown beside the work and never counts as the best. What you made from it by work of your own is an attempt like any other, and its note says what it was made from.`
+  return `The conversation that asked for you keeps the score of its experiment in ${join(askerCwd, SCORE_FILE)}: one JSON line for every attempt, which Rogue Scientist draws for the person as it grows. If your task has you try something and measure it by that score, append one line for each of your attempts in the form of the lines already there, with a "note" that says in a few words what you tried. Only append: never rewrite the file or remove a line. A line that turns out wrong is taken back with a line of its own, {"retracts": N, "note": "why"}, N being its row number in the file, counted from 1. An attempt that changed nothing (what there is to score is a file that was scored already) gets its note and no "score": the number is in the record already, and the check is not run again for it. What others have found (a published solution, a file of someone else's, public code) is knowledge like any other: take it, start from it and build on it. A result from outside that you hold and have checked as you check your own gets "origin": "outside" and "source": "where it is from" in its line: it counts like every attempt, and Rogue Scientist says beside it that it is from outside. What you made from it by work of your own is an attempt like any other, and its note says what it was made from. A number that was only reported, of which you hold nothing (a score on a leaderboard), gets "origin": "reference" and "source" instead: it is shown beside the work and is no result here.`
 }

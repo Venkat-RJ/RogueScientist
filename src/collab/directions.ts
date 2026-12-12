@@ -8,7 +8,7 @@ import type { Store } from "../store/db"
 import { lastAssistantText } from "../core/reduce"
 import { sharesOf } from "../compute/share"
 import { BY_LEAD, directionKey, directionsHead, directionsIn, directionsMissing, directionsOf, findDirection, openDirections, standingMissing, type Asides, type Direction, type Named } from "../board/directions"
-import { bestScore, clockAt, kept, paceOf, type StoodTold } from "../board/keep"
+import { bestScore, clockAt, goneOf, kept, paceRound, paceWith, sameStand, type StoodTold } from "../board/keep"
 import { precise } from "../ui/kit/board"
 import { distances, lineFacts, lineTitle, linesOf } from "../board/lines"
 import { readScoreFile } from "../board/judge"
@@ -107,7 +107,12 @@ export function heldForDirections(store: Store, leadId: string, cwd: string, ask
   try { read = readScoreFile(cwd) } catch { read = undefined }
   const had = linePaths(store, leadId, read)
   if (!had.some(p => p.rows > 0)) return missing
-  const fresh = asks.filter(a => a.path && !a.from).map(a => ({ name: a.path!.trim().toLowerCase(), task: a.task }))
+  // While the best stands, a direction the one that leads added itself is no way past: only one a mind from outside
+  // named is. In a live run (2026-12-12) the best was slow by its pace, the one that led added four directions of
+  // its own, took each up with from="NAME" the same minute, and all four paths joined the line with the most
+  // attempts. The person said yes to holding those like any other, with the directions of outside minds free to pass.
+  const ownOnly = (name: string) => { const row = findDirection(rows, name); return !!row && row.by.length > 0 && row.by.every(b => b === BY_LEAD) }
+  const fresh = asks.filter(a => a.path && (!a.from || (!!stood && ownOnly(a.from)))).map(a => ({ name: a.path!.trim().toLowerCase(), task: a.task }))
   if (!fresh.length) return missing
   // the line with the most attempts, among the paths that were there before this request
   const x = linesOf(had)
@@ -140,14 +145,17 @@ export function heldForDirections(store: Store, leadId: string, cwd: string, ask
  * said (kept with the run, boot.ts) and the best has made no real gain since. Read from the score file each time,
  * so that a real gain written a second ago ends it. Nothing where no goal is kept or nothing was said.
  */
-export function standing(store: Store, leadId: string, cwd: string): { best: string; since: string; tries: number; moved: boolean } | undefined {
+export function standing(store: Store, leadId: string, cwd: string): { best: string; since: string; tries: number; moved: boolean; slow?: boolean } | undefined {
   const k = kept.get(leadId)
   if (!k) return undefined
   const told = store.get<StoodTold>(`stood:said:${leadId}`, {})
   if (told.ms === undefined) return undefined
-  const score = bestScore(cwd, paceOf(k))
-  if (!score) return undefined
-  const m = score.moved, mark = m ? m.was : score.best, at = m ? m.at : score.at, tries = (m ? m.since : score.since) ?? 0
-  if (told.best !== mark || !tries || at === undefined) return undefined
+  const score = bestScore(cwd, paceWith(k, paceRound(), goneOf(store)))
+  if (!score || !sameStand(score, told)) return undefined
+  // by its pace (src/board/pace.ts): since the slow stretch began
+  const p = score.pace
+  if (p?.stands) return { best: precise(score.best), since: clockAt(p.from), tries: p.attempts, moved: p.steps > 0, slow: true }
+  const m = score.moved, at = m ? m.at : score.at, tries = (m ? m.since : score.since) ?? 0
+  if (!tries || at === undefined) return undefined
   return { best: precise(score.best), since: clockAt(at), tries, moved: !!m }
 }

@@ -178,11 +178,11 @@ export function directionsText(rows: Direction[]): string[] {
  * best moved in the seventh decimal (a live run, 2026-12-10). The person said yes to building all of the plan with
  * this in it. `stood` is what the record says of the best. Empty when nothing holds the request back.
  */
-export function standingMissing(stood: { best: string; since: string; tries: number; moved: boolean } | undefined, joins: string[], line: string): string {
+export function standingMissing(stood: { best: string; since: string; tries: number; moved: boolean; /** It stands by its pace (src/board/pace.ts). */ slow?: boolean } | undefined, joins: string[], line: string): string {
   if (!stood || !joins.length) return ""
   const which = joins.length === 1 ? `"${joins[0]}" joins` : `${joins.map(j => `"${j}"`).join(", ")} join`
-  const fact = stood.moved ? `the best score has hardly moved since ${stood.since} and is ${stood.best}` : `the best score, ${stood.best}, has stood since ${stood.since}`
-  return `a real gain of the best score, or a task of another line of work: ${fact}, after ${stood.tries === 1 ? "1 attempt" : `${stood.tries.toLocaleString("en-US")} attempts`}, and ${which} the line of work with the most attempts (${line}). While the best stands there, a path that joins that line is not started; a path that takes up a direction with from="NAME" is`
+  const fact = stood.moved ? `the best score has ${stood.slow ? "been slow" : "hardly moved"} since ${stood.since} and is ${stood.best}` : `the best score, ${stood.best}, has stood since ${stood.since}`
+  return `${stood.slow ? "the pace of the best score back at what the way still to go needs (roguescientist goal says both)" : "a real gain of the best score"}, or a task of another line of work: ${fact}, after ${stood.tries === 1 ? "1 attempt" : `${stood.tries.toLocaleString("en-US")} attempts`}, and ${which} the line of work with the most attempts (${line}). While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is`
 }
 export function directionsMissing(open: Direction[], joins: string[], line: string): string {
   if (!open.length || !joins.length) return ""

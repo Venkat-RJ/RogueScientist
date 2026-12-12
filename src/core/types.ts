@@ -223,7 +223,15 @@ export interface Usage {
   contextTokens?: number
   contextWindow?: number
   costUsd?: number
+  /** What the conversation has used over its whole life, kept by the session engine (Lab.count): a count of the service begins anew with each process, and this does not. */
+  spent?: Spent
 }
+/**
+ * Tokens a conversation used, summed: all that was sent (`input`, what was read from the cache included), what of
+ * it was read from the cache and what was written to it, and what came back. Kept apart because each has a price
+ * of its own (src/board/prices.ts).
+ */
+export interface Spent { input: number; cached: number; written: number; output: number }
 
 /** One window of an agent's usage allowance, as the agent reports it. */
 export interface LimitWindow {
@@ -282,7 +290,8 @@ export type AgentEvent =
     }
   | { type: "permission"; request: PermissionRequest }
   | { type: "permission-resolved"; id: string; optionId: string; by: "user" | "policy" | "provider" }
-  | { type: "usage"; usage: Usage }
+  /** `used` is what one reply used, of an adapter that counts by the reply and keeps no sum (Claude): added as it is. Without it the counts in `usage` are a running sum, and what they grew by is added. */
+  | { type: "usage"; usage: Usage; used?: Partial<Spent> }
   /** What the agent said of its usage allowance: the windows it named replace those of the same name; `reached` null says none is reached. */
   | { type: "limits"; windows: LimitWindow[]; reached?: string | null }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string

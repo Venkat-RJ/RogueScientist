@@ -964,13 +964,13 @@ describe("the inbox", () => {
   })
 
   /** The inbox over a stand-in for the application, which records what the inbox asks of it. */
-  async function inbox(attention: Attention[], sessions: Record<string, { title: string; status?: string; items?: unknown[] }>, size = { w: 110, h: 36 },
+  async function inbox(attention: Attention[], sessions: Record<string, { title: string; status?: string; items?: unknown[]; /** its project folder */ cwd?: string }>, size = { w: 110, h: 36 },
     opts: { /** conversations whose request waits in another Rogue Scientist process */ elsewhere?: string[]; /** the request is gone by the time the answer arrives */ withdrawn?: boolean; /** the workspace has no room */ noRoom?: string } = {}) {
-    const calls = { answered: [] as string[][], resolved: [] as string[][], sent: [] as string[][], opened: [] as string[], toasts: [] as string[], closed: 0 }
+    const calls = { answered: [] as string[][], resolved: [] as string[][], sent: [] as string[][], opened: [] as string[], toasts: [] as string[], closed: 0, asked: [] as Array<{ title: string; body: string; confirm: string; cancel?: string }> }
     const listeners = new Set<() => void>()
     let version = 0
     const changed = () => { version++; for (const fn of [...listeners]) fn() }
-    const live = new Map(Object.entries(sessions).map(([id, s]) => [id, { record: { id, title: s.title, provider: "sim", status: s.status ?? "idle", updatedAt: Date.now() }, items: s.items ?? [], pending: [], backlog: [], turnStartedAt: s.status === "working" ? Date.now() - 5000 : undefined }]))
+    const live = new Map(Object.entries(sessions).map(([id, s]) => [id, { record: { id, title: s.title, provider: "sim", status: s.status ?? "idle", updatedAt: Date.now(), ...(s.cwd ? { cwd: s.cwd } : {}) }, items: s.items ?? [], pending: [], backlog: [], turnStartedAt: s.status === "working" ? Date.now() - 5000 : undefined }]))
     const lab: any = {
       bus: { subscribe: (_topic: string, fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } }, version: () => version },
       attention,
@@ -986,7 +986,8 @@ describe("the inbox", () => {
       resolveAttention: (id: string, resolution: string, state = "resolved") => { calls.resolved.push([id, resolution, state]); lab.attention = lab.attention.map((a: Attention) => (a.id === id ? { ...a, state, resolution } : a)); changed() },
       send: async (id: string, text: string) => { calls.sent.push([id, text]) },
     }
-    const app: any = { lab, workspace: { openSession: (id: string) => { if (opts.noRoom) return { refused: opts.noRoom }; calls.opened.push(id); return undefined }, focused: undefined }, close: () => { calls.closed++ }, toast: (text: string) => calls.toasts.push(text), did: didSaying(calls.toasts), keys: {} }
+    const app: any = { lab, workspace: { openSession: (id: string) => { if (opts.noRoom) return { refused: opts.noRoom }; calls.opened.push(id); return undefined }, focused: undefined }, close: () => { calls.closed++ }, toast: (text: string) => calls.toasts.push(text), did: didSaying(calls.toasts), keys: {},
+      confirm: (o: { title: string; body: string; confirm: string; cancel?: string }) => { calls.asked.push({ title: o.title, body: o.body, confirm: o.confirm, cancel: o.cancel }) } }
     const t = await draw(<AppContext.Provider value={app}><Inbox W={size.w} H={size.h} /></AppContext.Provider>, size.w, size.h)
     const lines = () => t.text().split("\n").map(l => l.replace(/[│╭╮╰╯]/g, " ").trim())
     return {
@@ -1138,6 +1139,66 @@ describe("the inbox", () => {
     const under = t.lines().slice(t.lines().findIndex(l => l.startsWith("Finished  Sim Agent")))
     expect(under).toContain("Here is what I found in src/app.ts."); expect(under).toContain("start({ port: 4000 })"); expect(under).toContain("Next"); expect(under).toContain("- Add a health check")
     expect(under.join("\n")).not.toMatch(/\*\*|```|##/)
+  })
+
+  test("a file to send out is a row of its own under what needs the person, and once it went a row of what was dealt with", () => {
+    const { leadsByFolder, sendGroup } = require("../src/ui/overlays/inbox-rows") as typeof import("../src/ui/overlays/inbox-rows")
+    const req = (id: string, status: string) => ({ id, status, kind: "kaggle", destination: "santa-2026", artifact: "submission.csv" }) as any
+    const entries = inboxEntries([ask("s1"), note("failed", "s2")], [{ id: "lead", since: 1 }], 30,
+      [{ r: req("new", "pending"), sessionId: "lead", at: began + 5000 }, { r: req("old", "sent"), sessionId: "lead", at: began - 5000 }])
+    // the newest of what needs the person first; the conversation works on while its file waits, and is listed as working too
+    expect(entries.map(e => [e.group, e.id])).toEqual([["needs", "send:new"], ["needs", entries[1]!.id], ["failed", "failed:s2"], ["working", "working:lead"], ["earlier", "send:old"]])
+    expect(entries[0]!.send!.id).toBe("new"); expect(entries[0]!.items).toEqual([])
+    expect(["pending", "sending", "sent", "unknown"].map(st => sendGroup(req("x", st)))).toEqual(["needs", "earlier", "earlier", "earlier"])
+    // a request belongs to a project: it is listed with the conversation that leads there, not one an agent brought in
+    const rec = (id: string, cwd: string, updatedAt: number, more: object = {}) => ({ id, cwd, updatedAt, ...more })
+    expect(leadsByFolder([rec("a", "/p", 1), rec("sub", "/p", 9, { parentId: "a" }), rec("run", "/p", 9, { runId: "r" }), rec("b", "/p", 3), rec("c", "/q", 2)]))
+      .toEqual([{ cwd: "/p", sessionId: "b" }, { cwd: "/q", sessionId: "c" }])
+  })
+
+  test("on screen a file to send is answered where it is read: its card under the list, S asks once more and X takes it away", async () => {
+    const { mkdirSync, realpathSync } = require("node:fs") as typeof import("node:fs")
+    const { releaseDir, releaseRecord, releases } = require("../src/research/release-state") as typeof import("../src/research/release-state")
+    const project = realpathSync(mkdtempSync(join(tmpdir(), "roguescientist-send-")))
+    const put = (id: string, status: string, score: number, more: object = {}) => {
+      mkdirSync(releaseDir(id), { recursive: true })
+      writeFileSync(releaseRecord(id), JSON.stringify({ id, project, jobId: "job-1", kind: "kaggle", destination: "santa-2026", artifact: "submission.csv", remotePath: "submission.csv", visibility: "competition submission", sha256: "x", bytes: 1, status, ...more }))
+      writeFileSync(join(releaseDir(id), "evidence.json"), JSON.stringify({ job: { name: "stage the best file" }, localMetrics: [{ score, coverage: { accepted: 1000, total: 1000 } }] }))
+    }
+    put("release-sent", "sent", 124546, { sentAt: Date.now() - 3_600_000 })
+    writeFileSync(join(releaseDir("release-sent"), "scores.json"), JSON.stringify({ status: "SubmissionStatus.COMPLETE", publicScore: "124546", privateScore: "None" }))
+    await Bun.sleep(15) // the one that waits was made ready after the one that went
+    put("release-new", "pending", 124542, { note: "998 public programs as they are, 2 of our own" })
+    const t = await inbox([], { lead: { title: "the santa run", status: "working", cwd: project, items: [] } })
+    try {
+      const heads = t.lines().filter(l => /^(Needs you|Failed|Working|Finished|Earlier)\s+\d+$/.test(l)).map(l => l.replace(/\s+/g, " "))
+      expect(heads).toEqual(["Needs you 1", "Working 1", "Earlier 1"])
+      expect(t.cursor()).toMatch(/^▸ ▲ Send\s+124,542 to Kaggle\s+the santa run/)
+      const screen = t.text()
+      expect(screen).toContain("1 open")
+      expect(screen).toMatch(/▲ Sent\s+124,546 · Kaggle scored it 124,546/)
+      // the card: what is asked and where the file goes, the score here, what was checked, and the agent's line
+      expect(screen).toMatch(/Send to Kaggle\?\s+santa-2026/); expect(screen).toMatch(/124,542\s+✓ valid\s+1,000 of 1,000/); expect(screen).toMatch(/score here\s+◷ ready/)
+      expect(screen).toContain("998 public programs as they are, 2 of our own"); expect(screen).toMatch(/▶ Send\s+✕ Remove/)
+      expect(t.footer()).toBe("S send · X remove · ⏎ go to conversation · Esc close")
+      // S asks once more, and says what goes where; nothing is sent by the key alone
+      await t.key("s")
+      expect(t.calls.asked).toEqual([{ title: "Send to Kaggle?", body: "124,542 · santa-2026\nKaggle scores the file under your account.", confirm: "Send", cancel: "Not now" }])
+      expect(releases(project).find(r => r.id === "release-new")!.status).toBe("pending")
+      // A and D are for permissions, and R for a conversation that failed: none of them touches a file to send
+      for (const k of ["a", "d", "r"]) await t.key(k)
+      expect(t.calls.answered).toEqual([]); expect(t.calls.sent).toEqual([]); expect(releases(project).find(r => r.id === "release-new")!.status).toBe("pending")
+      // X takes the request away unsent: the row goes, and what was sent before stays to be read
+      await t.key("x")
+      expect(releases(project).find(r => r.id === "release-new")!.status).toBe("withdrawn")
+      expect(t.text()).not.toContain("124,542 to Kaggle"); expect(t.text()).toMatch(/▲ Sent\s+124,546/)
+      // on what went, the card says what the provider made of it, and no key sends or removes it
+      for (let i = 0; i < 3 && !t.cursor().includes("Sent"); i++) await t.press(() => t.mockInput.pressArrow("down"), 20)
+      expect(t.cursor()).toContain("▲ Sent"); expect(t.text()).toMatch(/Sent to Kaggle\s+santa-2026/); expect(t.text()).toMatch(/★ Kaggle\s+124,546/)
+      expect(t.footer()).toBe("⏎ go to conversation · Esc close")
+      await t.key("s"); await t.key("x")
+      expect(t.calls.asked.length).toBe(1); expect(releases(project).find(r => r.id === "release-sent")!.status).toBe("sent")
+    } finally { /* the folder is in the temporary directory */ }
   })
 
   test("with nothing in it the inbox says so, and takes no key for an answer", async () => {
@@ -1384,8 +1445,8 @@ describe("settings", () => {
   /** The overlay over a stand-in for the application. `refuse`: every change comes back as not written, as from a read-only file. */
   const { Lab } = require("../src/core/lab") as typeof import("../src/core/lab")
   /** `research`: an agent with three models is among those used in research, and this is the person's word for it in the config file. */
-  async function settings(opts: { refuse?: boolean; W?: number; H?: number; unread?: string; research?: Record<string, any> } = {}) {
-    const calls = { edits: [] as Record<string, any>[], toasts: [] as string[], prompts: [] as any[], closed: 0 }
+  async function settings(opts: { refuse?: boolean; W?: number; H?: number; unread?: string; research?: Record<string, any>; /** how each account for research stands, as the compute service says it */ accounts?: Record<string, "available" | "connect" | "unavailable">; /** the row the settings were opened for */ goTo?: string } = {}) {
+    const calls = { edits: [] as Record<string, any>[], toasts: [] as string[], prompts: [] as any[], closed: 0, panes: [] as any[] }
     const lab: any = {
       bus: { subscribe: () => () => {}, version: () => 0 }, discovering: false,
       config: { theme: "midnight", default_agent: "auto", permission_mode: "ask", startup: "new", helpers: "ask", mascot: true, endpoints: {}, limits: { ...DEFAULT_LIMITS }, keys: { ...DEFAULT_KEYS } },
@@ -1404,10 +1465,11 @@ describe("settings", () => {
       discovery: { refresh: async () => {}, state: { sources: [{ provider: "claude", label: "Claude Code", found: true, location: "/home/me/.claude/projects" }, { provider: "codex", label: "Codex", found: false, location: "/home/me/.codex" }], counts: { claude: 41 }, errors: opts.unread ? { claude: opts.unread } : {} } },
       // as the application does it: a change that was not written says why itself, and answers false
       configure: (edit: (raw: Record<string, any>) => void) => { const raw: Record<string, any> = {}; edit(raw); calls.edits.push(raw); if (opts.refuse) { calls.toasts.push(READ_ONLY); return false } return true },
-      prompt: (o: any) => calls.prompts.push(o), confirm: () => {}, toast: (text: string) => calls.toasts.push(text), open: () => {}, close: () => { calls.closed++ }, did: didSaying(calls.toasts), workspace: { splitAuto: () => ({ id: "p" }) },
+      prompt: (o: any) => calls.prompts.push(o), confirm: () => {}, toast: (text: string) => calls.toasts.push(text), open: () => {}, close: () => { calls.closed++ }, did: didSaying(calls.toasts), workspace: { splitAuto: () => ({ id: "p" }), tab: { cwd: "/work" }, openReadable: (content: any) => { calls.panes.push(content); return { id: "p" } } },
+      ...(opts.accounts ? { compute: { discover: async (_cwd: string, id: string) => [{ id, label: id, status: opts.accounts![id], message: "Install uv to use Kaggle." }] } } : {}),
     }
     const W = opts.W ?? 120, H = opts.H ?? 44
-    const t = await draw(<AppContext.Provider value={app}><ActiveContext.Provider value={true}><Settings W={W} H={H} /></ActiveContext.Provider></AppContext.Provider>, W, H)
+    const t = await draw(<AppContext.Provider value={app}><ActiveContext.Provider value={true}><Settings W={W} H={H} props={opts.goTo ? { goTo: opts.goTo } : undefined} /></ActiveContext.Provider></AppContext.Provider>, W, H)
     const lines = () => t.text().split("\n").map(l => l.replace(/[│╭╮╰╯]/g, " ").trim())
     const key = (k: string) => t.press(() => t.mockInput.pressKey(k as any), 15)
     const cursor = () => lines().find(l => l.startsWith("▸")) ?? ""
@@ -1489,6 +1551,25 @@ describe("settings", () => {
 
   // the person, 2026-12-09: in Claude and Codex what is done in research was to be set by model too, and in
   // Claude every model was to think except the Sonnet models
+  test("the accounts for research are rows of the settings: how each stands, and Enter opens its sign-in in a pane", async () => {
+    // opened for Kaggle, as from the welcome screen: the cursor is on its row
+    const t = await settings({ accounts: { kaggle: "connect", hf: "available" }, goTo: "Kaggle" })
+    await t.press(() => {}, 30)
+    expect(t.lines()).toContain("ACCOUNTS FOR RESEARCH")
+    expect(t.cursor()).toMatch(/^▸ Kaggle\s+○ not connected/); expect(t.lines().some(l => /^Hugging Face\s+● connected/.test(l))).toBe(true)
+    expect(t.packed()).toContain(packed("Nothing is sent to a competition until you send it from the Inbox."))
+    await t.enter()
+    expect(t.calls.closed).toBe(1); expect(t.calls.panes.length).toBe(1)
+    expect(t.calls.panes[0].type).toBe("terminal"); expect(t.calls.panes[0].argv.slice(-3)).toEqual(["research", "kaggle", "connect"])
+    // one that cannot be used on this computer says what is missing, and Enter opens nothing
+    const none = await settings({ accounts: { kaggle: "unavailable", hf: "connect" }, goTo: "Kaggle" })
+    await none.press(() => {}, 30)
+    expect(none.cursor()).toMatch(/^▸ Kaggle\s+○ Install uv to use Kaggle/)
+    await none.enter(); expect(none.calls.panes).toEqual([]); expect(none.calls.closed).toBe(0)
+    // without the compute service there are no such rows
+    expect((await settings()).lines()).not.toContain("ACCOUNTS FOR RESEARCH")
+  })
+
   test("an agent in research opens its models: each does what its agent does, or has a word of its own, and one that thinks can be marked", async () => {
     const t = await settings({ research: { research_roles: { claude: "think" }, model_roles: { claude: { "sim-small": "paths", "sim-gone": "off" } }, think_models: { claude: ["sim-large", "sim-small"] } } })
     const row = async (re: RegExp) => { for (let i = 0; i < 60 && !re.test(t.cursor()); i++) await t.key("ARROW_DOWN"); expect(t.cursor()).toMatch(re) }
@@ -1922,27 +2003,27 @@ describe("when a message was sent", () => {
     expect(ago(0, now)).toBe(""); expect(ago(NaN, now)).toBe(""); expect(ago(undefined as any, now)).toBe("")
   })
 
-  // The person's message is the one row with a background, and nothing stands beside it: the time it was sent is
-  // not drawn in the conversation (the activity log has it).
-  test("on screen a message stands alone in its row, in a wide pane and in a narrow one", async () => {
+  // The person's message is the one row with a background. It is headed "You", as a reply is headed by its agent,
+  // with the hour it was sent at the right where the pane has room for it.
+  test("on screen a message is headed You with its hour, in a wide pane, and with no hour in a narrow one", async () => {
     const wide = await shown(said(today(14, 32)), 70)
-    expect(wide).toEqual(["  › add a retry to the cache client"])
+    expect(wide.length).toBe(2); expect(wide[0]).toMatch(/^  ▌ You\s+14:32$/); expect(wide[1]).toBe("    add a retry to the cache client")
     const narrow = await shown(said(today(14, 32)), TIME_FROM_WIDTH - 1)
-    expect(narrow.join("\n")).not.toContain("14:32"); expect(narrow[0]!.endsWith("cache client")).toBe(true)
+    expect(narrow.join("\n")).not.toContain("14:32"); expect(narrow[0]).toBe("  ▌ You"); expect(narrow[1]!.endsWith("cache client")).toBe(true)
   })
 
   test("a time is never made up: a message whose time was not recorded has none", async () => {
     const rows = await shown(said(0), 70)
-    expect(rows.length).toBe(1); expect(rows[0]!.endsWith("cache client")).toBe(true); expect(rows.join("")).not.toMatch(/\d\d:\d\d/)
+    expect(rows.length).toBe(2); expect(rows[0]).toBe("  ▌ You"); expect(rows[1]!.endsWith("cache client")).toBe(true); expect(rows.join("")).not.toMatch(/\d\d:\d\d/)
   })
 
   test("a long message wraps at spaces inside its row, and every word is still there", async () => {
     const long = Array.from({ length: 40 }, (_, i) => `word${i + 1}`).join(" ")
-    const rows = await shown(said(today(8, 5), long), 70)
-    expect(rows.length).toBeGreaterThan(2); expect(rows[0]!.startsWith("  › word1 ")).toBe(true)
+    const [head, ...rows] = await shown(said(today(8, 5), long), 70)
+    expect(head).toMatch(/^  ▌ You\s+08:05$/); expect(rows.length).toBeGreaterThan(2); expect(rows[0]!.startsWith("    word1 ")).toBe(true)
     for (const r of rows) expect(r.length).toBeLessThanOrEqual(69) // the row's right edge stays free
-    for (const r of rows.slice(1)) expect(r.startsWith("    word")).toBe(true) // the rows under the first stand under its text, not under its mark
-    expect(rows.join(" ").replace(/›/, "").replace(/\s+/g, " ").trim()).toBe(long)
+    for (const r of rows) expect(r.startsWith("    word")).toBe(true) // every row stands under the heading's words, not under its mark
+    expect(rows.join(" ").replace(/\s+/g, " ").trim()).toBe(long)
   })
 
   test("a message from another agent says who sent it on its first row", async () => {

@@ -1,6 +1,6 @@
 /**
- * The Ideas pane: what was thought of in a run and has no answer yet, under the sub agents in the middle column of
- * a Laboratory conversation. The rows and their words are made in kit/ideas.ts; this draws them.
+ * The Ideas pane: what was thought of in a run and has no answer yet, in a few rows under the Board of a
+ * Laboratory conversation. The rows and their words are made in kit/ideas.ts; this draws them.
  *
  * It is read from the record every few seconds: an idea is answered by a command of the agent that leads, which is
  * another process, and nothing on the bus says so.

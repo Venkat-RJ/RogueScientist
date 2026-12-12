@@ -161,16 +161,36 @@ test("a row is marked by who wrote it: the path it names, or the lead for a row 
   expect(writerOf([])).toBeUndefined()
 })
 
-test("a result from outside keeps its number and is not one taken back, and a row carries the path it names", async () => {
+test("a number reported outside keeps its number and is not one taken back, and a row carries the path it names", async () => {
   const a = (await read([
     row(1_800_000_000, 28.9, "Grid: the start"),
     `{"time": 1800000060, "score": 22.07, "goal": "min", "origin": "reference", "source": "a public notebook", "note": "Published bank: reported by its author"}`,
     `{"time": 1800000120, "score": 28.5, "goal": "min", "path": "construction", "note": "Contact insertion: no change"}`,
   ]))!
-  expect(a.list[1]).toMatchObject({ kind: "out", outside: true, score: 22.07 })
+  expect(a.list[1]).toMatchObject({ kind: "out", reported: true, score: 22.07 })
   expect(a.list.find(x => x.top)?.n).toBe(3)
   expect(a.list[2]).toMatchObject({ kind: "best", path: "construction" })
-  expect(a.list[0]!.outside).toBeUndefined(); expect(a.list[0]!.path).toBeUndefined()
+  expect(a.list[0]!.reported).toBeUndefined(); expect(a.list[0]!.path).toBeUndefined()
+})
+
+test("a result from outside that is held here counts like any attempt, and the row and the headline say where it is from", async () => {
+  const a = (await read([
+    row(1_800_000_000, 28.9, "Grid: the start"),
+    `{"time": 1800000060, "score": 22.07, "goal": "min", "origin": "outside", "source": "a public notebook", "note": "Published bank: replayed here"}`,
+    `{"time": 1800000120, "score": 28.5, "goal": "min", "path": "construction", "note": "Contact insertion: no change"}`,
+  ]))!
+  expect(a.list[1]).toMatchObject({ kind: "best", outside: true, top: true, score: 22.07 }); expect(a.list[1]!.reported).toBeUndefined()
+  expect(a.best).toBe(22.07)
+  expect(a.list[2]).toMatchObject({ kind: "worse", path: "construction" }); expect(a.list[2]!.outside).toBeUndefined()
+  expect(standing(a).rest.startsWith("from outside · ")).toBe(true)
+  expect(attemptsLine(a).startsWith("best 22.07 from outside · ")).toBe(true)
+  // what was made from it is the best like any other, and nothing then says "from outside" of the best
+  const b = (await read([
+    row(1_800_000_000, 28.9, "Grid: the start"),
+    `{"time": 1800000060, "score": 22.07, "goal": "min", "origin": "outside", "source": "a public notebook", "note": "Published bank: replayed here"}`,
+    `{"time": 1800000120, "score": 22.01, "goal": "min", "note": "Made from the published bank: three squares moved"}`,
+  ]))!
+  expect(b.list.find(x => x.top)).toMatchObject({ n: 3, kind: "best" }); expect(standing(b).rest.includes("from outside")).toBe(false)
 })
 
 test("many rows of one path that have no score are one row of the list, and a few stay as they are", () => {

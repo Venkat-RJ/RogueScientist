@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import { prepareRelease, refreshScores, withdrawRelease } from "./releases"
-import { APPROVAL } from "./release-state"
+import { approvalSaid, type Release } from "./release-state"
 import { projectReceipts } from "./release-state"
 import { evidence, experiments, verifyRun } from "./evidence"
 import { homedir } from "node:os"
@@ -18,7 +18,9 @@ export const RESEARCH_HELP = `roguescientist research <provider> <action> [argum
   hf download model|dataset REPO FILE... [--revision SHA] [--stage]
   hf preview dataset REPO [--revision SHA] [--config CONFIG] [--split SPLIT] [--limit N] [--stream]
 
-  prepare kaggle|model|dataset DESTINATION JOB_ID ARTIFACT [REMOTE_PATH | --sample SAMPLE_CSV]
+  prepare kaggle|model|dataset DESTINATION JOB_ID ARTIFACT [REMOTE_PATH | --sample SAMPLE_CSV] [--note "WORDS"]
+                                      --note: what the file is, in one line for the person who is asked
+                                      one request waits for a destination: it takes the place of an earlier one
   requests                            review local requests and receipts
   withdraw RELEASE_ID                 withdraw a pending local request
   scores RELEASE_ID                   refresh provider scores for a confirmed submission
@@ -36,10 +38,13 @@ export async function runResearchCli(args: string[]): Promise<number> {
   const [provider, ...tail] = args
   try {
     if (["prepare","requests","scores","withdraw"].includes(provider ?? "")) {
-      const value = provider === "prepare" ? await prepareRelease(tail[0] ?? "",tail[1] ?? "",tail[2] ?? "",tail[3] ?? "",tail[4] === "--sample" ? undefined : tail[4], process.cwd(), tail[4] === "--sample" ? tail[5] : undefined) :
+      // the options of prepare may stand anywhere after the action: each is taken out with its value
+      const take = (name: string) => { const i = provider === "prepare" ? tail.indexOf(name) : -1; return i < 0 ? undefined : tail.splice(i, 2)[1] }
+      const sample = take("--sample"), note = take("--note")
+      const value = provider === "prepare" ? await prepareRelease(tail[0] ?? "",tail[1] ?? "",tail[2] ?? "",tail[3] ?? "",tail[4], process.cwd(), sample, note) :
         provider === "withdraw" ? withdrawRelease(tail[0] ?? "", process.cwd()) :
         provider === "requests" ? projectReceipts(process.cwd()) : await refreshScores(tail[0] ?? "")
-      console.log(JSON.stringify(provider === "prepare" ? { ...value, approval: APPROVAL } : value, null, 2))
+      console.log(JSON.stringify(provider === "prepare" ? { ...value, approval: approvalSaid(value as Release) } : value, null, 2))
       return 0
     }
     if (provider === "experiments" || provider === "evidence" || provider === "verify") {

@@ -1,4 +1,5 @@
 import { copyFile, mkdir } from "node:fs/promises"
+import { connectAccount } from "./accounts"
 import { constants } from "node:fs"
 import { basename, dirname, isAbsolute, resolve } from "node:path"
 import { uid } from "../core/types"
@@ -495,6 +496,7 @@ function ComputeWorkspace({ service, cwd, width, height, first, firstJob, onBack
             {resource.message ? <text fg={c[toneOf(resource.status)]} wrapMode="word">{resource.message}</text> : null}
             {hardware(resource).length ? <text fg={c.text} wrapMode="word">{hardware(resource).join(" · ")}</text> : null}
             {resource.id === "kaggle" && resource.status === "available" ? <Control onPress={() => submit("kaggle", "private Kaggle CPU notebook")}>Run on Kaggle CPU</Control> : null}
+            {resource.id === "kaggle" && resource.status === "connect" ? <Control onPress={() => connectAccount(app, "kaggle")}>Connect Kaggle</Control> : null}
             {resource.id === "hf" && resource.status !== "unavailable" ? <>
               {resource.status === "available" && resource.billingMode === "prepaid" ? <text fg={c.muted} wrapMode="word">{hfCreditLine(resource)}</text> : null}
               <Control onPress={() => hfAction("hardware")}>Hardware and prices</Control>

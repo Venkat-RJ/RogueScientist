@@ -6,6 +6,7 @@ import { wrapLine } from "./request-text"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { rogueScientistHome } from "../store/paths"
+import { toolSaid } from "./kit/acts"
 
 const SEP = "  ·  "
 
@@ -120,7 +121,10 @@ function inlineLines(command: string, word: string): number {
   const to = lines.findIndex((l, i) => i > from && l.trim() === word)
   return (to < 0 ? lines.length : to) - from - 1
 }
-/** A call's title as its row shows it: a command made calm, anything else as it is. */
+/**
+ * A call's title as its row shows it. A command that ended well and was one of Rogue Scientist's own says what it did
+ * to the run or what it read of it (src/ui/kit/acts.ts); any other command is made calm; anything else is as it is.
+ */
 const jobNames = new Map<string, string | undefined>()
 /** The name the agent gave a job of Rogue Scientist's (compute submit --name), by the job's id; undefined when it has none on record. */
 function jobNameOf(id: string): string | undefined {
@@ -146,7 +150,7 @@ export function jobWords(command: string): string | undefined {
     : verbs.some(v => v === "status" || v === "logs" || v === "result") ? "checking job" : verbs.includes("jobs") ? "listing jobs" : "checking this machine"
   return name ? `${what}: ${name}` : what
 }
-export const shownTitle = (item: Tool) => (item.toolKind === "exec" ? jobWords(item.command ?? titleOf(item)) ?? calmCommand(titleOf(item), undefined, item.command) : titleOf(item))
+export const shownTitle = (item: Tool) => (item.toolKind === "exec" ? toolSaid(item)?.title ?? jobWords(item.command ?? titleOf(item)) ?? calmCommand(titleOf(item), undefined, item.command) : titleOf(item))
 /** A subagent or a background command whose last report says it runs, on a row that was not closed off: as far as anyone knows, it runs. */
 export const runsOn = (t: Tool, what: "subagent" | "job") => t[what]?.state === "running" && t.status !== "cancelled" && t.status !== "unreported"
 const several = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`

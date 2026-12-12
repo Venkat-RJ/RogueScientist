@@ -163,6 +163,10 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       if (typeof init.model === "string") emit({ type: "session", model: init.model })
       const tokens = Number(result?.usage?.output_tokens_details?.thinking_tokens) || 0
       emit({ type: "raw", direction: "in", data: `Claude CLI: ${init.model}, ${effort ?? "its own"} reasoning effort, ${tokens ? `${tokens} reasoning tokens, ` : ""}one inference turn, ${held ? "no tool of its own but the one its reply is handed over through" : "zero native tools"}, no MCP servers${claudeSent(result?.usage ?? used)}` })
+      // the same as numbers, for the sums of the conversation (Lab.count): until this the tokens of a Claude reply
+      // stood in that sentence of the log alone, and no number of a run held them
+      const tokensUsed = claudeUsed(result?.usage ?? used)
+      if (tokensUsed) emit({ type: "usage", usage: {}, used: tokensUsed })
       if (thoughts) emit({ type: "reasoning", id: id + "-r", text: thoughts })
       else if (thought || tokens) emit({ type: "reasoning", id: id + "-r", text: `Reasoned${tokens ? ` for ${tokens.toLocaleString("en-US")} tokens` : ""} at ${effort ?? "its own"} effort\nThis model did not give the text of its reasoning${tokens ? ", only how much of it there was" : ""}.` })
       let reply
@@ -201,6 +205,13 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
  * person's plan a long conversation uses. Claude counts three parts: what it read anew, what it read
  * from cache, and what it wrote to cache for the next reply. Nothing is said when it sent no count.
  */
+/** What one reply used, by Claude's count: all that was sent, what of it was read from the cache and written to it, and what came back. */
+export function claudeUsed(usage: unknown): { input: number; cached: number; written: number; output: number } | undefined {
+  const u = usage as { input_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown; output_tokens?: unknown } | undefined
+  const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0)
+  const cached = count(u?.cache_read_input_tokens), written = count(u?.cache_creation_input_tokens), input = count(u?.input_tokens) + cached + written, output = count(u?.output_tokens)
+  return input || output ? { input, cached, written, output } : undefined
+}
 export function claudeSent(usage: unknown): string {
   const u = usage as { input_tokens?: unknown; cache_read_input_tokens?: unknown; cache_creation_input_tokens?: unknown } | undefined
   const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0)

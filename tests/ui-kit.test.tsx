@@ -291,7 +291,16 @@ describe("content an agent hands over as data", () => {
     const good = "```roguescientist\n" + JSON.stringify({ type: "progress", label: "Seeds", done: 1, total: 2 }) + "\n```", bad = "```roguescientist\n{\"type\":\"button\"}\n```"
     expect(splitBlocks("just words")).toEqual([{ kind: "text", text: "just words" }])
     expect(splitBlocks(`Before.\n\n${good}\n\nAfter.`)).toEqual([{ kind: "text", text: "Before." }, { kind: "block", block: { type: "progress", label: "Seeds", done: 1, total: 2 } }, { kind: "text", text: "After." }])
-    // a block that fails stays the code it is, word for word, and the reason follows it
+    // data for a block that exists but fails a check is not shown as written: one part says what it was meant as and why
+    const long = "```roguescientist\n" + JSON.stringify({ type: "brief", title: "T", problem: "p".repeat(5000) }) + "\n```"
+    const kept = splitBlocks(`Before.\n\n${long}\n\nAfter.`)
+    expect(kept.map(p => p.kind)).toEqual(["text", "refused", "text"]); expect(kept[0]).toEqual({ kind: "text", text: "Before." }); expect(kept[1]).toMatchObject({ kind: "refused", what: "brief" }); expect(JSON.stringify(kept)).not.toContain("ppppp")
+    // so is long data that is broken, or of a kind that does not exist: no reply holds rows of data
+    const broken = "```roguescientist\n" + JSON.stringify({ type: "brief", title: "T", problem: "q".repeat(600) }).slice(0, -2) + "\n```"
+    expect(splitBlocks(broken)).toEqual([{ kind: "refused", reason: "the block is not valid JSON", what: "brief" }])
+    const strange = "```roguescientist\n" + JSON.stringify({ type: "button", label: "z".repeat(600) }) + "\n```"
+    expect(splitBlocks(strange)).toEqual([{ kind: "refused", reason: '"button" is not a kind of block', what: "block" }])
+    // a short block that fails stays the code it is, word for word, and the reason follows it
     expect(splitBlocks(`Before.\n\n${bad}\n\nAfter.`)).toEqual([{ kind: "text", text: `Before.\n\n${bad}` }, { kind: "refused", reason: '"button" is not a kind of block' }, { kind: "text", text: "After." }])
     expect(splitBlocks("Still writing:\n\n```roguescientist\n{\"type\":\"progress\",\"label\"")).toEqual([{ kind: "text", text: "Still writing:\n\n```roguescientist\n{\"type\":\"progress\",\"label\"" }])
     expect(splitBlocks(good).map(p => p.kind)).toEqual(["block"]); expect(splitBlocks(`${good}\n${bad}\n${good}`).map(p => p.kind)).toEqual(["block", "text", "refused", "block"])
@@ -434,7 +443,8 @@ describe("the conversation shows what Rogue Scientist carried and counted as wha
     const { expandable } = await import("../src/ui/transcript")
     const best: Item = { kind: "notice", id: "n1", ts: T0, level: "info", text: "New best: row 9 of roguescientist-score.jsonl, Full score 25.61642944 (lower is better; it was 25.63101363, row 7). Written in this turn; the code it ran is saved: 16 code files changed in the last hour, in ~/.roguescientist/results/project-4e5fa5157e/row-9." }
     const shut = (await view(best)).trim()
-    expect(shut).toBe("★ New best 25.61642944 · was 25.63101363 · row 9 · code saved"); expect(expandable(best, 90)).toBe(true)
+    // a new best says how far it moved from the best before it, and when
+    expect(shut).toMatch(/^★ New best 25\.61642944  ▼0\.01458   row 9 · code saved\s+\d\d:\d\d$/); expect(expandable(best, 90)).toBe(true)
     const open = await view(best, { expanded: true })
     expect(open).toContain("New best: row 9 of roguescientist-score.jsonl"); expect(open).toContain("row-9."); expect(open).toContain("25.63101363")
     const long: Item = { kind: "notice", id: "n2", ts: T0, level: "info", text: "GPT via Codex was told what was tried here before: roguescientist-score.jsonl, last written 2026-12-06 21:04: 2 attempts, lower is better. The best is 28.07710356." }
@@ -478,8 +488,8 @@ describe("the conversation shows what Rogue Scientist carried and counted as wha
     const earlier = await view(plan)
     expect(earlier).toMatch(/∴ Update plan\s+1 of 2 done/); expect(earlier).not.toContain("Reproduce")
     const answer = await view({ kind: "assistant", id: "end", ts: T0, text: "Fixed." }, { outcome: { elapsedMs: 42_000, commands: 2, failed: 0, lookups: 1, helpers: 0, files: [{ path: "src/retry.ts", change: "modified", added: 3, removed: 1 }] } })
-    // the answer has its mark in the margin, and under it only the files the turn changed: what it ran is a click on the answer away
-    expect(answer).toMatch(/● Fixed\.\n\n  ± Changed 1 file\n    └ retry\.ts \+3 −1 · open/); expect(answer).not.toContain("This turn"); expect(answer).not.toContain("42s")
+    // the answer is headed by whose it is and when, and under it only the files the turn changed: what it ran is a click on the answer away
+    expect(answer).toMatch(/● Agent  \d\d:\d\d ─+\n    Fixed\.\n\n  ± Changed 1 file\n    └ retry\.ts \+3 −1 · open/); expect(answer).not.toContain("This turn"); expect(answer).not.toContain("42s")
   })
 })
 
@@ -667,6 +677,34 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
     expect(quietRows(items).map(r => (isSteps(r) ? `steps:${r.items.length}` : r.id))).toEqual(["steps:3", "d", "e", "f", "steps:3"])
     // an entry the conversation names (one that waits for an answer) is never folded
     expect(quietRows(items, id => id === "h").map(r => (isSteps(r) ? `steps:${r.items.length}` : r.id))).toEqual(["steps:3", "d", "e", "f", "g", "h", "i"])
+  })
+
+  test("a command that did something to the run is a row in words while its turn runs, and part of the turn's work once it has ended", async () => {
+    const { outcomes } = require("../src/ui/kit/derive") as typeof import("../src/ui/kit/derive")
+    const { Transcript } = require("../src/ui/transcript") as typeof import("../src/ui/transcript")
+    const asked: Item = { kind: "user", id: "u1", ts: T0, text: "go on" } as Item
+    const submit = run("j", `$R compute submit --runtime kaggle --minutes 8 --name 'lead: band widths' -- python3 band.py`, { output: "job-0123456789abcdef queued" })
+    const live = [asked, run("a", "$R compute jobs | tail -3"), run("b", "$R compute shares"), run("c", "$R goal; $R compute jobs"), submit, run("d", "python3 merge.py")]
+    // the looks are one row, the job has its own, and what follows it is not swallowed
+    expect(quietRows(live).map(r => (isSteps(r) ? `steps:${r.items.length}` : r.id))).toEqual(["u1", "steps:3", "j", "d"])
+    expect(stepsSummary(quietRows(live)[1] as never)).toMatchObject({ count: 3, kinds: "looked 3" })
+    const view = (items: Item[], busy: boolean) => <box width={72} flexDirection="column"><Transcript items={items} expanded={new Set()} width={72} onToggle={() => {}} pendingIds={new Set()} limit={200} onShowEarlier={() => {}} known={{ delegations: new Map(), outcomes: outcomes(items, busy) }} /></box>
+    const running = (await draw(view(live, true), 72, 14)).replace(/\u00a0/g, " ")
+    expect(running).toContain("Read  jobs ×2 · shares · the goal")
+    // the place a row names stands with its own mark before its name
+    expect(running).toMatch(/▶ Started a job on ▪ Kaggle · 8 min\s+band widths/)
+    expect(running).not.toContain("compute submit")
+    // once the turn has ended its work is one row under the answer, and that row says what the turn changed
+    const ended = [...live, said("m", "The job is out.")]
+    const rows = quietRows(ended, undefined, new Set(["m"]))
+    expect(rows.map(r => (isSteps(r) ? `steps:${r.items.length}` : r.id))).toEqual(["u1", "steps:5", "m"])
+    const after = (await draw(view(ended, false), 72, 14)).replace(/\u00a0/g, " ")
+    expect(after).toContain("▸ 1 job started on ▪ Kaggle")
+    expect(after).not.toContain("▶ Started a job")
+    // a turn that only read and computed leaves no such row
+    const quiet = [asked, run("a", "$R compute jobs"), run("d", "python3 merge.py"), said("m", "Nothing new.")]
+    const none = (await draw(view(quiet, false), 72, 14)).replace(/\u00a0/g, " ")
+    expect(none).not.toContain("▸"); expect(none).toContain("Nothing new.")
   })
 
   test("a brief is checked like any block: the problem is required, a finding says how far it is known", () => {

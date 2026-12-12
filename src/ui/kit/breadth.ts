@@ -33,7 +33,7 @@ export function freshScores(read: ScoreRead | undefined): { n: number; scored: n
   for (const row of read?.rows ?? []) {
     if (row.none || !Number.isFinite(row.score)) continue
     const key = Number(row.score.toPrecision(12))
-    if (row.out?.by === "reference") { seen.add(key); continue }
+    if (row.out?.by === "reference" || (row.outside && !row.out)) { seen.add(key); continue }
     if (row.out) continue
     scored++
     if (!seen.has(key)) n++

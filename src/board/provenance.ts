@@ -295,6 +295,8 @@ export interface Best {
   /** It is better than `prev` and not by more than the noise of the measure over the last best that was: that row and score, and the noise. */
   within?: { noise: number; n: number; score: number }
   by: Writer[]
+  /** Its row is a result from outside that is held here: where it is from, as the row says ("" where it says nothing). */
+  outside?: string
   /** The folder its code is being saved to; none when it was not new enough for its code to be the code that wrote it. */
   folder?: string
   text: string
@@ -425,7 +427,7 @@ function bestNow(cwd: string, dir: string, path: string, l: Ledger, now: number)
   const fresh = !!entry && entry.by.length > 0 && now - entry.at <= FRESH
   const folder = fresh ? claim(dir, v.o, v.h) : undefined
   append(path, [{ k: "best", o: v.o, h: v.h, n: b.n, at: now, score: b.score, ...(folder ? { code: folder } : { why: !entry?.by.length ? "found" : fresh ? "taken" : "late" }) }])
-  return { n: b.n, first: v.o, hash: v.h, score: b.score, goal: read.goal, ...(read.name ? { name: read.name } : {}), tried: read.tried, earlier: earlier.length, ...(prev ? { prev: { n: prev.n, score: prev.score } } : {}), ...(over && noiseOf(b, read) !== undefined ? { within: { noise: noiseOf(b, read)!, n: over.n, score: over.score } } : {}), by: writersOf(l, entry?.by), ...(folder ? { folder } : {}), text: entry?.text ?? "" }
+  return { n: b.n, first: v.o, hash: v.h, score: b.score, goal: read.goal, ...(read.name ? { name: read.name } : {}), tried: read.tried, earlier: earlier.length, ...(prev ? { prev: { n: prev.n, score: prev.score } } : {}), ...(over && noiseOf(b, read) !== undefined ? { within: { noise: noiseOf(b, read)!, n: over.n, score: over.score } } : {}), by: writersOf(l, entry?.by), ...(b.outside ? { outside: b.outside.source } : {}), ...(folder ? { folder } : {}), text: entry?.text ?? "" }
 }
 /** A folder of its own for a best row's code. Made, not reused: a process that finds it made already leaves the saving to the one that made it. */
 function claim(dir: string, first: number, h: string): string | undefined {
@@ -480,6 +482,21 @@ export function provenanceOf(cwd: string, row: number | { n: number; row?: Recor
     n, first: e.n, hash: e.h, ...(e.score !== undefined ? { score: e.score } : {}), text: e.text, seen: e.at, by: writersOf(l, e.by),
     ...(best ? { best: best.at } : {}), ...(code ? { code } : best?.code ? { saving: true } : {}),
   }
+}
+
+/**
+ * When Rogue Scientist first saw each row of the file as it is now, by the row's number. The time a row says itself
+ * is what an agent wrote: in a live run (a competition, 2026-12-12) 170 of 945 rows said none, and one path wrote the
+ * time of its clock as if it were the time of Greenwich, five and a half hours ahead. How long a best has stood and
+ * what was gained in an hour are read against this clock where the ledger knows the row. A row the ledger does not
+ * know is left out.
+ */
+export function seenTimes(cwd: string): Map<number, number> {
+  const out = new Map<number, number>()
+  let l: Ledger
+  try { l = ledgerAt(join(resultsDir(cwd), LEDGER_FILE)) } catch { return out }
+  l.view.forEach((v, i) => { const e = l.entries.get(keyOf(v.o, v.h)); if (e && e.at > 0) out.set(i + 1, e.at) })
+  return out
 }
 
 // ── what is said ────────────────────────────────────────────────────────
@@ -578,7 +595,9 @@ export function bestNotice(b: Best, code: CodeSaved | undefined, id: string, tur
     const [top, real, noise] = [...preciseAll([b.score, b.within.score]), precise(b.within.noise)]
     return `${WITHIN_START} row ${b.n} of ${SCORE_FILE}, ${b.name ?? "score"} ${top} (${b.goal === "min" ? "lower" : "higher"} is better; the last best beyond the noise was ${real}, row ${b.within.n}, and the noise this row is read against is ${noise}). ${who}; ${saved}.${left}${wrote}`
   }
-  return `New best: row ${b.n} of ${SCORE_FILE}, ${b.name ?? "score"} ${score} (${b.goal === "min" ? "lower" : "higher"} is better; ${before}). ${who}; ${saved}.${left}${wrote}`
+  // a result from outside that is held here is the best like any other, and the note says where it is from
+  const from = b.outside === undefined ? "" : ` It is a result from outside${b.outside ? `: ${b.outside}` : ""}.`
+  return `New best: row ${b.n} of ${SCORE_FILE}, ${b.name ?? "score"} ${score} (${b.goal === "min" ? "lower" : "higher"} is better; ${before}). ${who}; ${saved}.${left}${wrote}${from}`
 }
 /** How the note of a best that lies within the noise of the measure begins. */
 export const WITHIN_START = "Best within the noise, not counted as a gain:"
@@ -594,7 +613,8 @@ export function bestInShort(text: string): string | undefined {
   const was = /^it was (\S+), row \d+$/.exec(m[3]!)?.[1]
   const results = /What it wrote is saved with it/.test(m[4]!)
   const code = /the code it ran is saved/.test(m[4]!) ? (results ? "code and results saved" : "code saved") : /no code was saved|its code could not be saved/.test(m[4]!) ? (results ? "results saved, code not saved" : "code not saved") : ""
-  return [`New best ${m[2]}`, was ? `was ${was}` : m[3]!, `row ${m[1]}`, code].filter(Boolean).join(" · ")
+  const outside = / It is a result from outside[.:]/.test(m[4]!) ? "from outside" : ""
+  return [`New best ${m[2]}`, outside, was ? `was ${was}` : m[3]!, `row ${m[1]}`, code].filter(Boolean).join(" · ")
 }
 
 /**

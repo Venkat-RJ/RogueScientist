@@ -41,7 +41,7 @@ export const kaggleProvider: ComputeProvider = {
     const hours = installed && credentials && process.env.NODE_ENV !== "test" ? await kaggleQuota() : undefined
     return { id: "kaggle", label: "Kaggle notebooks", status: !installed ? "unavailable" : credentials ? "available" : "connect", ...(hours ?? {}),
       message: !installed ? "Install uv to use Kaggle." : credentials ?
-        "Private scripts, with a GPU when a job asks for one. Kaggle checks credentials and account quota at submission." : "Open Research and choose Connect account.",
+        "Private scripts, with a GPU when a job asks for one. Kaggle checks credentials and account quota at submission." : "Not connected: Settings, under Accounts for research.",
       // a GPU is the account's to have or not (Kaggle's weekly hours): asked for with --needs gpu, checked there
       ...(installed && credentials ? { accelerators: [{ id: "cpu", label: "CPU" }, { id: "gpu", label: "GPU" }] } : {}) }
 

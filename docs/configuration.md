@@ -322,6 +322,7 @@ marked as working. A run started under `nohup` ignores HUP, as nohup intends.
 | `ROGUESCIENTIST_REDUCE_MOTION=1` | The portrait on the welcome screen of a small pane does not move |
 | `ROGUESCIENTIST_CODEX_MAX_INPUT` | For tests: the number of characters Codex is taken to accept at once (1048576), so that the shortening of a long conversation can be seen early |
 | `ROGUESCIENTIST_PLATEAU`, `ROGUESCIENTIST_PLATEAU_TRIES`, `ROGUESCIENTIST_PLATEAU_PACE` | For tests: when a score counts as standing still, where Rogue Scientist steps in by itself (`helpers: off`) |
+| `ROGUESCIENTIST_AGAIN_MINUTES` | For tests: the time between two rounds of minds from outside at a standstill, which is also the time a slow stretch of the best score has to last before it is said. Without it, the time of a research path and an hour at least |
 | `ROGUESCIENTIST_KEEP_WAIT_MS` | For tests: how long after a turn's end an agent that is kept at a goal is told to go on (3500) |
 | `ROGUESCIENTIST_SIM_STANDINS=1`, `ROGUESCIENTIST_SIM_SPEED` | For tests: scripted stand-ins in place of the real agents, and how fast they answer |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` | Honoured when looking for native histories |
@@ -348,6 +349,10 @@ The launcher starts Bun in Rogue Scientist's own directory, so a project's `.env
   roguescientist.db.<id>.lock       one for each Rogue Scientist process that is running: how another one tells
                          a turn that is still running from one whose process is gone
   logs/roguescientist.log           internal errors
+  prices.json            yours to write, and read if it is there: list prices of models for the
+                         Spent pane, looked at before the ones built in. A list of rows like
+                         {"model": "kimi", "input": 0.6, "cached": 0.1, "output": 2.5}: dollars
+                         for a million tokens, "model" a model's name or a part of it
   exports/               conversations exported to Markdown
   worktrees/             git worktrees created for isolated collaboration runs
   compute/               a record for every job and lease, and the workers' own files

@@ -8,6 +8,7 @@ import { parseDelegates, parseReport, type ReportRow } from "../../collab/helper
 import { providerForRuntime } from "../../collab/runner"
 import { tildify } from "../../store/paths"
 import type { State } from "./layout"
+import { toolSaid } from "./acts"
 
 // ── helpers an agent asked for ──────────────────────────────────────────────────────────────────────────────────
 
@@ -438,6 +439,11 @@ export const STEPS_FROM = 3
  * its call (a subagent, a background command), a change to a file, what agents said to each other, and the agent's plan.
  */
 export function standsAlone(t: ToolItem): boolean {
+  return standsApart(t) || acted(t)
+}
+/** A command that did something to the run (started a job, gave a share, named a direction: src/ui/kit/acts.ts). While its turn runs it is a row that says so; once the turn has ended it is part of the turn's work, whose row says what the turn changed. */
+const acted = (t: ToolItem) => !!toolSaid(t)?.did
+function standsApart(t: ToolItem): boolean {
   // a wait that is over says nothing more; what a subagent reported, and a message between agents, is worth its row
   const waited = t.toolKind === "agent" && /(^|: )Wait for /.test(t.title)
   return t.status === "running" || t.status === "pending" || t.status === "denied" || !!t.subagent || !!t.job || t.toolKind === "edit" || (t.toolKind === "agent" && !waited) || !!planSteps(t)
@@ -460,7 +466,7 @@ export function quietRows(all: Item[], alone?: (id: string) => boolean, ends?: R
   // it was, and opens to all of it. While a turn runs, its steps are rows: that is when they are watched. What needs
   // a row of its own keeps it: a change to a file, a refusal, a warning, what agents said to each other, the plan.
   const out: Array<Item | Steps> = []
-  const work = (it: Item): it is Steps["items"][number] => (it.kind === "tool" && !standsAlone(it) && !alone?.(it.id)) || it.kind === "reasoning" || it.kind === "files" || (it.kind === "notice" && it.level === "info" && SCORE_NOTICE.test(it.text))
+  const work = (it: Item): it is Steps["items"][number] => (it.kind === "tool" && !standsApart(it) && !alone?.(it.id)) || it.kind === "reasoning" || it.kind === "files" || (it.kind === "notice" && it.level === "info" && SCORE_NOTICE.test(it.text))
   let from = 0
   const close = (to: number) => {
     const turn = items.slice(from, to), answer = turn.findLast(i => i.kind === "assistant")
@@ -530,6 +536,9 @@ export function stepKind(t: ToolItem): "read" | "search" | "web" | "run" | "othe
   // a search of the web or a page opened there
   if (t.toolKind === "fetch") return "web"
   if (t.toolKind !== "exec") return "other"
+  // a command that only read how the run stands (its jobs, its shares, the goal) looked, and ran nothing
+  const said = toolSaid(t)
+  if (said && !said.did) return "search"
   const script = t.command ?? (t.title.endsWith("…") ? "" : t.title.replace(/^↳ [^:]+: /, ""))
   const program = lastProgram(script)?.program
   if (!program) return "run"

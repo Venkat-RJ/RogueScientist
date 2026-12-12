@@ -35,6 +35,7 @@ src/
   board/              the Board and what is kept around it
     feed.ts             reads the files a board is drawn from, and keeps reading as they grow
     keep.ts             a goal: begins the agent's next turn each time one ends
+    pace.ts             the pace of the best score, read from the run's own record
     order.ts            the order of research in the Laboratory, held as preconditions
     memory.ts           tells a new agent what was tried before
     judge.ts            runs the person's judge on the best attempt
@@ -284,6 +285,48 @@ as many rows as the pane's limit of entries makes and counts a stretch
 that is shut as one. `conversationRows` in `src/ui/transcript.tsx` puts
 the three together for the pane and for the keyboard; while searching it
 gives every entry as a row.
+
+**The conversation's own design.** `src/ui/kit/chat.ts` holds it as plain
+functions: the first sentence of a reply as its headline (`withHeadline`,
+which leaves a reply alone that opens with a card, a list, a table or a
+heading), a new best with how far it moved and a small chart of the last
+few (`bestMoved`, `spark`), the bar of a research path, the day between
+two entries, and what the two cards of Rogue Scientist's own doing show:
+`viewsOf` reads the views from outside from the conversations Rogue
+Scientist started with its note ("fresh-mind-…", begun within three
+minutes of it), `surveyCard` counts the survey's searches, pages and
+notes in the project's record of prior work between the survey's start
+and its end. `src/ui/chat-cards.tsx` draws the cards (`PathsCard`,
+`ViewsCard`, `SkillCard`) and puts the icon of a place before its name in
+a row (`Placed`). The pane hands the transcript the sub agent
+conversations and the record through `Known`; a card is drawn in place of
+the note Rogue Scientist left, and the note's words open under it.
+`src/ui/agent-icon.tsx` gives the icon of whose model an agent runs on,
+of the service that carries it, and Rogue Scientist's own.
+
+**A command in words.** Two commands in three of a real run were Rogue
+Scientist's own, several in one line of shell, and a row of shell is not
+read at a glance. `src/ui/kit/acts.ts` reads what such a command says:
+`actsOf` finds each call of the program (by its name, by a path that ends
+in it, or by a variable of the shell before one of its commands) and
+gives it as an act, which changes the run (a job, a batch, a share, a
+stop, a path ended, a direction named, set aside or answered, a file made
+ready, a check, a question to another model), or as a look, which only
+reads it. A loop over named values counts once for each value. It also
+says whether the command ran a program that is neither Rogue Scientist's
+own nor one that only passes text on (`grep`, `tail`, `cut`): such a
+command is more than its looks and is not said as one. `toolSaid` gives
+the title of an entry from that, only for a command that ended well and
+only from the whole command: an agent of the tool loop keeps it in what
+the tool was given, with its first 120 characters as the title, and a
+title that was cut is not read. A job is said as started when something
+the command printed names a job or what it printed went to a file, and as
+asked for otherwise. `shownTitle` in `src/ui/status-text.ts` puts that
+title before the calm command, so the row, the status line and the row of
+steps say the same. `standsAlone` in `derive.ts` gives an act a row of
+its own while its turn runs; in a finished turn it is part of the turn's
+work, and the row of that work says `toolsChanged`, what the turn changed,
+and is drawn only when it changed something.
 
 **Subagents and background commands of an agent's own.** The transcript and
 the Agents pane can show a subagent an agent starts by itself (a tool row
@@ -549,6 +592,8 @@ It is in five files, and each has one job.
 | `layout.ts` | Pure functions: data and a width in, rows of text out. States and their marks, folding, trees, table columns, figures, progress, bars, line plots, sparklines. Tested at every width without a terminal |
 | `components.tsx` | The shared components: `Card`, `Status`, `FoldedText`, `Tree`, `Checklist`, `Progress`, `Metrics`, `Table`, `Bars`, `Plot`, `Sparkline`, `Decision`, `Artifacts`, and `RichText`, which draws a reply as Markdown with any valid blocks between |
 | `derive.ts` | What Rogue Scientist already knows, read into typed data: who was asked for help and how each stands, the files a turn changed (named from the conversation's directory), what a turn did, an agent's own plan. Also `localLinks`: a link to a file on this machine reads as the file's name, or keeps a target named from the directory, instead of its whole path |
+| `chat.ts` | The conversation's own design: the headline of a reply, a new best with how far it moved, the bar of a path, the day rule, and what the cards of the views from outside and of the literature survey show |
+| `acts.ts` | What a command of an agent did to the run, in words: acts and looks read from the command, the title of a tool row, and the line of what a turn changed |
 | `runtime.tsx` | Cards for what the runtime recorded: `DelegationCard`, `TaskCard`, `ResultsCard`, `PlanCard`, `OutcomeCard` |
 | `blocks.ts` | Content an agent may hand over as data, and the checks it has to pass |
 
@@ -937,6 +982,32 @@ and `standStep`, `src/board/keep.ts`): they are time worked. Where time is
 left out the sentence says how much, since its clock times and its lengths no
 longer add up.
 
+**The pace of the best.** `src/board/pace.ts` reads from the score file how
+fast the best is gaining, by code and by no model, and every measure in it is
+the run's own. `paceNow` takes the way still to go to the score that is ahead
+(the one the person named or the best result known of others, `paceOf`) and
+divides it by the time the goal has been worked on: at that pace the rest
+takes as long again as everything so far. The slow stretch is the longest
+stretch ending now in which the best gained less. It `stands` when it is as
+long as a research path has (`round`, from the caller: `againMs` in the look
+of `src/boot.ts`, `paceRound` for a command and for the order of the work),
+longer than any wait between two gains in the equal time before it (`wait`),
+and holds an attempt. The big steps (`big`) are the fewest that made half of
+what the stretch and the equal time before it gained. Where no score is
+ahead no pace is read, and `realGain` stays the measure.
+
+`bestScore` gives the reading as `pace` when it is asked with `paceWith`.
+`stoodSaid` says a slow stretch that stands at once (`paceWords`), keeps it as
+one standstill while a look found it standing less than a round ago
+(`StoodTold.slow`), and forgets it after that. `sameStand` is what the order
+of the work asks (`standing` in `src/collab/directions.ts`), `goalStands`
+says the same sentence to `roguescientist goal`, and `gainSaid` says a gain
+inside such a stretch only when it is as big as the big steps (`big.least`).
+
+A row is as old as the ledger says (`seenTimes` in `src/board/provenance.ts`:
+when Rogue Scientist first saw it), and only where the ledger does not know
+the row as old as it says itself. The time in a row is an agent's writing.
+
 **One file, more than one measure.** The measure is what the last row with a
 number calls it (`name`): a row with a note and no score may carry a name of
 its own and names no measure. Where an agent leads research paths it is the
@@ -1110,10 +1181,30 @@ conversation of the run is read for them.
 The Ideas pane (`src/ui/ideas-pane.tsx`, pane kind `ideas`) shows the rows
 that wait. `ideasView` in `src/ui/kit/ideas.ts` makes its rows at a width
 and `ideasHead` the words of its edge. `src/boot.ts` opens it under the
-sub agents when the middle column of a Laboratory conversation is made
+Board when the middle column of a Laboratory conversation is made
 (`middle`), and gives Compute, the sub agents and the ideas the same share
 of the column. The pane reads the record again every three seconds: an
 idea is answered by a command, which is another process.
+
+**What a run has spent.** `spentOf` in `src/board/spent.ts` sums a run from
+its record, for the conversation that leads and every one below it: the
+time worked, the time agents were in turns (from the events that begin and
+end a turn, read on from where the last look ended), tokens by service and
+model, jobs by where they ran, and money. Tokens are a sum the session
+engine keeps with each conversation (`Usage.spent`, `Lab.count` in
+`src/core/lab.ts`): a service says a running sum that begins at nothing
+with every process, so what it grew by is added, and an adapter that
+counts by the reply says what the reply used (`used` on the usage event;
+Claude's does). A conversation from before the sum was kept is read from
+what its record holds (`src/core/spent.ts`): its service's last sum, or,
+for Claude, the sentence of the activity log each reply wrote. List prices
+are one table, `src/board/prices.ts`, each row with its source and the day
+it was read; `prices.json` in the home folder holds a person's own rows,
+which are looked at first. The Spent pane (`src/ui/spent-pane.tsx`, pane
+kind `spent`, rows in `src/ui/kit/spent.ts`) reads the sums every second,
+and `src/boot.ts` opens it under the sub agents, and gives the two
+columns their rows once for a conversation (`rowsOnce`). `roguescientist spent` prints
+the same (`spentSaid`).
 
 ### Research that is not training
 

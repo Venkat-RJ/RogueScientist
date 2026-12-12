@@ -9,14 +9,15 @@ import { useTheme } from "./context"
 import { RenderedPicture, useImageMode } from "./kit/chart"
 import { fitPicture, openPicture } from "./kit/pictures"
 import { hexRgb } from "./kit/raster"
+import { PLACES } from "./kit/acts"
 
 interface Service { name: string; file?: string; glyph: string; color: string }
 const mac = process.platform === "darwin"
 const SERVICES: Record<string, Service> = {
-  local: { name: mac ? "This Mac" : "This computer", file: mac ? "apple.png" : undefined, glyph: "▪", color: "#C9C9C9" },
-  colab: { name: "Google Colab", file: "colab.png", glyph: "◈", color: "#F9AB00" },
-  kaggle: { name: "Kaggle", file: "kaggle.png", glyph: "▪", color: "#20BEFF" },
-  hf: { name: "Hugging Face", file: "hf.png", glyph: "▪", color: "#FFD21E" },
+  local: { name: PLACES.local, file: mac ? "apple.png" : undefined, glyph: "▪", color: "#C9C9C9" },
+  colab: { name: PLACES.colab, file: "colab.png", glyph: "◈", color: "#F9AB00" },
+  kaggle: { name: PLACES.kaggle, file: "kaggle.png", glyph: "▪", color: "#20BEFF" },
+  hf: { name: PLACES.hf, file: "hf.png", glyph: "▪", color: "#FFD21E" },
 }
 /** The name a person knows a compute provider by. */
 export const serviceName = (id: string, label?: string) => SERVICES[id]?.name ?? label ?? id

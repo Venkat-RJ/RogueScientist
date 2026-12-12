@@ -21,9 +21,9 @@ export type PaneContent =
   | { type: "others"; sessionId: string }
   /** What was thought of in a conversation's research and has no answer yet: under its sub agents. */
   | { type: "ideas"; sessionId: string }
+  | { type: "spent"; sessionId: string }
   /** Every agent at work, as one tree: conversations, the helpers they asked for, their subagents, background jobs and collaboration runs. */
   | { type: "agents" }
-  | { type: "research" }
   | { type: "compute" }
   /** The lines of work of a conversation that leads research: where its attempts went and what came of them. */
   | { type: "analytics"; sessionId: string }
@@ -261,6 +261,33 @@ export function evenOut(node: Node, ids: string[]): Node {
   return a === node.a && b === node.b ? node : { ...node, a, b }
 }
 
+/**
+ * Give a group of neighbouring panes room by weight, without touching any split outside the group: as evenOut
+ * does, with a share for each pane (1 where none is given). A pane that needs a few rows then takes a few, and
+ * the others share what is left alike.
+ */
+export function weighOut(node: Node, weights: Record<string, number>): Node {
+  const want = new Set(Object.keys(weights))
+  const inside = (n: Node) => panesOf(n).filter(p => want.has(p.id)).length
+  if (node.type !== "split" || inside(node) < want.size) return node
+  if (panesOf(node).length !== want.size) {
+    const a = weighOut(node.a, weights), b = weighOut(node.b, weights)
+    return a === node.a && b === node.b ? node : { ...node, a, b }
+  }
+  // along the split the weights add up; across it, and in a stack, the heaviest counts
+  const weight = (n: Node, axis: "x" | "y"): number =>
+    n.type === "pane" ? weights[n.pane.id] ?? 1
+      : n.type === "stack" ? Math.max(...n.panes.map(p => weights[p.id] ?? 1))
+        : n.axis === axis ? weight(n.a, axis) + weight(n.b, axis) : Math.max(weight(n.a, axis), weight(n.b, axis))
+  const weigh = (n: Node): Node => {
+    if (n.type !== "split") return n
+    const a = weight(n.a, n.axis), b = weight(n.b, n.axis)
+    const { even: _, ...rest } = n
+    return { ...rest, ratio: a / (a + b), a: weigh(n.a), b: weigh(n.b) }
+  }
+  return weigh(node)
+}
+
 // ── a saved tree, read without trusting it ──────────────────────────────────
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
@@ -287,8 +314,8 @@ function readContent(v: unknown): PaneContent | undefined {
     case "board": return isText(v.sessionId) ? { type: "board", sessionId: v.sessionId } : undefined
     case "others": return isText(v.sessionId) ? { type: "others", sessionId: v.sessionId } : undefined
     case "ideas": return isText(v.sessionId) ? { type: "ideas", sessionId: v.sessionId } : undefined
+    case "spent": return isText(v.sessionId) ? { type: "spent", sessionId: v.sessionId } : undefined
     case "agents": return { type: "agents" }
-    case "research": return { type: "research" }
     case "compute": return { type: "compute" }
     case "analytics": return isText(v.sessionId) ? { type: "analytics", sessionId: v.sessionId } : undefined
     case "prior": return isText(v.sessionId) ? { type: "prior", sessionId: v.sessionId } : undefined

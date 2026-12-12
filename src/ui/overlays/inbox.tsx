@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { isAbsolute, join } from "node:path"
 import type { LiveSession } from "../../core/lab"
 import type { AttentionItem } from "../../core/types"
@@ -11,7 +11,11 @@ import { previewLines, unmark } from "../preview-text"
 import { requestText, wrapLine, type RequestLine } from "../request-text"
 import { ARM_MS, NOT_ANSWERED } from "../session-pane"
 import { fit, Frame, Row, type OverlayProps } from "./frame"
-import { flatRows, GROUP_TITLE, inboxEntries, type Entry, type FlatRow } from "./inbox-rows"
+import { flatRows, GROUP_TITLE, inboxEntries, type Entry, type FlatRow, type Sending } from "./inbox-rows"
+import { requestFacts, type Release, type RequestFacts } from "../../research/release-state"
+import { dispatchFromWorkspace, sendApproved, withdrawRelease } from "../../research/releases"
+import { figure, requestCard, requestLine, requestWord, type RequestTone } from "../kit/request"
+import { sendsOf } from "../sends"
 
 const GLYPH: Record<AttentionItem["kind"], string> = { permission: "●", question: "●", blocked: "●", failed: "✗", completed: "✓", event: "·" }
 const LABEL: Record<AttentionItem["kind"], string> = { permission: "Permission", question: "Question", blocked: "Blocked", failed: "Failed", completed: "Finished", event: "Event" }
@@ -104,7 +108,14 @@ export function Inbox({ W, H }: OverlayProps) {
   const running = live.filter(busy)
   // a conversation whose turn has ended works on while its subagents or background jobs do: it is in Working from the first of them
   const between = live.flatMap(s => { const list = busy(s) ? [] : underneath(s); return list.length ? [{ id: s.record.id, since: Math.min(...list.map(u => u.since)) }] : [] })
-  const entries = inboxEntries(lab.attention, [...running.map(s => ({ id: s.record.id, since: s.turnStartedAt ?? s.record.updatedAt })), ...between])
+  // A file an agent made ready to go out waits for the person like a permission does, and is answered here the same
+  // way. It is read from the requests kept with the home, and again every few seconds: an agent prepares one from
+  // its own command while the Inbox is open.
+  const [sends, setSends] = useState<Sending[]>(() => sendsOf(app))
+  const look = () => setSends(sendsOf(app))
+  useEffect(() => { const t = setInterval(look, 3000); return () => clearInterval(t) }, [])
+  const factsOf = useMemo(() => new Map<string, RequestFacts>(sends.map(s => [s.r.id, requestFacts(s.r)])), [sends])
+  const entries = inboxEntries(lab.attention, [...running.map(s => ({ id: s.record.id, since: s.turnStartedAt ?? s.record.updatedAt })), ...between], 30, sends)
   const work = atWork(live)
   const moving = running.length + work.subagents + work.jobs > 0
   const [, tick] = useState(0)
@@ -134,7 +145,9 @@ export function Inbox({ W, H }: OverlayProps) {
   // longest open request that can be shown whole, so that a long list of earlier things never makes a request unreadable.
   // It depends on what is listed, not on where the cursor is, so the rows do not move while they are being read.
   const asks = entries.filter(e => e.group === "needs" && e.items[0]?.request).map(e => { const t = requestText(e.items[0]!.request!, f.inner); return t.title.length + t.body.length + 2 })
-  const wanted = Math.max(9, ...asks.filter(n => n <= body - 4))
+  // a file to send is its card: the figure, the marks, one line, and the two words that answer it
+  const cards = entries.filter(e => e.group === "needs" && e.send).map(e => requestCard(e.send!, factsOf.get(e.send!.id) ?? {}, f.inner - 2).lines.length + 4)
+  const wanted = Math.max(9, ...[...asks, ...cards].filter(n => n <= body - 4))
   const listH = clamp(rows.length, 3, Math.max(3, body - wanted))
   const detailH = Math.max(3, body - listH)
 
@@ -144,8 +157,11 @@ export function Inbox({ W, H }: OverlayProps) {
   const request = sel?.group === "needs" && item?.kind === "permission" ? item.request : undefined
   // the request is held by the process that was asked; here it can be read, and the keys that would answer it are not offered
   const elsewhere = !!request && !session?.pending.some(p => p.id === request.id)
+  const sending = sel?.send
+  const card = sending ? requestCard(sending, factsOf.get(sending.id) ?? {}, f.inner - 2) : undefined
   const detail: RequestLine[] = []
-  if (request) {
+  if (sending) { /* drawn as its card, below */ }
+  else if (request) {
     // said before what is asked, and whole: it changes what the keys below can do
     if (elsewhere) wrapLine(ANSWERED_ELSEWHERE, f.inner, f.inner - 2).forEach((text, i) => detail.push({ text, tone: "reason", cont: i > 0 }))
     const text = requestText(request, f.inner)
@@ -168,6 +184,7 @@ export function Inbox({ W, H }: OverlayProps) {
   const fits = detail.length <= detailRows
   const shown = fits ? detail : detail.slice(0, detailRows - 1)
 
+  const cardTone: Record<RequestTone, string> = { good: c.good, text: c.text, muted: c.muted, faint: c.faint, warn: c.warn, error: c.error }
   const quiet = useRef(0) // until when an answer key is ignored
   const tone = (e: Entry) => (e.group === "earlier" ? c.faint : e.group === "needs" ? c.warn : e.group === "failed" ? c.error : e.group === "working" ? c.agent : c.good)
   const go = (e: Entry | undefined) => {
@@ -189,6 +206,17 @@ export function Inbox({ W, H }: OverlayProps) {
     advance()
     void lab.respondPermission(sel.sessionId, request.id, option.id).then(taken => { if (!taken) app.toast(NOT_ANSWERED, "error") })
   }
+  /** Send a file out, after one more yes: what goes cannot be taken back. */
+  const sendOut = (r: Release) => {
+    const kaggle = r.kind === "kaggle", score = factsOf.get(r.id)?.score
+    app.confirm({
+      title: card?.title ?? requestWord(r), body: [`${score !== undefined ? figure(score) : r.artifact} · ${r.destination}`, kaggle ? "Kaggle scores the file under your account." : `The file goes to a ${r.visibility} repository.`].join("\n"),
+      confirm: kaggle ? "Send" : "Publish", cancel: "Not now", danger: true,
+      onConfirm: () => { void sendApproved(r, dispatchFromWorkspace).then(() => app.toast(kaggle ? "Sent to Kaggle." : "Published.", "good")).catch(error => app.toast(String(error), "error")).finally(look) },
+    })
+  }
+  /** Take a request away unsent. The file stays where it is; the agent can prepare it again. */
+  const remove = (r: Release) => { try { withdrawRelease(r.id, r.project); advance(); look() } catch (error) { app.toast(String(error), "error") } }
   const dismiss = (e: Entry, resolution: string, state: "resolved" | "dismissed" = "dismissed") => { for (const a of e.items) if (a.state === "open") lab.resolveAttention(a.id, resolution, state) }
   useKeys(e => {
     if (listKeys(e, at, entries.length, setIndex, Math.max(1, listH - 2), true)) return
@@ -196,9 +224,11 @@ export function Inbox({ W, H }: OverlayProps) {
     else if (plain(e, "escape")) { e.preventDefault(); app.close() }
     else if (plain(e, "a")) { e.preventDefault(); answer("allow") }
     else if (plain(e, "d")) { e.preventDefault(); answer("deny") }
+    else if (plain(e, "s") && sending?.status === "pending") { e.preventDefault(); sendOut(sending) }
+    else if (plain(e, "x") && sending) { e.preventDefault(); if (sending.status === "pending") remove(sending) }
     else if (plain(e, "x") && sel && wantsYou(sel)) { e.preventDefault(); if (request) app.toast(elsewhere ? ANSWERED_ELSEWHERE : "Answer a permission with A or D; it cannot be dismissed"); else { advance(); dismiss(sel, "Dismissed") } }
     else if (plain(e, "c")) { e.preventDefault(); for (const entry of entries) if (entry.group === "finished") dismiss(entry, "Cleared") }
-    else if (plain(e, "r") && sel?.group === "failed") {
+    else if (plain(e, "r") && sel?.group === "failed" && !sending) {
       e.preventDefault()
       const last = session?.items.findLast(i => i.kind === "user" && i.source === "user")
       if (session && last && "text" in last) { advance(); dismiss(sel, "Retried", "resolved"); void lab.send(session.record.id, last.text); app.toast("Retrying", "info") }
@@ -212,7 +242,8 @@ export function Inbox({ W, H }: OverlayProps) {
   const atWorkNow = [running.length ? `${running.length} working` : "", work.subagents ? plural(work.subagents, "subagent") : "", work.jobs ? plural(work.jobs, "background job") : ""].filter(Boolean).join(" · ")
   const right = counts ? `${counts} open` : atWorkNow || (entries.length ? "nothing new" : "all clear")
   const footer = fitParts(
-    elsewhere ? ["⏎ go to conversation", "Esc close"]
+    sending?.status === "pending" ? [sending.kind === "kaggle" ? "S send" : "S publish", "X remove", "⏎ go to conversation", "Esc close"]
+      : elsewhere ? ["⏎ go to conversation", "Esc close"]
       : request ? (fits ? ["A allow once", "D deny", "⏎ go to conversation", "Esc close"] : ["⏎ read all of it in the conversation", "D deny", "Esc close"])
       : sel?.group === "failed" ? ["R retry", "⏎ go to conversation", "X dismiss", "Esc close"]
       : sel?.group === "finished" ? ["⏎ go to conversation", "X dismiss", "C clear all finished", "Esc close"]
@@ -220,6 +251,7 @@ export function Inbox({ W, H }: OverlayProps) {
       : ["⏎ go to conversation", "Esc close"], f.inner)
   /** What the row says happened. The conversation has its own column, so its name is not repeated here. */
   const what = (e: Entry): string => {
+    if (e.send) return requestLine(e.send, factsOf.get(e.send.id) ?? {})
     const a = e.items[0]
     const s = lab.session(e.sessionId)
     if (!a) return doing(s)
@@ -233,7 +265,7 @@ export function Inbox({ W, H }: OverlayProps) {
   return <Frame W={W} H={H} width={96} height={30} title="Inbox" right={right} footer={footer}
     scroll={{ start, shown: listH, total: rows.length }} onWheel={d => setIndex(at + d * 3)}>
     <box height={1} flexShrink={0} />
-    {!entries.length ? <box paddingLeft={3} flexGrow={1}><text fg={c.muted} wrapMode="word">Nothing needs you. Permission requests, questions, failures, running agents and finished background work appear here.</text></box> : null}
+    {!entries.length ? <box paddingLeft={3} flexGrow={1}><text fg={c.muted} wrapMode="word">Nothing needs you. Permission requests, questions, files to send out, failures, running agents and finished background work appear here.</text></box> : null}
     {rows.slice(start, start + listH).map(r => {
       if ("head" in r) return <box key={`head-${r.head}`} height={1} flexShrink={0} paddingLeft={1}><text wrapMode="none" selectable={false}><span fg={c.muted} attributes={BOLD}>{GROUP_TITLE[r.head]}</span><span fg={c.faint}>{`  ${r.count}`}</span></text></box>
       if ("under" in r) return <Row key={`under-${r.under}`} onPress={() => (r.index === at ? go(entries[r.index]) : setIndex(r.index))}>
@@ -249,19 +281,34 @@ export function Inbox({ W, H }: OverlayProps) {
       return <Row key={e.id} selected={on} onPress={() => (on ? go(e) : setIndex(r.index))}>
         <text wrapMode="none" selectable={false}>
           <span fg={on ? c.accent : c.faint}>{on ? " ▸" : "  "}</span>
-          <span fg={tone(e)}>{` ${a ? GLYPH[a.kind] : "◐"} ${pad(a ? LABEL[a.kind] : "Working", 11)}`}</span>
+          <span fg={tone(e)}>{` ${e.send ? "▲" : a ? GLYPH[a.kind] : "◐"} ${pad(e.send ? requestWord(e.send) : a ? LABEL[a.kind] : "Working", 11)}`}</span>
           <span fg={e.group === "earlier" ? c.muted : c.text}>{pad(what(e), titleW)}</span>
           <span fg={c.agent}>{" " + pad(s?.record.title ?? "(removed)", 22)}</span>
-          <span fg={c.faint}>{" " + (a ? ago(e.at) : lasting(e.at)).padStart(4)}</span>
+          <span fg={c.faint}>{" " + (a || e.send ? ago(e.at) : lasting(e.at)).padStart(4)}</span>
         </text>
       </Row>
     })}
     <box flexGrow={1} />
     {sel ? <box height={detailH} flexShrink={0} border={["top"]} borderColor={c.border} overflow="hidden">
+      {sending && card ? <>
+        <text wrapMode="none"><span fg={sending.status === "pending" ? c.warn : sending.status === "sent" ? c.good : c.muted} attributes={BOLD}>{card.title}</span><span fg={c.muted}>{crop(`  ${card.right}`, Math.max(0, f.inner - card.title.length))}</span></text>
+        <box height={1} flexShrink={0} />
+        {card.lines.slice(0, Math.max(1, detailH - (card.actions.includes("send") ? 5 : 3))).map((line, n) => <box key={n} height={1} flexShrink={0}>
+          <text wrapMode="none">{line.length ? line.map((cell, k) => <span key={k} fg={cardTone[cell.tone ?? "text"]} attributes={cell.bold ? BOLD : 0}>{cell.t}</span>) : " "}</text>
+        </box>)}
+        {card.actions.includes("send") ? <>
+          <box height={1} flexShrink={0} />
+          <box height={1} flexShrink={0} flexDirection="row">
+            <box marginRight={3} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); sendOut(sending) } }}><text fg={c.accent} attributes={BOLD} selectable={false}>{sending.kind === "kaggle" ? "▶ Send" : "▶ Publish"}</text></box>
+            <box onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); remove(sending) } }}><text fg={c.muted} attributes={BOLD} selectable={false}>✕ Remove</text></box>
+          </box>
+        </> : null}
+      </> : <>
       <text wrapMode="none"><span fg={tone(sel)} attributes={BOLD}>{request?.heading ?? (item ? LABEL[item.kind] : "Working")}</span>
         <span fg={c.muted}>{crop(`  ${provider}${item && item.state !== "open" ? `  ·  ${item.resolution ?? item.state}` : ""}${sel.items.length > 1 ? `  ·  ${sel.items.length} times, latest shown` : ""}${!item ? `  ·  for ${lasting(sel.at)}` : ""}`, Math.max(0, f.inner - 12))}</span></text>
       {shown.map((line, i) => <text key={i} wrapMode="none" fg={line.tone === "add" ? c.good : line.tone === "del" ? c.error : line.tone === "reason" ? c.warn : line.tone === "note" ? c.faint : c.muted}>{line.cont ? <span fg={c.faint}>{"↪ "}</span> : null}{line.text || " "}</text>)}
       {!fits ? <text wrapMode="none" fg={request ? c.warn : c.faint} selectable={false}>{crop(`… ${detail.length - shown.length} more lines · ⏎ to read all of it in the conversation`, f.inner)}</text> : null}
+      </>}
     </box> : null}
   </Frame>
 }

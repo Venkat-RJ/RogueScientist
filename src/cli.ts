@@ -2,6 +2,8 @@
  * Headless commands. They use the same Lab, store and providers as the terminal
  * UI, so anything started here shows up in the session browser afterwards.
  */
+import { agentMark } from "./ui/kit/marks"
+import { spentOf, spentSaid } from "./board/spent"
 import { appendFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
@@ -12,7 +14,7 @@ import { Store, StoreError } from "./store/db"
 import { configPath, dbIn, dbPath, expandHome, homeWhere, logDir, tildify } from "./store/paths"
 import { limitsLine, limitWords, stillReached } from "./providers/limits"
 import { asksOf } from "./compute/share"
-import { bestScore, endless, goalStands, paceOf, type KeptSaved } from "./board/keep"
+import { bestScore, endless, goalStands, goneOf, paceRound, paceWith, type KeptSaved } from "./board/keep"
 import { bestRow } from "./board/judge"
 import { provenanceLine, provenanceOf } from "./board/provenance"
 import { connectOpenRouter } from "./providers/openrouter-auth"
@@ -37,6 +39,7 @@ Usage
   roguescientist resume <id> ["prompt"]     continue a session: headless with a prompt, in the interface without
   roguescientist status                     show agents, sessions and anything waiting for you
   roguescientist goal                       how the goal of the conversation working in this directory stands
+  roguescientist spent                      what the research in this directory has used so far: time, tokens, compute and money
   roguescientist ideas ["an idea"]          for a research path: say what you are about to try, and see what the others are on
   roguescientist paths                      how every research path stands; roguescientist path NAME [all] gives what one has reported
   roguescientist lines [NAME]               the research paths in groups whose tasks say alike: what each took and what came of it
@@ -146,6 +149,13 @@ Options
   --json               a JSON array instead of the table
 `
 
+const SPENT_HELP = `roguescientist spent [--json]
+
+What the research in this directory has used so far, from its record: the time it was worked on, the time its
+agents were in turns, the tokens they sent and got back by model, the time its jobs ran by where, and money.
+Money is two figures: what was paid, and what the tokens come to at list price (what each service's paid API
+would charge, which a plan does not bill). The Spent pane shows the same while the research runs.
+`
 const GOAL_HELP = `roguescientist goal [--json]
 
 Says how the goal of the conversation working in this directory stands: what it is,
@@ -344,6 +354,7 @@ const COMMANDS = {
   sessions: { options: ["provider", "search", "limit", "here", "cwd", "json"], help: SESSIONS_HELP },
   status: { options: ["json"], help: STATUS_HELP },
   goal: { options: ["json"], help: GOAL_HELP },
+  spent: { options: ["json"], help: SPENT_HELP },
   ideas: { options: ["json", "as"], help: IDEAS_HELP },
   path: { options: ["as", "json"], help: PATH_HELP },
   paths: { options: ["as", "json"], help: PATH_HELP },
@@ -526,6 +537,7 @@ async function dispatch(argv: string[]): Promise<Next> {
     }
     case "status": noWords(); return status(json)
     case "goal": noWords(); return goalNow(json)
+    case "spent": noWords(); return spentNow(json)
     case "ideas": return ideasNow(rest.join(" "), typeof flags.as === "string" ? flags.as : undefined, json)
     case "path": return rest[0] === "end" || !rest[0] ? pathEnd(rest, typeof flags.as === "string" ? flags.as : undefined) : pathsNow(rest, typeof flags.as === "string" ? flags.as : undefined, json)
     case "think": return think(rest, { as: typeof flags.as === "string" ? flags.as : undefined, model: typeof flags.model === "string" ? flags.model : undefined, cwd: directory(flags.cwd) })
@@ -855,6 +867,28 @@ async function ideasNow(words: string, as: string | undefined, json: boolean): P
   } finally { store.close() }
 }
 
+/** What the research of this directory has used so far (src/board/spent.ts): of the conversation that leads here and every one below it. */
+async function spentNow(json: boolean): Promise<number> {
+  const store = new Store()
+  try {
+    const real = (dir: string) => { try { return realpathSync(dir) } catch { return dir } }
+    const here = real(process.cwd()), own = process.env.ROGUESCIENTIST_SESSION_ID, all = store.sessions(1_000_000)
+    // the conversation that leads: the one this command was run from, or the one above it, or the latest in this directory
+    let lead = all.find(r => r.id === own)
+    for (const seen = new Set<string>(); lead?.parentId && !seen.has(lead.id); ) { seen.add(lead.id); const up = all.find(r => r.id === lead!.parentId); if (!up) break; lead = up }
+    lead ??= all.filter(r => !r.parentId && !r.runId && (here === real(r.cwd) || here.startsWith(real(r.cwd) + sep))).sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    if (!lead) { if (json) out(JSON.stringify({ spent: null }, null, 2) + "\n"); else say("No conversation of Rogue Scientist has worked in this directory."); return 0 }
+    const service = new ComputeService()
+    let jobs: ReturnType<ComputeService["listJobs"]> = []
+    try { jobs = service.listJobs(lead.cwd) } catch { /* said without the jobs */ }
+    const k = store.get<KeptSaved | null>(`kept:${lead.id}`, null)
+    const now = spentOf(store, lead.id, { jobs, resources: service.lastDiscovered(24 * 3_600_000), since: k?.since, gone: goneOf(store), nameOf: provider => agentMark(provider).short })
+    if (!now) { say("Nothing is recorded of this conversation yet."); return 0 }
+    if (json) out(JSON.stringify(now, null, 2) + "\n")
+    else out(spentSaid(now).join("\n") + "\n")
+    return 0
+  } finally { store.close() }
+}
 async function goalNow(json: boolean): Promise<number> {
   const store = new Store()
   try {
@@ -871,7 +905,7 @@ async function goalNow(json: boolean): Promise<number> {
       else say('No goal is open for a conversation in this directory. The agent sets one in its brief ("goal"), or the person with /goal.')
       return 0
     }
-    const score = bestScore(found.r.cwd, paceOf(found.k))
+    const score = bestScore(found.r.cwd, paceWith(found.k, paceRound(), goneOf(store), now))
     const lines = goalStands(found.k, now, score)
     let running: Array<{ provider: string; name: string }> = [], idle: string | undefined
     let allJobs: ReturnType<ComputeService["listJobs"]> = []

@@ -294,6 +294,11 @@ describe("what is said", () => {
     expect(bestInShort(bestNotice(b, code, "c1", 14))).toBe("New best 2.1818 · was 2.1923 · row 37 · code saved")
     expect(bestInShort(bestNotice({ ...b, prev: undefined, tried: 1 }, undefined, "c1", 14))).toBe("New best 2.1818 · the first attempt · row 37 · code not saved")
     expect(bestInShort("The score is still unverified.")).toBeUndefined()
+    // a result from outside that is held here is the best like any other, and the note says where it is from
+    const brought = bestNotice({ ...b, outside: "a public file" }, code, "c1", 14)
+    expect(brought).toEndWith(" It is a result from outside: a public file."); expect(brought).toStartWith("New best: row 37 of ")
+    expect(bestInShort(brought)).toBe("New best 2.1818 · from outside · was 2.1923 · row 37 · code saved")
+    expect(bestNotice({ ...b, outside: "" }, code, "c1", 14)).toEndWith(" It is a result from outside.")
   })
   test("a best within the noise of the measure is said as that, and is no new best in the conversation", () => {
     const { bestInShort, withinInShort } = require("../src/board/provenance") as typeof import("../src/board/provenance")

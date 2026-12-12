@@ -34,13 +34,101 @@ by GPT via Codex.
   `src/board/lines.ts`). Every mind is asked to end its answer with a line
   for what it thought of and left out, and those are rows; the lead adds
   rows of its own; its own questions to minds end with the same request;
-  and the rows that wait are on the screen, in the Ideas pane. All of it
-  has tests and none of it has been seen in a real run.
+  and the rows that wait are on the screen, in the Ideas pane. Seen in a
+  real run the same night: of nine minds that answered, seven wrote what
+  they had left out, and the rows went from 20 to 97. Not seen: a lead that
+  reads where its lines have landed, and a lead that adds a row of its own.
 
-  What is open: a run that gains a little every hour is never said to
-  stand, so the one question that asks minds for an assumption all the
-  work shares is never asked of it. And whether a model, asked for what it
-  left out, writes it down is not known.
+- **What a run costs is counted, with these limits.** The Spent pane and
+  `roguescientist spent` sum a run from its record (2026-12-12).
+  - What a run took of a Claude or ChatGPT plan is not known: no service
+    says it for one conversation. The list price says what the tokens
+    would cost through the paid API, which is another thing.
+  - Of Claude replies from before the tokens were counted as numbers, what
+    was sent is read from the activity log and what came back is not
+    known. Their list price is of what was sent.
+  - Where a Claude reply is cut at a call of a tool, what came back is the
+    count the service had said by then.
+  - A model with no row in the price table costs nothing in the sum, and
+    the pane says how many there are. The table has Claude and GPT models;
+    the models of Hugging Face, NVIDIA, OpenRouter, Groq, Google, Grok and
+    Z.ai have no row. Claude Haiku is priced as a reply of up to 100K
+    tokens sent, and a GPT model as one of up to 272K: a sum does not know
+    which reply was longer.
+  - Prices are those read on 2026-12-12. Nothing reads them again.
+  - "Paid" is what the jobs on a paid machine said of themselves, which is
+    Hugging Face today. Tokens of a service that is paid by a key are not
+    in it.
+  - The time of agents is the time inside turns: a turn that waits for a
+    usage limit or for the person counts as work.
+  - Jobs are those of the project folder, also ones another conversation
+    in that folder started.
+  - Not seen in a real run.
+
+- **A run that gains a little every hour.** The same run, a day on: its
+  own best went from 153,220 to 132,614 in 357 steps, half of them 14 or
+  smaller, and gained 9,607, 7,619, 2,177, 973 and 657 in five stretches of
+  three hours. A standstill was measured one gain at a time: gains that
+  added up to a hundredth of the way still to go began the count anew, the
+  hundredth was 105, and the count began anew every half hour. For fourteen
+  hours no standstill was said, and the lead was told of "a real gain" once
+  or twice an hour.
+
+  What is built: the pace of the best is read from the record, with every
+  measure the run's own (`src/board/pace.ts`, and "A standstill is also
+  read from the pace" in [research](research.md)). Replayed over that
+  record it says the run stands from 16:11 to 02:01, at 04:11 and from
+  07:21 on, and of the afternoon: "The best score has been slow for 11h 00m
+  of work: it was 136,827 at 04:22 and is 132,550 now, 4,277 in 186 steps
+  ... 13 of the 384 steps of both stretches made half of what was gained
+  in them".
+
+  What is open:
+  - One lead has read the sentence in a real run, and it changed nothing
+    that lead did. The run was opened again on this code after 25 hours
+    and the sentence came a minute later, in the middle of the turn in
+    which the lead put back what the closing had cut. Its reply did not
+    speak of it, and it started the four paths the closing had ended again
+    under new names.
+  - The hold on one more path of the most worked line was passed by a
+    direction the lead wrote itself: in that run the lead wrote four of
+    its own, took each up at once, and was then told that all four join
+    the line with the most attempts. Changed the same day: while the best
+    stands, a path that takes up a direction of the lead's own is held
+    like any other, and one that takes up a direction a mind from outside
+    named is started. Tested, and not seen in a real run. What is left of
+    the way past: a mind the lead asks itself (`roguescientist think`) can
+    be led to name the direction.
+  - The long round of minds from outside comes with the sentence only
+    while paths are at work. Where it is first said with none at work, as
+    after a restart, no long round is asked for that standstill: the later
+    ones are the short ones.
+  - A gain by a path inside a slow stretch has not been seen in a real
+    run.
+  - Where no score is ahead no pace is read: no result of others is known
+    and the person named none, or the best has passed it. The measure of
+    the hundredth stands there, and with it the hole. Against what was
+    gained so far every stretch after the first steps away from a baseline
+    is slow, in every run, so that is no measure.
+  - The pace that is needed is the way still to go over the time worked. A
+    young run is called slow early: replayed, the same run was slow at 1 h
+    20 min, with 3 h 37 min to go at its pace. And the longer a run has
+    crawled, the less it needs: at one constant pace a run is slow when it
+    is young and no longer when it is old enough.
+  - A stretch of one hour can be one slow hour: replayed, the sentence
+    came at 04:11 and the pace was back at 06:31.
+  - While it stands the minds from outside are asked every hour, as at
+    every standstill, and a run can now stand for most of a day. What that
+    uses of the small free allowances is not measured.
+  - Inside a slow stretch a gain smaller than the big steps begins no turn
+    of the lead. It reads of them in the sentence of the standstill and
+    with `roguescientist goal` and `roguescientist paths`.
+  - Where the lead puts the results of its paths together, the step is the
+    lead's: 7 of the 13 big steps of that run were written by the lead.
+  - A row that was in the file before Rogue Scientist first looked at it is
+    as old as that look.
+  - The page for a person shows none of it: the sentence is in the
+    conversation and in the answer of `roguescientist goal`.
 
 - **A run spent a day and almost none of its gain came from its
   experiments.** Both cost and time were spent for little. Read from the record of
@@ -258,10 +346,22 @@ by GPT via Codex.
   ends and is broken off when something is said to the agent.
 - **The score.** The best result from Rogue Scientist's own search is 22.83, from a
   grid baseline of 28.94. Published packings reach about 22.08.
-- **Results taken from outside count like results that were found.** In one
+- **A result from outside is told from one made here only where its row
+  says so.** A result from outside that is held in the project counts like
+  every attempt, and the Board says "from outside" beside it
+  (2026-12-12). The label is the row's own `"origin": "outside"`. In one
   run a path imported published packings and logged them as an attempt of
-  its own. The Board showed the name the path gave it ("Published records
-  import") and counted it as the best. Rogue Scientist does not tell the two apart.
+  its own, with no such label: nothing in Rogue Scientist catches that.
+  - Before that day such a result was shown as "from outside, not
+    counted", and the lead of a competition run kept the published
+    programs out of its work for a day: of about 457 hours of compute,
+    1.5 started from them.
+  - Seen in one real run, where the person told the lead to take the
+    published programs as they are. Not seen: a lead that does so from the
+    sentence at its start alone, with no word from the person.
+  - Rows written before that day with `"origin": "reference"` for a file
+    that is held stay a number beside the work until a row says
+    otherwise.
 - **Wider work has not yet meant a score reached sooner.** On December 8
   the first 12 minutes held 42 experiments where the run before held 17,
   with four times the compute time, and the best score at that point was
@@ -415,6 +515,31 @@ by GPT via Codex.
   it is not the Inbox; and Kaggle's score is said to the one that leads,
   once, when it is final. Tested, and not seen in a run. Open: a pending
   request is no row of the Inbox.
+  In a later run (2026-12-12) fifteen requests stood pending, one for
+  each time the score had improved, and a request still reads as a job's
+  name, a byte count and a checksum: the person could not tell what was
+  asked of them. Built that day: a request that is prepared takes the
+  place of those that waited for the same destination; a request is a
+  card with the score of the file, what was checked of it, when it was
+  made ready and one line about it, with Send and Remove; and the top bar
+  says "▲ 1 to send" while one waits. Tested, and seen in a real run with
+  sixteen requests in its record, of which one card was shown, and one
+  request sent from the card and scored by Kaggle. Not seen: a line an
+  agent gave with `--note`. The library had opened as a pane in the
+  column of the sub agents and taken their rows, and the person asked
+  what a window of that name was for. Built the same day: a request is a
+  row of the Inbox under "Needs you", answered there with Send or Remove
+  as a permission is with allow or deny, and counted in "● 1 needs you";
+  the Research library is taken out, with the word "Research" in the top
+  bar; Kaggle and Hugging Face are connected in Settings, and the welcome
+  screen says where Kaggle is not connected. Tested and seen on a
+  simulated screen, and then in a real run: a request that waited was
+  sent from the Inbox and scored by Kaggle (see testing, "A request sent
+  from the Inbox"). Not yet seen in a real run: a request removed from
+  the Inbox. Open: the card says "score
+  here" under the figure and not what the score measures; the name of the
+  competition is its short name on Kaggle; a saved layout that held the
+  library shows an empty pane in its place.
 - **Nothing makes a notebook of a result for a reader** (2026-12-11, the
   close of the same run). A job on Kaggle is a private script that
   Rogue Scientist wraps and runs; no command puts a notebook on the
@@ -832,7 +957,13 @@ by GPT via Codex.
     summed up. An agent that logs its attempts elsewhere, or writes no note,
     leaves the next one little to go on.
   - A goal is kept in the store and taken up again by the next Rogue Scientist, but
-    the agents stop when Rogue Scientist quits: nothing works while it is closed. A
+    the agents stop when Rogue Scientist quits: no agent works while it is closed.
+    Jobs go on. The lead is told which of its research paths ended with the
+    closing, and what they had done is not carried over: in a real run
+    (2026-12-12) four paths five minutes old were ended, two had finished a
+    first run, and the lead started all four again under new names. The Sub
+    agents pane says of each "ended without an answer", with the time it
+    started, and not that the closing ended it. A
     goal does not stop a turn that is running when a named time is up. Eight
     turns in a row that Rogue Scientist asked for without a logged attempt end it,
     including when the work never creates the score file. Each go-on message
@@ -1166,6 +1297,41 @@ by GPT via Codex.
   release), a word joiner does not keep the number together, and a character
   that only looks like a full stop would change what is copied. The cards,
   trees, tables and boards Rogue Scientist draws itself keep a number whole.
+- **A row of a command says what the command was, not what came of it.**
+  A row that says "Gave near-fit 3 cores of this Mac" or "Named a
+  direction" is read from the command and from the fact that it ended
+  well. An agent that pipes a command into `tail` hides how the command
+  itself ended: where Rogue Scientist refused it, the row still reads as
+  done. A job is the one case that is checked: it is said as started only
+  when something the command printed names a job or what it printed went
+  to a file, and as asked for otherwise. Opened, every row shows the
+  command and what it printed.
+- **Most commands of the one that leads still read as shell.** In the
+  competition run 441 of its 641 commands read the run and also ran a
+  script of the agent's own in the same line. Those are shown as written,
+  as before. A search of the web, a page opened and a source noted keep
+  the titles they had.
+- **The card of research paths has not been seen at work in a real
+  run.** The views from outside and the literature survey were watched
+  while their agents worked. The research paths were seen as a card only
+  on a copy of a real conversation after they had ended: a bar that fills
+  was not watched. The model of a path is named as its conversation holds
+  it ("sonnet-5-5"), not as the agent asked for it.
+- **Some of what the mockup of the conversation showed is not built.**
+  Older replies are not folded to their first lines (what passed between
+  two of the person's messages is one row that opens, as before), the
+  person's last message does not stay in sight when it has scrolled away,
+  and a number in a reply that is the best score is not coloured.
+- **Whether telling a model its drawback changes what it does is not
+  known.** The one that leads and every research path are told, where
+  they begin, that a model goes on from what it is shown and that
+  countering it is theirs. No run has yet been read for what that changed:
+  the share of directions from outside that get a try, whether a method of
+  another kind is started, and the share of attempts that end with nothing
+  to score are the figures to compare with the competition run of
+  December 11 and 12 (17 of 164 tried, none that learns, 414 of 1,249).
+- **Commands in words have not been seen in a turn that runs in a real
+  run.** Seen on a copy of a real conversation and drawn in a test.
 
 ## Untested
 

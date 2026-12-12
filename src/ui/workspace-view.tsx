@@ -11,18 +11,19 @@ import { SessionPane } from "./session-pane"
 import { ActivityPane, DiffPane, FilePane, LogsPane, TerminalPane } from "./other-panes"
 import { AgentsPane, atWork, atWorkText } from "./agents-pane"
 import { BoardPane } from "./board-pane"
-import { ResearchPane } from "./research-pane"
 import { AnalyticsPane } from "./analytics-pane"
 import { PriorPane } from "./prior-pane"
 import { ComputePane } from "./compute-pane"
 import { computeHeadlines } from "./compute-glance"
-import { closePane, leadHere, openAnalytics, openCompute, openPrior, openResearch } from "./actions"
-import { latestBoard } from "./kit/board"
+import { closePane, leadHere, openAnalytics, openCompute, openPrior } from "./actions"
+import { sendsOf } from "./sends"
+import { briefBeside, latestBoard } from "./kit/board"
 import { sweepShells } from "./terminals"
 import { Boundary, PaneError } from "./boundary"
 import { AgentIcon } from "./agent-icon"
 import { backToList, listBehind, OthersPane } from "./others-pane"
 import { IdeasPane, ideasOfConversation } from "./ideas-pane"
+import { SpentPane } from "./spent-pane"
 import { ideasHead } from "./kit/ideas"
 import { agentMark } from "./kit/marks"
 import { FRAME_MIN_H, FRAME_MIN_W, sectionBottom } from "./kit/section"
@@ -30,7 +31,7 @@ import { FRAME_MIN_H, FRAME_MIN_W, sectionBottom } from "./kit/section"
 
 /** Below this a pane's contents are not drawn at all: there is no room for them, and layout arithmetic must never go negative. */
 const MIN_BODY_W = 12, MIN_BODY_H = 2
-const contentKey = (pane: Pane) => { const c = pane.content; return c.type === "session" ? c.sessionId : c.type === "terminal" ? c.termId : c.type === "board" ? `board:${c.sessionId}` : c.type === "others" ? `others:${c.sessionId}` : c.type === "ideas" ? `ideas:${c.sessionId}` : c.type }
+const contentKey = (pane: Pane) => { const c = pane.content; return c.type === "session" ? c.sessionId : c.type === "terminal" ? c.termId : c.type === "board" ? `board:${c.sessionId}` : c.type === "others" ? `others:${c.sessionId}` : c.type === "ideas" ? `ideas:${c.sessionId}` : c.type === "spent" ? `spent:${c.sessionId}` : c.type }
 
 /** A pane's contents, fenced: an error in one pane is shown in that pane and logged, and everything else keeps working. */
 function Body({ pane, tab, w, h, boxed }: { pane: Pane; tab: Tab; w: number; h: number; boxed?: boolean }) {
@@ -45,9 +46,11 @@ function Body({ pane, tab, w, h, boxed }: { pane: Pane; tab: Tab; w: number; h: 
  * pane then sits in the edge of its first frame, and no bar is drawn over it (kit/section.ts). In a narrow or low
  * tile, and in a floating pane, which has an edge already, they are drawn as before.
  */
-const framesItself = (pane: Pane, w: number, h: number) => (pane.content.type === "others" || pane.content.type === "ideas" || pane.content.type === "compute") ? w >= FRAME_MIN_W && h >= FRAME_MIN_H
-  // the Research library is a few rows of links: it has the room in a lower tile too
-  : pane.content.type === "research" && w >= FRAME_MIN_W && h >= 5
+const framesItself = (pane: Pane, w: number, h: number) => (pane.content.type === "others" || pane.content.type === "compute") ? w >= FRAME_MIN_W && h >= FRAME_MIN_H
+  // the Spent pane is three rows of figures at the foot of its column, with the time worked in its edge: it has
+  // the room for a frame in a lower tile too
+  // so have the ideas, a few rows under the attempts
+  : (pane.content.type === "spent" || pane.content.type === "ideas") && w >= FRAME_MIN_W && h >= 5
 
 /**
  * The panes whose tile draws the frame around them: a conversation, the Agents pane, the Activity log and the
@@ -111,12 +114,12 @@ function describe(app: ReturnType<typeof useApp>, pane: Pane, tab: Tab): { title
       const rows = ideasOfConversation(app, content.sessionId)
       return { title: "Ideas", meta: ideasHead(rows), glyph: "✦", tone: rows.length ? "warn" : "faint", busy: false, named: true }
     }
+    case "spent": return { title: "Spent", meta: "", glyph: "◷", tone: "good", busy: false, named: true }
     case "agents": {
       const live = app.lab.activeSessions(), work = atWork(live)
       const moving = live.some(s => s.record.status === "working" || s.record.status === "waiting") || work.subagents + work.jobs > 0
       return { title: "Agents", meta: "all conversations", glyph: "▤", tone: moving ? "agent" : "faint", busy: false, named: true }
     }
-    case "research": return { title: "Research library", meta: tildify(tab.cwd), glyph: "▤", tone: "agent", busy: false, named: true }
     case "analytics": {
       const s = app.lab.session(content.sessionId)
       return { title: "Analytics", meta: s?.record.title ?? "", glyph: "▥", tone: s?.record.status === "working" ? "agent" : "faint", busy: false, named: true }
@@ -146,11 +149,16 @@ function PaneBody({ pane, tab, w, h, boxed }: { pane: Pane; tab: Tab; w: number;
     case "file": return <FilePane path={content.path} width={w} height={h} />
     case "diff": return <DiffPane cwd={content.cwd} width={w} height={h} />
     case "activity": return <ActivityPane paneId={pane.id} runId={content.runId} width={w} height={h} />
-    case "board": return <BoardPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} />
+    case "board": {
+      // the brief ends on one line with Compute where the two stand level (kit/board.ts)
+      const tiles = tab.root ? place(tab.root, app.workspace.bounds).tiles : []
+      const rect = (is: (p: Pane) => boolean) => tiles.find(t => t.panes.some(is))?.rect
+      return <BoardPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} briefRows={briefBeside(rect(p => p.id === pane.id), h, rect(p => p.content.type === "compute"))} />
+    }
     case "others": return <OthersPane key={content.sessionId} paneId={pane.id} sessionId={content.sessionId} width={w} height={h} boxed={boxed} />
     case "ideas": return <IdeasPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} boxed={boxed} />
+    case "spent": return <SpentPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} boxed={boxed} />
     case "agents": return <AgentsPane width={w} height={h} />
-    case "research": return <ResearchPane key={tab.cwd} cwd={tab.cwd} width={w} boxed={boxed} />
     case "compute": return <ComputePane cwd={tab.cwd} width={w} height={h} boxed={boxed} />
     case "analytics": return <AnalyticsPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} />
     case "prior": return <PriorPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} />
@@ -170,7 +178,7 @@ function TitleBar({ pane, tab, focused, mark, width, floating, edge, onClose, on
   const app = useApp()
   const c = useTheme()
   // a subagent that ends between turns changes only its conversation's transcript, and the mark here says it works
-  useTopic(pane.content.type === "session" ? `session:${pane.content.sessionId}` : pane.content.type === "compute" ? "compute" : pane.content.type === "others" || pane.content.type === "ideas" ? "sessions" : "workspace")
+  useTopic(pane.content.type === "session" ? `session:${pane.content.sessionId}` : pane.content.type === "compute" ? "compute" : pane.content.type === "others" || pane.content.type === "ideas" || pane.content.type === "spent" ? "sessions" : "workspace")
   const d = describe(app, pane, tab)
   const budget = width >= 44 ? Math.floor(width * 0.42) : width >= 30 ? Math.floor(width * 0.5) : 0
   const meta = [d.meta, ...(d.short ?? [])].find(m => m.length <= budget) ?? (width >= 44 ? d.meta : "")
@@ -319,10 +327,21 @@ export function TabBar({ width }: { width: number }) {
   useEffect(() => { if (!moving) return; const t = setInterval(() => tick(n => n + 1), 1000); return () => clearInterval(t) }, [moving])
   const brand = width >= 70 ? " ◆ roguescientist " : " ◆ "
   const showCompute = !!app.compute && ws.spaceOf(ws.tab) === "laboratory"
-  const others = [needs ? `● ${needs} need${needs === 1 ? "s" : ""} you` : "", failed ? `✗ ${failed} failed` : "", done ? `✓ ${done} done` : ""].filter(Boolean)
+  // A file that waits to be sent out needs the person as a permission does, and is counted with them: it is a row
+  // of the Inbox. For a time it had a count of its own here ("▲ 1 to send") and a window of its own, which the
+  // person took for something else (2026-12-12). Looked for every few seconds: an agent prepares one from its own command.
+  const [sends, setSends] = useState(0)
+  useEffect(() => {
+    const look = () => setSends(sendsOf(app).filter(x => x.r.status === "pending").length)
+    look()
+    const t = setInterval(look, 3000)
+    return () => clearInterval(t)
+  }, [])
+  const waits = needs + sends
+  const others = [waits ? `● ${waits} need${waits === 1 ? "s" : ""} you` : "", failed ? `✗ ${failed} failed` : "", done ? `✓ ${done} done` : ""].filter(Boolean)
   // the tabs keep room for short names; the count of jobs gives way first, then the count of subagents
   const tabsWant = tabs.reduce((n, t) => n + Math.min(12, t.name.length) + 7 + (t.space === "laboratory" ? LAB_TAG.length + 1 : 0), 0) + 3
-  const computeW = showCompute ? 19 : 0
+  const computeW = showCompute ? 9 : 0
   const right = [...others, atWorkText(running, work, width - brand.length - tabsWant - computeW - others.join("  ").length - 6)].filter(Boolean)
   const rightW = right.join("  ").length + (right.length ? 2 : 0)
   // the bar is three groups, the name, the tabs and the pages of the Laboratory: a thin line parts them where there is the room
@@ -365,9 +384,6 @@ export function TabBar({ width }: { width: number }) {
     })}
     <box flexShrink={0} paddingX={1} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); ws.newTab() } }}><text fg={c.faint} selectable={false}>+</text></box>
     {showCompute && parted ? <text fg={c.border} selectable={false}>{" │"}</text> : null}
-    {showCompute ? <box flexShrink={0} paddingX={1} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); openResearch(app) } }}>
-      <text fg={c.agent} attributes={ws.focused?.content.type === "research" ? BOLD : 0} selectable={false}>Research</text>
-    </box> : null}
     {showCompute ? <box flexShrink={0} paddingX={1} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); openCompute(app) } }}>
       <text fg={c.agent} attributes={ws.focused?.content.type === "compute" ? BOLD : 0} selectable={false}>Compute</text>
     </box> : null}

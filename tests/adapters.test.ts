@@ -154,12 +154,12 @@ describe("OpenAI-compatible adapter (mock server)", () => {
     const { lab } = await makeLab({}, [endpoint()])
     const s = lab.createSession({ target: { provider: "mockapi", model: "mock-small" }, cwd: tempDir() })
     const turn = async (prompt: string) => { await lab.send(s.record.id, prompt); expect((await lab.waitForTurn(s.record.id)).reason).toBe("completed"); return s.record.usage }
-    expect(await turn("hi")).toEqual({ inputTokens: 20, outputTokens: 4, contextTokens: 24 })
-    expect(Object.keys(s.record.usage!).sort()).toEqual(["contextTokens", "inputTokens", "outputTokens"]) // no context window is configured, so none is named
+    expect(await turn("hi")).toEqual({ inputTokens: 20, outputTokens: 4, contextTokens: 24, spent: { input: 20, cached: 0, written: 0, output: 4 } })
+    expect(Object.keys(s.record.usage!).sort()).toEqual(["contextTokens", "inputTokens", "outputTokens", "spent"]) // no context window is configured, so none is named
     // without a total, the context is what was sent and what came back; it used to be wiped
-    expect(await turn("no total, please")).toEqual({ inputTokens: 50, outputTokens: 10, contextTokens: 36 })
+    expect(await turn("no total, please")).toEqual({ inputTokens: 50, outputTokens: 10, contextTokens: 36, spent: { input: 50, cached: 0, written: 0, output: 10 } })
     // text where a number belongs used to be glued onto the total ("5012")
-    expect(await turn("odd counts, please")).toEqual({ inputTokens: 50, outputTokens: 10, contextTokens: 36 })
+    expect(await turn("odd counts, please")).toEqual({ inputTokens: 50, outputTokens: 10, contextTokens: 36, spent: { input: 50, cached: 0, written: 0, output: 10 } })
     await lab.shutdown()
   })
   test("read tool runs without asking; write tool waits for permission and then writes", async () => {

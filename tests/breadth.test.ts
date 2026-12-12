@@ -21,6 +21,13 @@ describe("how many attempts gave a score the record did not hold", () => {
       { score: 22.1, note: "squeezed" },
     ]))
     expect(got).toEqual({ n: 3, scored: 5 })
+    // one that is held here is known too, and is no attempt: the score it brought is not new when it is written again
+    expect(freshScores(read([
+      { goal: "min", score: 23.7, note: "grid" },
+      { score: 21.5, note: "published, replayed here", origin: "outside", source: "an atlas" },
+      { score: 21.5, note: "the published one, loaded" },
+      { score: 21.4, note: "made from the published one" },
+    ]))).toEqual({ n: 2, scored: 3 })
   })
   test("nothing before an attempt has a score", () => {
     expect(freshScores(undefined)).toBeUndefined()

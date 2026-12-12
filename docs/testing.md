@@ -117,6 +117,14 @@ set aside and added by the lead:
 bun tools/sim-ideas.ts
 ```
 
+To see the Spent pane the same way, with the record of a run of a day
+written into a throwaway home (research paths of four services with their
+tokens and turns, and jobs on three machines):
+
+```sh
+bun tools/sim-spent.ts
+```
+
 To see the Prior work page the same way, with a record of prior work as a
 literature survey would have left it: notes with their lines of work, and
 the survey as written (every work and address in it is made up). It prints
@@ -244,6 +252,7 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/agent-helpers.test.ts` | An agent asking Rogue Scientist to bring in other agents: approval, limits, results going back, stopping; research paths that go on after each report, the order of work held before paths start, and what the lead is told when a path ends |
 | `tests/awake.test.ts` | The computer's sleep: a look at the clock that comes late is a stretch slept, a timer that runs out after its time awake, keeping the computer awake while there is work and letting go after it, the sentence that says a sleep, and the time nothing worked in a home kept as stretches with none counted twice |
 | `tests/keep.test.ts` | A goal: when the next turn is begun and when it is not, what ends a goal, the lead's turns beginning on what its paths do and nothing asking it to go on beside them |
+| `tests/pace.test.ts` | The pace of the best score: the slow stretch and when it says something, a task whose gains are rare, time worked, the program's own time of a row against the time a row says, the big steps, the sentence, and what follows where a standstill is said: once, as one standstill, with only a big step announced inside it |
 | `tests/steer.test.ts` | A message given to a turn that is running: `/steer` from the person stops what was not yet run, a message from Rogue Scientist is read before the next step and stops nothing |
 | `tests/ideas.test.ts` | What is close to an idea a path says, by shared words |
 | `tests/paths-tree.test.ts` | The Sub agents tree: a path in two lines, its ideas and experiments when opened, the best starred |
@@ -268,6 +277,12 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | File | What it covers |
 |---|---|
 | `tests/prior.test.ts` | The web for every agent: a page of HTML as text (what goes, what stays, links as a list), addresses that are no part of the web refused also behind a redirect, the record of prior work (rows, one address written two ways, sources), Claude's search read from its command's events (found, not started as asked, failed, a limit, an answer with no search), which service carries a search, what an agent gets back (kept at once, answered from the record, close earlier searches named, a long page in parts, a page with no text, failures kept), and the three tools in every agent's list. A note of a source (kept as a row, said back where it stands, a later note laid over an earlier one, one claim written with more or fewer digits read as one; the authors, year and line of work of a literature survey, the lines of the record said back, a work cited by the names its note gives). The words of the literature survey (what it is told, with the skill file whole; that the skill's headings are the ones the page reads and its note fields the ones the tool takes; what the record holds by line of work; what the lead is told at its end, and the survey kept as a file), a survey as written read by its headings, and the rows of the Prior work page: the lines of work filling from the notes, the survey's parts, a line shut, a work opened, the lists opened, every row inside its width at four widths. No test asks anything of the web: `tests/preload.ts` sets `ROGUESCIENTIST_SEARCH=off`, and with no search no survey is started in any other test. The survey at the start of a run (it starts with the brief, a request for paths waits for it, it reaches the lead once and is kept as a file, no second one is started) is in `tests/boot.test.ts` |
+| `tests/spent.test.ts` | What a run has spent: the sum of a conversation's tokens over restarts, tokens read back from the log, list prices and the person's own, the sums of a lead and all below it, and the rows of the Spent pane at three sizes |
+| `tests/providers.test.ts` | The services of the Sub agents pane as a grid: as many columns as the width holds, a column as wide as its widest cell, one at a usage limit on a row of its own, and where the words for the figures stand |
+| `tests/others.test.ts` | What the Sub agents pane shows of what is not at work: the last round of ended sub agents by the overlap of their time at work, and the faint shape of the tree at the width of the pane |
+| `tests/chat.test.ts` | The conversation's design as plain functions: the headline of a reply and what is left alone, how far a new best moved and the small chart, the bar and the words of a research path, the hour of an entry, the views from outside read from the conversations Rogue Scientist started, the survey's counts between its start and its end, and the place found in a row's words |
+| `tests/acts.test.ts` | What a command did to the run, in words: a job with its machine, minutes and name, a loop that starts one for each value, a job that nothing printed names, shares, stops, directions, a file made ready, looks named once with how often, a command that also ran a program of its own, a title that was cut, and the line of what a turn changed |
+| `tests/request.test.ts` | A request to send a file out, as a card: the score here, what was checked and when it was made ready for one that waits, when it was sent and what the provider made of it, a publication and one that was not confirmed, a narrow card, which requests are shown and in what order, and what the top bar says |
 | `tests/ideas-pane.test.ts` | The rows of the Ideas pane: only what waits, the latest first, who had it, an opened idea whole, no length that ends the list |
 | `tests/workspace.test.ts` | Tabs, splits, stacks, floating panes, resize, close, a split that does not fit, saving and restoring a layout, damaged saved layouts |
 | `tests/render-log.test.ts` | React keeps no measurement of its renders once `src/ui/no-render-log.ts` is loaded, a control that it does without, and that the program's entry loads it first |
@@ -404,6 +419,246 @@ Checked by the type check and by `tests/directions.test.ts`,
 is said with a request for paths and with a plateau (`src/boot.ts`), which
 no test reaches, and no agent has read it in a real run yet. What the
 record of that run showed is in [known issues](known-issues.md).
+
+### A result from outside counts, December 12
+
+Seen in a simulated Laboratory run at 215x57 and 130x46, on a score file
+with rows of the project, a held file from outside and a number from a
+leaderboard: the headline of the chart read "124,784 best · from outside",
+the row of the file had its star and "from outside", the leaderboard
+number stood as "reported outside" with no star, and the line of the best
+went through the file.
+
+Seen in a real run the same day. A competition run of a day, whose lead
+had kept the published programs out, was closed and opened again on the
+new code, and the person told the lead to take the published programs as
+they are. Within three minutes the lead wrote the merge of the public
+files as a row with `"origin": "outside"` (124,760, replayed by its own
+checker), and one minute later a row of its own made from it (124,759:
+its own program on the one puzzle where that was shorter). The Attempts
+card showed the first with its star and "from outside" and the second as
+the new best. Before that its best stood at 127,558 after 27 hours.
+
+The same restart showed three other changes in a real run: the Spent pane
+with the run's figures (87.8 hours of agents, 697 million tokens sent, 491
+hours of compute, $6.56 paid and $314.90 at list price), the sentence at
+opening that named the lead's own turn as cut and the four agents that
+ended with the closing, and the Inbox with every open entry (614 done
+where the run before showed 231).
+
+### A request to send a file out, as a card, December 12
+
+Seen in a simulated Laboratory run at 215x57, on a home with one request
+that waits, one that was sent and scored, and one that was replaced: the
+top bar read "▲ 1 to send", a click on it opened the Research library on
+the requests, the card of the one that waits showed the score, "valid
+1,000 of 1,000", when it was made ready, the agent's line and the two
+buttons, the card of the one that was sent showed when and Kaggle's score,
+and the one that was replaced was not shown. Send opened one question with
+the score and the competition. The colour capture was read as a picture.
+
+Seen in a real run the same day, on a restart of the competition run with
+sixteen requests waiting in its record: the top bar read "▲ 1 to send",
+and the command "Review submission and publication requests" opened one
+card, of the newest request, with 124,546, "valid 1,000 of 1,000" and when
+it was made ready. Its one line was the name of the job, cut: no request
+of that run had been prepared with `--note`. The library had opened under
+the sub agents with ten rows, and its three rows of buttons stood above
+the card, whose own buttons were below the fold: the card stands first
+since.
+
+The person then sent that request from the card, the first sent from one:
+Kaggle scored it 124,546, the score it had here. Three things were wrong
+on the screen after it, and are changed since. The request before it,
+with a worse score, stood there as the next to send, and each older one
+would have in turn: a request now waits only while it is the newest for
+its destination, whatever became of the newest. The library had opened
+in the column of the sub agents and left them one row. And the Spent pane
+had a quarter of that column, thirteen rows with five of them empty: it
+takes five rows at the foot of the column now, seen on a simulated screen
+(`bun tools/sim-spent.ts`), and the three panes above it share the rest
+alike.
+
+### A request to send a file out, in the Inbox, December 12
+
+The window the card stood in is gone, and the request is a row of the
+Inbox. Seen in a simulated Laboratory run at 215x57 and 110x34, on a home
+with one request that waits, one that was sent and scored, and one that
+was replaced: the top bar read "● 1 needs you" and had no word "Research";
+`F4` opened the Inbox with "Send  124,759 to Kaggle" under "Needs you" and
+"Sent  127,610 · Kaggle scored it 127,610" under "Earlier"; under the list
+stood the card with the score, "valid 1,000 of 1,000", when it was made
+ready, the agent's line and the two words Send and Remove; `S` opened one
+question with the score and the competition; on the sent one the card
+showed when it went and Kaggle's score, and the footer offered no key to
+send or remove. Settings showed "Accounts for research" with Kaggle and
+Hugging Face as not connected (the home of the simulation holds no
+account), and the welcome screen read "Kaggle: not connected" under the
+Colab row.
+
+Seen in a real run the same evening, on a restart of the competition run:
+the top bar had no word "Research" and no count of its own for requests,
+the Spent pane took five rows at the foot of its column, and the lead
+went on by itself. The Inbox listed the request the person had sent
+earlier under "Earlier" as "Sent  124,546 · Kaggle scored it 124,546",
+with its card under the list and no key to send or remove it. No request
+was waiting, since the newest had been sent: none of the fifteen older
+ones stood up. Not yet seen in a real run then: a request that waits,
+sent or removed by the person from the Inbox; the accounts in Settings;
+the welcome screen.
+
+#### A request sent from the Inbox
+
+Seen later that evening in the same run, from the request to Kaggle's
+score. The one that leads had made its best file ready by itself (a job
+that stages it, a separate job that checks it, then the request), and
+the top bar read "● 2 need you". `F4` opened the Inbox: under "Needs you"
+the row "Send  124,523 to Kaggle" was the first and was selected, and its
+card read "Send to Kaggle?  santa-2026", "124,523 score here", "valid
+1,000 of 1,000", "ready 21:55", the name of the job, and "S send · X
+remove". `S` raised the question "Send to Kaggle? 124,523 · santa-2026.
+Kaggle scores the file under your account." with "Not now" and "Send".
+After `Y` the row went under "Earlier" as "Sending  124,523 to Kaggle"
+and stayed selected, within seconds read "Sent  124,523 · Kaggle is
+scoring it", and 50 seconds after the send "Sent  124,523 · Kaggle
+scored it 124,523". The card read "sent 22:15" and "★ Kaggle 124,523"
+and had no key to send or remove. The top bar read "● 1 needs you". The
+one that leads was told in its conversation 13 seconds after the score,
+while a turn of its own ran: "Kaggle has scored the submission the person
+sent to santa-2026", and its next reply began with that score. The
+public score equalled the local one. Three
+older requests of the same afternoon that were never sent did not stand
+up beside the newest. Not yet seen in a real run: a request removed with
+`X`.
+
+### Room for the sub agents at work, December 12
+
+The second column gave Compute, the sub agents and the ideas a third
+each, and of the sixteen rows of the sub agents ten were the list of
+services: the tree of the paths at work had five. The ideas now stand
+under the Board in seven rows, Compute takes a quarter of the column, the
+Spent pane five rows, and the sub agents the rest; the brief is as tall as
+Compute. Seen on a simulated screen at 215x57: Compute 12 rows, the sub
+agents 36, the Spent pane 5, the ideas 7 under the attempts. Seen too on a
+run saved by the program as it was before, opened again by the program as
+it is: the ideas moved from the second column to under the Board once,
+the rows were given once, and a second opening moved nothing.
+
+Seen in the competition run the same evening, on a restart: Compute 12
+rows, the sub agents 36, the Spent pane 5, the ideas 7 under the
+attempts, and the brief ending on one line with Compute.
+
+The services of the Sub agents pane then went from a list to a grid: each
+with its logo, its name, how many times it was brought in and how many of
+those failed, side by side in as many columns as the pane holds. Seen in
+the same run on one more restart: nine services in three rows of three,
+"times brought in · ✗ failed" under them, and the one service at a usage
+limit on a row of its own in words. Ten rows became five. Seen there
+later the same evening with five paths at work: the tree under the grid,
+each path with what it does and for how long.
+
+Under the grid the pane listed every sub agent that had ended, newest
+first, with when it began: 192 rows in that run. It now shows the last
+round only (the sub agents whose time at work overlaps the newest one's)
+with what came back, and the rest as a count that names the key of the
+list of conversations. Where no path is at work, the shape of the tree
+stands there in faint bars with "Research paths at work stand here" under
+it. Seen on a simulated screen (`bun tools/sim-spent.ts`) at 215x57 and
+130x46, the colour capture read as a picture: the grid, five faint rows
+of the tree, the sentence, then "Last round, ended 19:12" with seven
+rows. Seen in `bun tools/sim-live.ts` with a path at work: the tree under
+the grid and no skeleton. Seen in the competition run later that evening,
+on a restart when its paths had ended: the grid, the five faint rows, the
+sentence, "Last round, ended 21:13" with eleven rows, and "193 earlier ·
+F2 lists every conversation".
+
+### The conversation's design in the real pane, December 12
+
+The mockup the person had judged (logos, cards, replies) is built into the
+real pane: `src/ui/kit/chat.ts`, `src/ui/chat-cards.tsx` and their use in
+`src/ui/transcript.tsx`. `tests/chat.test.ts` covers the plain functions.
+
+Seen in the real program on a copy of the second competition run's
+conversation, at 215 by 57 and at 100 by 40: the person's message headed
+"You" and the hour; the reply headed "Claude ★ new best 23:29" with a
+rule; a card "6 research paths · not started" with each path's model; a
+card "Skill · Literature survey · ended in 8m 26s" with 19 searches, 18
+pages opened and 33 sources noted; a card "10 views from outside · all
+back" with nine answers and one failure; a later reply with its first
+sentence bold and a card "5 research paths"; "▸ 17 directions set aside"
+under it. In a Ghostty window on the same copy 56 pictures were sent and
+placed and none was refused. In the small window the cards keep their
+frame and cut the names.
+
+Seen at work in a real run started on this code (the third competition
+run, led by Claude Opus): 50 seconds after the brief the card "Skill ·
+Literature survey · at work 51s" with 3 searches, 2 pages opened and
+"reading: Addition chain - Wikipedia", and the card "10 views from
+outside · 7 of 10 back" with three rows "thinking · 51s", six answered
+and one failed; the person's message headed "You 23:57"; "◌ Read the
+goal · machines · paths"; "★ New best 124,523".
+
+Found in that run and fixed: the first brief of the one that leads had a
+problem longer than 400 characters, was not taken, and stood in the reply
+as thirty rows of its data. Data for a block that exists and fails a
+check is now one row, "A brief the agent handed over is not drawn:
+problem is longer than 400 characters". So is data that is broken, and
+data longer than 200 characters of a kind of block that does not exist:
+one row, "A block the agent handed over is not drawn". Only a short
+piece of a kind that does not exist stays as written. Drawn again from a
+copy of that run's conversation, the thirty rows are that one row.
+
+The same run passed midnight. Seen in it: the line "Waiting for 4
+research paths" with its bar and "1m 54s of 60m". Found and fixed: the
+rows of a folded stretch said "12 Dec" where the hour stands, and the
+stretch had no day rule. They say the hour now, and a stretch that
+passes midnight has the rule "13 Dec" where it does, as the copy shows.
+
+Not yet seen: the bar of a research path filling, and the card of
+research paths in the conversation of a run at work.
+
+### Commands in words in a conversation, December 12
+
+In the competition run the one that leads ran 850 tools in 36 hours, 672
+of them commands, and nearly every command held one of Rogue Scientist's
+own: a row of them was a row of shell. A mockup that replayed the stored
+conversation showed each as a sentence, and the person approved it.
+
+Built: `src/ui/kit/acts.ts` and its use in the rows of a conversation.
+Read over every command of that run that ended well, from a copy: of the
+641 of the one that leads, 187 say what they did to the run and 13 what
+they read; the other 441 also ran a program of the agent's own and stay
+as written. Of the 5,273 of its sub agents, 1,138 and 321.
+
+Seen in the real program on that copy at 215 by 57: under an opened reply
+of an ended turn, after its cards, the row "▸ 1 job started on this Mac ·
+3 directions named", and no such row under a reply whose turn changed
+nothing. Drawn in a test: a turn that runs, with "Read  jobs ×2 · shares
+· the goal" as one row and "▶ Started a job on Kaggle · 8 min  band
+widths" as its own.
+
+Not yet seen: a turn that runs in a real run, where the rows of acts
+stand one by one. The run in the window was started before this and
+shows it after a restart.
+
+### The Spent pane, December 12
+
+Seen in a simulated Laboratory run (`bun tools/sim-spent.ts`) at 215x57,
+170x50 and 130x46, the colour capture read as a picture: four figures with
+their bars in the colours of the services under the ideas, opened by a
+click, a row for each figure at the two smaller sizes. `roguescientist
+spent` printed the same in words.
+
+The sums were also read through `spentOf` on a copy of the database of the
+competition run of a day, with its job records read as files: 26.8 hours
+worked, 84.8 hours of agents in 781 turns (Claude 70.7), 673 million tokens
+sent (653 million of them from a cache) and 2.1 million back, 3,730 jobs
+with 457 hours (this Mac 233, Hugging Face 202, Kaggle 22), $5.74 paid and
+$303.80 at list price. The first reading took 44 ms and the next 2 ms.
+
+Not seen: the pane in a real run, the sum of a conversation carried over a
+real restart, and a Claude reply's tokens counted as numbers by a real
+Claude. The run that was open was not closed for it.
 
 ### The Ideas pane, December 11
 
@@ -605,6 +860,117 @@ Not seen: research paths started after a literature survey (the run was
 stopped before the lead asked again), a survey that keeps none of the
 headings, a survey that names a line in other words than its notes, a
 survey on another agent than Claude, and how much of a plan a survey uses.
+
+### The pace of the best score, December 12
+
+Built after reading the record of a real run that had gained a little
+every hour for fourteen hours with no standstill said ("A run that gains
+a little every hour" in [known issues](known-issues.md)).
+
+Replayed over the records of four real runs, each with the ledger of its
+own home copied aside, in steps of ten minutes:
+
+- The competition run of a day (947 rows, a result of others ahead): slow
+  from 15:01 to 15:41 on its first afternoon, from 16:11 to 02:01, from
+  04:11 to 06:31 and from 07:21 on. The first long one is the stretch in
+  which nine lines of work landed on one score. By the measure of before
+  the last sentence of a standstill in that run was at 00:24.
+- Two runs whose best had passed the result of others within minutes: no
+  pace is read, as intended. Read against what was gained so far, both
+  were slow from their first hour to their end, which is why that is no
+  measure.
+- A run of half an hour: too short to say anything.
+
+The replay found what the tests did not. One path of the first run had
+written the time of its clock as the time of Greenwich, five and a half
+hours ahead, and 170 of 945 rows said no time: read by what the rows
+said, the run had one row in its first four hours. The pace is read
+against the ledger's time of each row since then (`seenTimes`). And a
+stretch from the goal's beginning, measured against what was gained so
+far, is slow or not by the last digit of a sum.
+
+Read through `bestScore` and `goalStands` on the live record of that run,
+read only, with the ledger from a copy: "The best score has been slow for
+11h 00m of work: it was 136,827 at 04:22 and is 132,550 now, 4,277 in 186
+steps, after 347 attempts. That is 389 an hour: at that pace the way to
+the best result known of others, 122,110, takes 26h 51m, and the goal has
+been worked on for 25h 41m. In the 11h 00m of work before that it gained
+19,370 in 198 steps. 13 of the 384 steps of both stretches made half of
+what was gained in them (7 by path "lead", 3 by path "middle-builder", 3
+by path "finish-study"): the last of those was a step of 548, written at
+03:05, 12h 16m ago, by path "lead"."
+
+Checked by the type check and by `tests/pace.test.ts`, one test more in
+`tests/directions.test.ts` (the order of the work while the pace stands)
+and one in `tests/boot.test.ts`, which starts the program, lets a score
+crawl and waits for the sentence to reach the one that leads, once.
+
+**In a real run, the same day.** The competition run was closed with
+`Ctrl+Q` after 25 hours and opened again on this code, with restore, on
+its own home and folder.
+
+- The sentence reached the lead one minute after the window opened, once,
+  with the figures of the replay ("slow for 11h 07m of work ... 386 an
+  hour ... takes 26h 59m, and the goal has been worked on for 25h 48m").
+  `roguescientist goal`, which the lead ran first, said the same. The
+  standstill is kept with the run, and each later look found it standing.
+- It changed nothing the lead did. The sentence came in the middle of the
+  turn in which the lead put back what the closing had cut, its reply did
+  not speak of it, and it started the four paths the closing had ended
+  again under new names.
+- The hold on one more path of the most worked line did not hold them: the
+  lead wrote four directions of its own, took each up, and a path that
+  takes up a direction is not held. Rogue Scientist then told it that all
+  four join the line with the most attempts.
+- No long round of minds from outside came with the sentence: one is asked
+  only while paths are at work, and the closing had ended them.
+
+Changed after it: while the best stands, a path that takes up a
+direction the lead added itself is held like any other, and the sentence
+that holds a request says so (one test more in
+`tests/directions.test.ts`).
+
+Not seen: the rounds of minds that follow the sentence, a request for
+paths held while the pace stands, a gain by a path inside a slow stretch,
+and a run whose pace comes back.
+
+### Closing and opening a run of a day, December 12
+
+The same restart, read for what comes back. Before it: a lead that waited
+for four research paths five minutes old, 30 jobs running (this computer,
+Kaggle, Hugging Face), two tabs, some 590 entries in the Inbox, 322 ideas, one
+prepared submission waiting for the person.
+
+| What | After the restart |
+|---|---|
+| Tabs, panes, the brief, the chart, the attempts | As before |
+| The goal | Kept. The lead was asked to go on within 20 seconds of the closing |
+| Jobs | All 30 went on while Rogue Scientist was closed, and the lead was told how each of 68 stood (30 of them running) |
+| The four research paths | Ended with the window. Each conversation says so. The pane says "ended without an answer" |
+| Ideas | 322 before, 322 after |
+| The prepared submission | Still waiting for the person, untouched |
+| The Inbox | The newest 200 entries only: "1 needs you, 2 failed, 443 done" became "2 failed, 197 done" |
+
+Two things were wrong and are changed:
+
+- The Inbox loaded its newest 200 entries, whatever their state, so the
+  one entry that waited for the person was open in the database and on no
+  screen. Every open entry is loaded now, and the newest 200 of the rest
+  (`Store.attention`, with a test in `tests/regressions.test.ts`).
+- The lead was told "your last turn ended with it", which had ended three
+  minutes before, and of its four paths only that its brief named them as
+  running. It found out with commands of its own that none was at work. It
+  is told now whether its own turn was cut and which of the agents it had
+  asked for ended with the closing (`cutBy` and `restartNote` in
+  `src/board/keep.ts`, with a test in `tests/keep.test.ts`). Read from a
+  copy of that run's database as it stood while closed, it says: "Rogue
+  Scientist was closed and opened again. Your last turn had ended before
+  it closed. 4 of the agents you had asked for were working when it closed
+  and ended with it. None of them is at work now: window-rewrite,
+  basis-swap, pool-select, forward-basis."
+
+Not seen: either change in a real run. The run that showed them was not
+closed a second time for it.
 
 ### The checks on GitHub, December 11
 

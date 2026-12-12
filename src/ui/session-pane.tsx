@@ -9,6 +9,11 @@ import { BOLD, Button, compact, crop, Spinner } from "./primitives"
 import { conversationStatus, doingNow, span } from "./status-text"
 import { conversationRows, expandable, firstRowId, lastOutputLine, openedRowAlign, repeatedRequests, selectableRows, toggleRow, Transcript, type Known, type RowsOpen } from "./transcript"
 import { asksOf, delegations, latestPlan, outcomes } from "./kit/derive"
+import { bar, isSurveyNote, isViewsNote, surveyCard } from "./kit/chat"
+import { PRIOR_DIR, readRows } from "../prior/store"
+import { PATH_MINUTES } from "../collab/helpers"
+import { statSync } from "node:fs"
+import { join } from "node:path"
 import { bodyWindow, requestText } from "./request-text"
 import { findAll, rowId, type Hit } from "./find-text"
 import { remember, sessionKey } from "./memory"
@@ -271,7 +276,15 @@ export function SessionPane({ sessionId, width, height }: { sessionId: string; w
   const asking = useMemo(() => items.some(i => asksOf(i).length > 0), [items])
   const helpersAt = useTopic("helpers"), sessionsAt = useTopic("sessions")
   const second = helping ? Math.floor(Date.now() / 1000) : 0
-  const children = useMemo(() => (asking ? app.lab.recentSessions(400).filter(r => r.parentId === sessionId) : []), [asking, sessionId, helpersAt, sessionsAt, helping, second])
+  // what Rogue Scientist started by itself before the first paths is drawn as cards: the views from outside, the literature survey
+  const viewsAsked = useMemo(() => items.some(i => i.kind === "notice" && isViewsNote(i.text)), [items]), surveyed = useMemo(() => items.some(i => i.kind === "notice" && isSurveyNote(i.text)), [items])
+  const children = useMemo(() => (asking || viewsAsked ? app.lab.recentSessions(400).filter(r => r.parentId === sessionId) : []), [asking, viewsAsked, sessionId, helpersAt, sessionsAt, helping, second])
+  // the project's record of prior work, read again when it has grown, and looked at only while the survey still runs
+  const [look, setLook] = useState(0)
+  const priorAt = useMemo(() => { if (!surveyed || !s?.record.cwd) return ""; try { const st = statSync(join(s.record.cwd, PRIOR_DIR, "record.jsonl")); return `${st.size}:${st.mtimeMs}` } catch { return "" } }, [surveyed, s?.record.cwd, look, sessionsAt])
+  const prior = useMemo(() => { try { return priorAt && s?.record.cwd ? readRows(s.record.cwd) : undefined } catch { return undefined } }, [priorAt, s?.record.cwd])
+  const surveyRuns = useMemo(() => (prior ? surveyCard(prior)?.state === "started" : surveyed), [prior, surveyed])
+  useEffect(() => { if (!surveyRuns) return; const t = setInterval(() => setLook(n => n + 1), 3000); return () => clearInterval(t) }, [surveyRuns])
   const leadName = s ? app.lab.providers.get(s.record.provider)?.name ?? s.record.provider : "", leadModel = s?.record.model && s.record.model !== "default" ? s.record.model : undefined
   const known: Known = useMemo(() => ({
     delegations: asking ? delegations(items, children, { nameOf: p => app.lab.providers.get(p)?.name ?? p, now: Date.now(), pendingId: batch?.state === "asking" ? batch.requestId ?? "" : undefined,
@@ -279,7 +292,8 @@ export function SessionPane({ sessionId, width, height }: { sessionId: string; w
     outcomes: outcomes(items, working || !!batch, s?.record.cwd), planId: latestPlan(items), lead: { name: leadName, detail: leadModel }, cwd: s?.record.cwd,
     // what runs in the background is reported on while the agent's process is attached, or another Rogue Scientist runs the turn
     attached: !!s?.conn || !!s?.elsewhere,
-  }), [items, children, asking, working, batch?.state, batch?.helpers.map(h => h.status).join(), helpersAt, leadName, leadModel, s?.record.cwd, !!s?.conn, !!s?.elsewhere])
+    ...(viewsAsked ? { children, nameOf: (p: string) => app.lab.providers.get(p)?.name ?? p } : {}), ...(prior ? { prior } : {}),
+  }), [items, children, asking, viewsAsked, prior, working, batch?.state, batch?.helpers.map(h => h.status).join(), helpersAt, leadName, leadModel, s?.record.cwd, !!s?.conn, !!s?.elsewhere])
   // what can be opened is what is drawn: a run of steps is one row until it is opened
   const waitingIds = pending.map(p => p.toolId ?? p.id).join()
   const shown = useMemo(() => {
@@ -370,12 +384,20 @@ export function SessionPane({ sessionId, width, height }: { sessionId: string; w
   // what the agent is doing in the turn: the command that runs, or how long nothing has come from it
   const quietLimit = app.lab.config.limits.max_quiet_minutes, wallLimit = app.lab.config.limits.max_turn_minutes
   const doingHere = working && !elsewhere && !pending.length ? doingNow(s.items, { now: Date.now(), heardAt: s.heardAt, agent: provider?.name ?? "the agent", quietLimitMs: quietLimit > 0 ? quietLimit * 60_000 : undefined, from: s.connFrom }) : undefined
+  // While research paths are at work: how many, and how far into its hour the one that has gone longest is, as a
+  // bar. Other agents asked for help have no hour, and the line says only how many.
+  const waitingSaid = () => {
+    const atWork = batch!.helpers.filter(h => h.status === "running"), paths = atWork.filter(h => h.path)
+    if (!paths.length || paths.length !== atWork.length) return `Waiting for ${helping === 1 ? "1 agent" : `${helping} agents`} · ${stop} to stop ${helping === 1 ? "it" : "them"}`
+    const of = Math.max(...paths.map(h => h.minutes ?? PATH_MINUTES)), into = Math.max(...paths.map(h => Date.now() - (h.started ?? batch!.startedAt))), b = bar(into / (of * 60_000))
+    return `Waiting for ${paths.length === 1 ? "1 research path" : `${paths.length} research paths`}  ${b.gone}${b.left}  ${span(Math.max(0, into))} of ${of}m · ${stop} to stop ${paths.length === 1 ? "it" : "them"}`
+  }
   // what the agent is doing or needs
   const doing = s.queued ? "Waiting for a free agent slot"
     : pending.length ? `Waiting for your decision${pending.length > 1 ? ` (${pending.length})` : ""}`
     : elsewhere ? elsewhereStatus(s.record.status)
     : working ? `Working ${span(elapsed * 1000)}${wallLimit > 0 ? ` of ${span(wallLimit * 60_000)}` : ""} · ${stop} to stop${s.backlog.length ? ` · ${s.backlog.length} queued` : ""}${doingHere ? ` · ${doingHere.text}` : ""}${keptNow ? ` · ${keptLine(keptNow, Date.now())}` : ""}`
-    : helping ? `Waiting for ${helping === 1 ? "1 agent" : `${helping} agents`} · ${stop} to stop ${helping === 1 ? "it" : "them"}`
+    : helping ? waitingSaid()
     // the way out comes before the cause, which is also in the conversation: a narrow pane then cuts the cause and keeps the key
     : keptNow && s.record.status !== "error" ? `Between turns · ${keptLine(keptNow, Date.now())}`
     : s.record.status === "error" ? `Failed · Ctrl+R to retry · ${(s.record.error ?? "unknown error").replace(/\s+/g, " ")}`

@@ -17,19 +17,31 @@
  */
 import { existsSync } from "node:fs"
 import { join } from "node:path"
-import type { Lab, LiveSession, TurnEnd } from "../core/lab"
+import { saysClosed, type Lab, type LiveSession, type TurnEnd } from "../core/lab"
+import type { Store } from "../store/db"
 import type { AttentionKind } from "../core/types"
 import { stretchSince } from "../ui/kit/derive"
 import { SCORE_FILE, beats, bestSteps, latestBrief, noiseOf, precise, preciseAll } from "../ui/kit/board"
 import { ComputeService } from "../compute/service"
 import { readScoreFile, scoreLines } from "./judge"
+import { Away, type Slept } from "../core/awake"
+import { paceNow, paceWords, type Gone, type Pace } from "./pace"
+import { seenTimes } from "./provenance"
 import { span } from "../ui/kit/layout"
 
 export const KEEP_OPENING = "Rogue Scientist keeps you working"
-/** What an agent is told when a later Rogue Scientist takes its goal up again: that its turn was cut, and where the work stood. */
+/**
+ * What an agent is told when a later Rogue Scientist takes its goal up again: whether its turn was cut, which of the
+ * agents it had asked for ended with the closing, and where the work stood. With no word of its own turn (`own`)
+ * it is said as cut, which is what a goal that is kept nearly always is.
+ */
 export function restartNote(c?: GoalCheckpoint): string {
+  const cut = c?.cut ?? []
   return [
-    "Rogue Scientist was closed and opened again while you were working, and your last turn ended with it: a command that was running then may not have finished, so look at what is there before you go on.",
+    c?.own === false
+      ? "Rogue Scientist was closed and opened again. Your last turn had ended before it closed."
+      : "Rogue Scientist was closed and opened again while you were working, and your last turn ended with it: a command that was running then may not have finished, so look at what is there before you go on.",
+    cut.length ? `${cut.length === 1 ? "One of the agents you had asked for was working when it closed and ended with it. It is not at work now" : `${cut.length} of the agents you had asked for were working when it closed and ended with it. None of them is at work now`}: ${cut.join(", ")}.` : "",
     c?.jobs.length ? `Jobs of this work that had not ended when Rogue Scientist closed, and how each stands now: ${c.jobs.join(", ")}. Look at each (roguescientist compute status ID) before you start one like it again.` : "",
     c?.plan.length ? `What your brief said was running or next: ${c.plan.join(" · ")}.` : "",
   ].filter(Boolean).join(" ")
@@ -56,6 +68,27 @@ export function restartNote(c?: GoalCheckpoint): string {
 export function stoodSaid(score: ReturnType<typeof bestScore>, goalSince: number, said: StoodTold, now = Date.now(), gone: Gone = worked): string | undefined {
   if (!score) return undefined
   const m = score.moved, at = m ? m.at : score.at, since = m ? m.since : score.since, mark = m ? m.was : score.best
+  // The pace says it first (src/board/pace.ts). A slow stretch that says something is due at once: how long it has
+  // to be is its own measure, and no longer the time the best took to reach, which in a run of a day is a day.
+  const p = score.pace
+  if (p?.stands) {
+    if (!slowHeld(said, p.round, now, gone)) {
+      // a standstill that was said by the measure of before goes on as this one, and is not said as a new one
+      const goesOn = said.slow === undefined && said.ms !== undefined && said.best === mark
+      if (!goesOn) { said.best = mark; said.ms = undefined; said.at = undefined }
+    }
+    said.slow = now
+    if (said.ms !== undefined && p.for < said.ms) return undefined
+    said.ms = p.for * 2; said.at = now
+    return paceWords(p, score.best, now, awayWords(stoodFor(p.from, goalSince, now, gone).out))
+  }
+  if (said.slow !== undefined) {
+    // It stood by its pace a moment ago and does not now. Within the time of a research path it may again, as the
+    // same standstill: in a live run (2026-12-11) the pace was back for forty minutes between two slow stretches,
+    // and said as two, each brought the long round of minds at the highest effort from the person's plan.
+    if (slowHeld(said, p?.round ?? 0, now, gone)) return undefined
+    said.slow = undefined; said.best = undefined; said.ms = undefined; said.at = undefined
+  }
   if (!since || at === undefined || at > now) return undefined
   if (said.best !== mark) { said.best = mark; said.ms = undefined; said.at = undefined }
   const { stood, took } = stoodFor(at, goalSince, now, gone)
@@ -70,7 +103,7 @@ export function stoodSaid(score: ReturnType<typeof bestScore>, goalSince: number
  * has its hour (decision 49): counted by the clock, a night the computer slept made a gain of the evening look
  * hours in coming, and a morning's restart found a best that "has stood for 9h" with nothing tried in them.
  */
-export type Gone = (from: number, to: number) => number
+export type { Gone } from "./pace"
 const worked: Gone = () => 0
 /** How long a best written at `at` has stood and how long it took to reach, in time worked. A best that was there before the goal began has stood, for this goal, since the goal began. */
 function stoodFor(at: number, goalSince: number, now: number, gone: Gone): { from: number; stood: number; took: number; out: number } {
@@ -81,13 +114,21 @@ function stoodFor(at: number, goalSince: number, now: number, gone: Gone): { fro
  * What was said of a plateau, kept for one conversation and with its run: the mark the best has hardly moved from,
  * how long it has to have stood before the sentence is said again, and when it was last said.
  */
-export interface StoodTold { best?: number; ms?: number; at?: number }
+export interface StoodTold { best?: number; ms?: number; at?: number; /** The standstill is one of the pace (src/board/pace.ts): when a look last found the slow stretch standing. */ slow?: number }
+/** A standstill of the pace is still the same one: a look found it standing less than the time of a research path ago, in time worked. */
+const slowHeld = (said: StoodTold, round: number, now: number, gone: Gone): boolean =>
+  said.slow !== undefined && now - said.slow - (now > said.slow ? Math.min(now - said.slow, gone(said.slow, now)) : 0) < round
+/** Said where the clock times of a sentence and the lengths beside them no longer add up, because time was left out. */
+const awayWords = (out: number) => (out >= 60_000 ? ` The ${span(out)} in which this computer slept or Rogue Scientist was closed since the goal began are not counted.` : "")
+/** Whether the standstill that was said (`said`) is the one the score shows now: of the pace while the slow stretch stands, and else by the mark the best has not moved from. */
+export const sameStand = (score: NonNullable<ReturnType<typeof bestScore>>, said: StoodTold): boolean =>
+  score.pace?.stands ? said.slow !== undefined : said.slow === undefined && said.best === (score.moved ? score.moved.was : score.best)
 /** The sentence itself: how long the best has stood, or has hardly moved, as it is at `now`. */
 function stoodWords(score: NonNullable<ReturnType<typeof bestScore>>, goalSince: number, now: number, gone: Gone = worked): string {
   const m = score.moved, at = (m ? m.at : score.at) ?? now, since = (m ? m.since : score.since) ?? 0
   const { stood, took, out } = stoodFor(at, goalSince, now, gone)
   // the clock times in the sentence and the lengths beside them no longer add up where time is left out: said why
-  const left = out >= 60_000 ? ` The ${span(out)} in which this computer slept or Rogue Scientist was closed since the goal began are not counted.` : ""
+  const left = awayWords(out)
   if (!m) {
     const reached = took > 0 ? ` It was reached ${span(took)} after the goal began.` : " It was there when the goal began."
     return `The best score, ${precise(score.best)}, has stood for ${span(stood)}: it was written at ${clockAt(at)}, and ${precise(since)} ${since === 1 ? "attempt was" : "attempts were"} written since, none better.${reached}${left} roguescientist goal says how the goal stands.`
@@ -112,8 +153,9 @@ export function stoodAgain(score: ReturnType<typeof bestScore>, goalSince: numbe
   // `every` is time worked as well: what was started on the last answers did nothing while the computer slept
   const last = Math.max(asked ?? 0, said.at ?? 0)
   if (!score || said.ms === undefined || now - last - (last > 0 && now > last ? gone(last, now) : 0) < every) return undefined
+  if (score.pace?.stands) return said.slow !== undefined ? paceWords(score.pace, score.best, now, awayWords(stoodFor(score.pace.from, goalSince, now, gone).out)) : undefined
   const m = score.moved, at = m ? m.at : score.at, since = m ? m.since : score.since
-  if (!since || at === undefined || at > now || said.best !== (m ? m.was : score.best)) return undefined
+  if (!since || at === undefined || at > now || !sameStand(score, said)) return undefined
   return stoodWords(score, goalSince, now, gone)
 }
 /**
@@ -133,7 +175,8 @@ export function stoodAgain(score: ReturnType<typeof bestScore>, goalSince: numbe
 export function standStep(score: ReturnType<typeof bestScore>, goalSince: number, said: StoodTold, o: { asked: number | undefined; every: number; thinks: boolean; paths: boolean; hears: boolean; /** The time nothing worked here, where it is known (Gone). */ gone?: Gone }, now = Date.now()): { fact: string; ask?: "long" | "short"; alone: boolean } | undefined {
   const was = { best: said.best, ms: said.ms }
   const stood = stoodSaid(score, goalSince, said, now, o.gone)
-  if (stood && (was.ms === undefined || was.best !== said.best)) return { fact: stood, ...(o.paths ? { ask: "long" as const } : {}), alone: true }
+  // a standstill said for the first time: one whose time was not yet counted, or (by the measure of before) of another mark
+  if (stood && (was.ms === undefined || (said.slow === undefined && was.best !== said.best))) return { fact: stood, ...(o.paths ? { ask: "long" as const } : {}), alone: true }
   if (o.thinks) return undefined
   const again = stoodAgain(score, goalSince, { ...said, ...(stood ? { at: undefined } : {}) }, o.asked, o.every, now, o.gone)
   if (again && o.paths && o.hears) return { fact: again, ask: "short", alone: !!stood }
@@ -154,11 +197,17 @@ export function gainSaid(score: ReturnType<typeof bestScore>, seen: { n?: number
   const first = seen.n === undefined || seen.name !== score.name || g.from === undefined, same = seen.n === g.n
   seen.n = g.n; seen.name = score.name
   if (first || same || !g.path) return undefined
+  // Inside a slow stretch, what is a gain worth beginning a turn for is the run's own measure as well: a step as big
+  // as the steps that made half of what was gained (Pace.big). In a live run (2026-12-12) the one that led was told
+  // of "a real gain" once or twice an hour for fourteen hours, each a hundredth of the way, while the pace fell to a
+  // fifteenth of what it had been. The standstill, when it is said, says what the small ones came to.
+  const p = score.pace
+  if (p?.stands && p.big && g.from !== undefined && Math.abs(g.score - g.from) < p.big.least) return undefined
   const [from, to] = preciseAll([g.from, g.score])
   // "the last real gain before it", not "the best before it": between the two lie the bests that were no gain, and
   // a lead told "the best before it was 0.840383" beside a best of 0.841214 answered "the 0.840383 in the alert is an
   // older checkpoint" (a live run of ShareChat, 2026-12-11)
-  return `A real gain: path "${g.path}" wrote a score of ${to}${g.from !== undefined ? `, and the last real gain before it was ${from}` : ""} (row ${precise(g.n)}${g.at !== undefined ? `, at ${clockAt(g.at)}` : ""}). It is not checked by anyone. roguescientist path ${g.path} gives what that path reported.`
+  return `A real gain: path "${g.path}" wrote ${g.outside ? "a result from outside with a score" : "a score"} of ${to}${g.from !== undefined ? `, and the last real gain before it was ${from}` : ""} (row ${precise(g.n)}${g.at !== undefined ? `, at ${clockAt(g.at)}` : ""}). It is not checked by anyone. roguescientist path ${g.path} gives what that path reported.`
 }
 /** What "hardly moved" means, said with it: the measure is realGain's. */
 const hardly = (m: { toGo: boolean; others?: number; within?: number }) => m.within !== undefined ? `All the gains since then lie inside the noise, ${precise(m.within)}` : `All the gains since then add up to less than a hundredth of ${m.others !== undefined ? `the way to the best result known of others, ${precise(m.others)}` : m.toGo ? "the way still to go" : "what was gained before them"}`
@@ -173,6 +222,27 @@ export const paceOf = (k: { target?: Target; known?: number; first?: number }): 
   ...(k.target ? { target: k.target.value } : k.known !== undefined && Number.isFinite(k.known) ? { target: k.known, others: true } : {}),
   ...(k.first !== undefined ? { first: k.first } : {}),
 })
+/**
+ * The same with what the pace of the best is read by (src/board/pace.ts): when the goal began, the time a research
+ * path has (`round`), and the time nothing worked here. Given to bestScore, the reading comes back as `pace`.
+ */
+export const paceWith = (k: { target?: Target; known?: number; first?: number; since: number }, round: number, gone?: Gone, now?: number): PaceAsked => ({
+  ...paceOf(k), since: k.since, round, ...(gone ? { gone } : {}), ...(now !== undefined ? { now } : {}),
+})
+/**
+ * The time the pace is read by where the caller has no research paths at hand (a command, the order of the work):
+ * what passes between two rounds of minds, which is the hour of a research path (againMs in second.ts over
+ * PATH_MINUTES in collab/helpers.ts, from the same two settings).
+ */
+export const paceRound = (): number => (Number(process.env.ROGUESCIENTIST_AGAIN_MINUTES) || Math.max(60, Number(process.env.ROGUESCIENTIST_PATH_MINUTES) || 60)) * 60_000
+/**
+ * The time nothing worked here, as the home keeps it (Away in src/core/awake.ts): for a command and for the order of
+ * the work, which read it from the store and do not watch the clock themselves.
+ */
+export const goneOf = (store: { get<T>(key: string, fallback: T): T }): Gone => {
+  try { const away = new Away(store.get<Slept[]>("away", [])); return (from, to) => away.between(from, to) } catch { return () => 0 }
+}
+export interface PaceAsked { target?: number; first?: number; /** `target` is the best result known of others, and no score the person named. */ others?: boolean; since?: number; round?: number; gone?: Gone; now?: number }
 /** A best that was reached in the first minutes of a goal is not said to have stood before this long has passed. */
 export const STOOD_LEAST = Number(process.env.ROGUESCIENTIST_STOOD_LEAST_MS) || 10 * 60_000
 
@@ -309,7 +379,39 @@ export const kept = new Map<string, Kept>()
  * this conversation and its sub agents that had not ended. After a restart the agent was told only that its turn
  * was cut, started over, and ran again what was still running. Each job is named with how it stands now.
  */
-export interface GoalCheckpoint { plan: string[]; jobs: string[] }
+export interface GoalCheckpoint { plan: string[]; jobs: string[]; /** Read when the goal is taken up again, kept nowhere (cutBy): the sub agents the closing ended, and whether it ended the conversation's own turn. */ cut?: string[]; own?: boolean }
+/**
+ * What the closing of Rogue Scientist ended for a conversation that leads: its own turn (`own`), and the sub
+ * agents that were working (`cut`, by name, in the order they were started). A research path is an agent process
+ * and ends with Rogue Scientist, unlike a job. In a live run (2026-12-12) the one that led waited for four paths
+ * when Rogue Scientist was closed: it was told that its last turn had ended with the closing, which had ended three
+ * minutes before, and of the four paths only that its brief named them as running. It found out with commands of
+ * its own that none was at work.
+ *
+ * Read from the notice a cut conversation is given (saysClosed in core/lab.ts). Its own turn was cut where that
+ * notice ends its conversation. A sub agent was cut by this closing where that notice is its last entry
+ * and is later than the last thing said to the one that leads: after an earlier closing it was told and has had a
+ * turn since, so a path it left where that closing cut it is not named a second time.
+ */
+export function cutBy(store: Store, leadId: string): { cut: string[]; own: boolean } {
+  try {
+    // the last thing in its conversation that is no further notice (one may be written while Rogue Scientist opens)
+    const end = store.lastItems(leadId, 12).findLast(i => i.kind !== "notice" || saysClosed(i.text)), own = end?.kind === "notice"
+    let said = 0
+    for (const n of [40, 400, 4000, 1_000_000]) {
+      const items = store.lastItems(leadId, n)
+      said = items.findLast(i => i.kind === "user")?.ts ?? 0
+      if (said || items.length < n) break
+    }
+    const out: Array<{ name: string; at: number }> = []
+    for (const r of store.sessions(1_000_000)) {
+      if (r.parentId !== leadId) continue
+      const last = store.lastItems(r.id, 1)[0]
+      if (last?.kind === "notice" && saysClosed(last.text) && last.ts > said) out.push({ name: r.title.replace(/^↳\s*/, "").split(" · ")[0]!.trim(), at: r.createdAt })
+    }
+    return { cut: out.sort((a, b) => a.at - b.at).map(x => x.name).filter(Boolean), own }
+  } catch { return { cut: [], own: true } }
+}
 export interface KeptSaved { checkpoint?: GoalCheckpoint; since: number; until: number; /** A score that stands still for KEEP_STALL turns ends it (not where the agent leads). */ stalls?: boolean; turns?: number; asked: number; best?: number; goal?: "min" | "max"; owner?: string; objective?: string; target?: Target; known?: number; byAgent?: boolean; still?: number; crawl?: boolean; noisy?: boolean; opinion?: boolean; hands?: boolean; first?: number; rows0?: number }
 
 /** A score to reach: at or beyond `value` (beyond only, when `strict`). `way` is which side counts, when the person's words said; otherwise the score file's own direction does. */
@@ -379,8 +481,14 @@ export function parseKeep(text: string): { minutes: number; turns: number } | un
  * every part of Rogue Scientist reads it (readScoreFile): a row taken back or disproved by the judge is never the best, and
  * an attempt whose score is NaN was tried and failed. Undefined when there is no file that says.
  */
-export function bestScore(cwd: string, pace?: { target?: number; first?: number; /** `target` is the best result known of others, and no score the person named. */ others?: boolean }): {
+export function bestScore(cwd: string, pace?: PaceAsked): {
   best: number; goal: "min" | "max"; tried: number; note?: string
+  /**
+   * The best is a result from outside that is held here, and `own` is then the best that was made here, where there
+   * is one. A score the person named to stop at is reached by a result made here (madeHere): the work is not ended
+   * by a file that was brought in.
+   */
+  outside?: true; own?: number
   /** What the number is called now, where the file says: a best under another name is the best of another measure. */
   name?: string
   /** The noise the best is read against, where the file says: its own row's, or the measure's (noiseOf). */
@@ -394,7 +502,9 @@ export function bestScore(cwd: string, pace?: { target?: number; first?: number;
    */
   moved?: { /** No best since was beyond the noise its row is read against: the noise the best now is read against. */ within?: number; was: number; at?: number; since: number; /** Measured against the way still to go to a score that is ahead, and not against what was gained. */ toGo: boolean; /** That score, where it is the best result known of others. */ others?: number }
   /** Read with a measure: the last attempt that was a gain worth the name, the score it left behind, and the path that wrote it. */
-  gained?: { n: number; score: number; from?: number; at?: number; path?: string }
+  gained?: { n: number; score: number; from?: number; at?: number; path?: string; /** Its row is a result from outside, held here. */ outside?: true }
+  /** Read with the time of a research path and a score that is ahead (paceWith): the pace of the best and its slow stretch (src/board/pace.ts). */
+  pace?: Pace
 } | undefined {
   const read = readScoreFile(cwd)
   if (!read?.goal || !read.best) return undefined
@@ -402,6 +512,9 @@ export function bestScore(cwd: string, pace?: { target?: number; first?: number;
   // a time is a number of seconds or of milliseconds, or a date as text
   const when = (time: unknown) => (typeof time === "string" ? Date.parse(time) : typeof time === "number" ? (time < 1e11 ? time * 1000 : time) : NaN)
   const told = when(read.best.row.time)
+  const slow = pace?.round && pace.since !== undefined && pace.target !== undefined
+    ? paceNow(read, { since: pace.since, now: pace.now ?? Date.now(), round: pace.round, target: pace.target, ...(pace.others ? { others: true } : {}), ...(pace.gone ? { gone: pace.gone } : {}), seen: seenTimes(cwd) })
+    : undefined
   let last: (typeof read.rows)[number] | undefined
   let before: number | undefined
   const start = pace?.first ?? scoreStart(read)
@@ -419,11 +532,15 @@ export function bestScore(cwd: string, pace?: { target?: number; first?: number;
   const beyondSince = !!gained && [...bestSteps(read).real].some(k => k > gained.n)
   const ahead = (from: number) => pace?.target !== undefined && Number.isFinite(pace.target) && beats(pace.target, from, read.goal!)
   return {
-    best: read.best.score, goal: read.goal, ...(read.name ? { name: read.name } : {}), ...(noise !== undefined ? { noise } : {}), tried: read.tried, ...(typeof note === "string" && note ? { note } : {}), since: read.rows.filter(r => r.n > n).length, ...(Number.isFinite(told) ? { at: told } : {}),
-    ...(last ? { gained: { n: last.n, score: last.score, ...(before !== undefined ? { from: before } : {}), ...(Number.isFinite(when(last.row.time)) ? { at: when(last.row.time) } : {}), ...(typeof last.row.path === "string" && last.row.path.trim() ? { path: last.row.path.trim() } : {}) } } : {}),
+    best: read.best.score, ...(read.best.outside ? { outside: true as const, ...(read.own ? { own: read.own.score } : {}) } : {}), goal: read.goal, ...(read.name ? { name: read.name } : {}), ...(noise !== undefined ? { noise } : {}), tried: read.tried, ...(typeof note === "string" && note ? { note } : {}), since: read.rows.filter(r => r.n > n).length, ...(Number.isFinite(told) ? { at: told } : {}),
+    ...(last ? { gained: { n: last.n, score: last.score, ...(before !== undefined ? { from: before } : {}), ...(Number.isFinite(when(last.row.time)) ? { at: when(last.row.time) } : {}), ...(typeof last.row.path === "string" && last.row.path.trim() ? { path: last.row.path.trim() } : {}), ...(last.outside ? { outside: true as const } : {}) } } : {}),
+    ...(slow ? { pace: slow } : {}),
     ...(gained ? { moved: { ...(noise !== undefined && !beyondSince ? { within: noise } : {}), toGo: ahead(gained.score), ...(pace?.others && ahead(gained.score) ? { others: pace.target } : {}), was: gained.score, ...(Number.isFinite(gainedAt) ? { at: gainedAt } : {}), since: read.rows.filter(r => r.n > gained.n).length } } : {}),
   }
 }
+
+/** The best score that was made here: the best itself, unless that one is a result from outside that is held here. */
+export const madeHere = (score: { best: number; outside?: true; own?: number }): number | undefined => (score.outside ? score.own : score.best)
 
 /** Rows in a directory's score file, every line written, a line that cannot be read too (a NaN is an attempt). */
 export function scoreRows(cwd: string): number | undefined {
@@ -528,8 +645,12 @@ export function goalStands(k: KeptSaved, now: number, score: ReturnType<typeof b
     const when = score.at !== undefined && score.at <= now ? `at ${clockAt(score.at)}, ${span(now - score.at)} ago` : ""
     lines.push(`The best was written ${when || "earlier"}: ${precise(score.since)} ${score.since === 1 ? "attempt was" : "attempts were"} written since, and none is better.`)
   }
-  // a best that is better by next to nothing has not moved the goal: when the last gain worth the name was
-  if (score?.moved?.since) {
+  // The pace of the best, where it is read and its slow stretch says something: the same facts the sentence of a
+  // standstill has, for the one that asks. The line of the hundredth is left out then: it is the measure of before.
+  const p = score?.pace
+  if (score && p?.stands) {
+    lines.push(paceWords(p, score.best, now).replace(/ roguescientist goal says how the goal stands\.$/, ""))
+  } else if (score?.moved?.since) {
     const m = score.moved, [was, is] = preciseAll([m.was, score.best])
     const when = m.at !== undefined && m.at <= now ? `since ${clockAt(m.at)}, ${span(now - m.at)} ago` : "for some time"
     lines.push(`It has hardly moved ${when}: it was ${was} then and is ${is} now, after ${precise(m.since)} ${m.since === 1 ? "attempt" : "attempts"}. ${hardly(m)}.`)
@@ -639,7 +760,7 @@ export class Keeper {
     if (!s) return "That conversation is not open."
     if (s.record.parentId || s.record.runId) return "A helper and a step of a collaboration are run by what asked for them."
     const score = bestScore(s.record.cwd)
-    if (goal?.target && score && reached(goal.target, score.best, score.goal)) return `That is reached already: the best score is ${precise(score.best)}. Name a score that is still ahead.`
+    if (goal?.target && score && madeHere(score) !== undefined && reached(goal.target, madeHere(score)!, score.goal)) return `That is reached already: the best score is ${precise(madeHere(score)!)}. Name a score that is still ahead.`
     // A goal put in the place of one that is open is the same work under other words: when it began, the score it
     // began at and the rows there were then stay. Begun anew, a goal reworded 11 hours into a run read "open for
     // 12m", took a gain made two minutes after the rewording as the measure of all gains, and so said a plateau of
@@ -784,13 +905,13 @@ export class Keeper {
       const s = this.lab.session(r.id)
       if (!s || s.record.status === "working" || s.record.status === "waiting") continue
       const score = bestScore(s.record.cwd), rows = scoreRows(s.record.cwd)
-      if (saved.target && score && reached(saved.target, score.best, score.goal)) { try { this.lab.store.set(`kept:${r.id}`, null) } catch { /* left as it is */ } continue }
+      if (saved.target && score && madeHere(score) !== undefined && reached(saved.target, madeHere(score)!, score.goal)) { try { this.lab.store.set(`kept:${r.id}`, null) } catch { /* left as it is */ } continue }
       const k: Kept = {
         ...(saved.objective ? { objective: saved.objective, ...(saved.target ? { target: saved.target } : {}), ...(saved.known !== undefined ? { known: saved.known } : {}), ...(saved.byAgent ? { byAgent: true } : {}) } : {}),
         since: saved.since, until: saved.until, turns: saved.turns ?? KEEP_LIMITS.turns, limited: saved.turns !== undefined, asked: saved.asked,
         best: score?.best ?? saved.best, goal: score?.goal ?? saved.goal, still: saved.still ?? 0, ...(saved.crawl ? { crawl: true } : {}), ...(saved.noisy ? { noisy: true } : {}), ...(saved.opinion ? { opinion: true } : {}), ...(saved.hands ? { hands: true } : {}),
         failed: 0, idle: 0, cut: 0, rows, first: saved.first ?? saved.best, rows0: saved.rows0 ?? rows,
-        note: restartNote(this.checkpoint(s, saved.checkpoint)),
+        note: restartNote({ ...this.checkpoint(s, saved.checkpoint), ...cutBy(this.lab.store, r.id) }),
       }
       kept.set(r.id, k)
       this.ask(s, k)
@@ -887,7 +1008,7 @@ export class Keeper {
         if (better) k.idle = 0
         if (real) { k.still = 0; k.crawl = false; k.noisy = false; k.opinion = false; k.hands = false; k.doubted = false }
         else if (ours && added) { k.still++; if (better) { k.crawl = true; k.noisy = inNoise } }
-        if (k.target && reached(k.target, score.best, score.goal)) return this.stop(id, `the goal is reached: the best score is ${precise(score.best)}, and ${targetText(k.target, score.goal)} was asked for`, "completed")
+        if (k.target && madeHere(score) !== undefined && reached(k.target, madeHere(score)!, score.goal)) return this.stop(id, `the goal is reached: the best score is ${precise(madeHere(score)!)}, and ${targetText(k.target, score.goal)} was asked for`, "completed")
         // where the agent leads, a score that stands still ends nothing: it is a fact the agent reads (roguescientist goal),
         // and the person asked that no count of Rogue Scientist's ends the work (2026-12-07)
         if (!this.agentLeads && k.still >= KEEP_STALL) return this.stop(id, `the best score (${precise(score.best)}) ${stillWords(k)} in ${turnsText(k.still)} in a row`, "completed")

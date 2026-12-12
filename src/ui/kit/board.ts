@@ -728,6 +728,15 @@ export interface ScoreRow {
    * (the ShareChat run, 2026-12-10).
    */
   out?: { by: "file" | "judge" | "reference" | "measure"; why: string }
+  /**
+   * The row says it is a result from outside that is held here (`"origin": "outside"`; `source` is its "source"): a
+   * published solution, a file of someone else's, checked here like any result. It counts like every row, and the
+   * label says where it is from. A lead kept the published programs of a competition out of its work for a day,
+   * because Rogue Scientist had called them "not counted" (the Santa run, 2026-12-12): the person's word is that
+   * knowledge is knowledge, and only the label tells what came from outside from what was made here. A number that
+   * was only reported (`"origin": "reference"`) is something else: nothing of it is held, so it is no result here.
+   */
+  outside?: { source: string }
   /** What the number was called when the row was written: its own "name", or the one of the last row with a number before it. */
   of?: string
   /**
@@ -752,8 +761,10 @@ export interface ScoreRead {
   noise?: number
   /** Every attempt, in the order of the file: those that failed and those taken back among them. */
   rows: ScoreRow[]
-  /** The best of the attempts that count: the first with the best finite score, of those not taken back. */
+  /** The best of the attempts that count: the first with the best finite score, of those not taken back. A result from outside that is held here is one of them (ScoreRow.outside). */
   best?: ScoreRow
+  /** The best of the attempts that count and were made here: `best` itself, unless that one is a result from outside. */
+  own?: ScoreRow
   /**
    * What the best row says it breaks: a rule of the task about what a result may use (`"breaks": "the rule"` in the
    * row). Such a result is a result of the work and counts as the best of its measure; what it says is shown beside
@@ -860,6 +871,7 @@ export function readScore(rows: Iterable<{ n: number; row: Record<string, unknow
   }
   const judged = Map.groupBy(o.disproved ?? [], d => d.n)
   for (const t of tried) {
+    if (t.row.origin === "outside") t.outside = { source: wordsOf(t.row.source) }
     if (back.has(t.n)) t.out = { by: "file", why: back.get(t.n)! }
     else if (t.row.origin === "reference") t.out = { by: "reference", why: wordsOf(t.row.source) }
     else {
@@ -873,8 +885,11 @@ export function readScore(rows: Iterable<{ n: number; row: Record<string, unknow
     }
   }
   goal = o.goal ?? goal
-  let best: ScoreRow | undefined
-  if (goal) for (const t of tried) if (!t.out && Number.isFinite(t.score) && (!best || beats(t.score, best.score, goal))) best = t
+  let best: ScoreRow | undefined, own: ScoreRow | undefined
+  if (goal) for (const t of tried) if (!t.out && Number.isFinite(t.score)) {
+    if (!best || beats(t.score, best.score, goal)) best = t
+    if (!t.outside && (!own || beats(t.score, own.score, goal))) own = t
+  }
   // The noise of a measure: what the first row with a score said of it (the baseline's), and after that only what
   // a row with no score says anew. A later row with a score says the noise of its own score (noiseOf), which is
   // not the measure's: a checker wrote the paired noise of each attempt against the best before it into its row,
@@ -885,7 +900,7 @@ export function readScore(rows: Iterable<{ n: number; row: Record<string, unknow
   // rows written before any name was said are of the measure there is, and so is the noise they said
   const noise = column === "score" ? noises.get(measure ?? "") ?? noises.get("") : undefined
   const breaks = breaksOf(best?.row)
-  return { goal, baseline, name: column === "score" ? measure ?? name : name, ...(noise !== undefined ? { noise } : {}), ...(breaks ? { breaks } : {}), rows: tried, best, tried: tried.length, failed: tried.filter(t => !t.none && !Number.isFinite(t.score)).length, unscored: tried.filter(t => t.none).length, taken: new Set(back.keys()) }
+  return { goal, baseline, name: column === "score" ? measure ?? name : name, ...(noise !== undefined ? { noise } : {}), ...(breaks ? { breaks } : {}), rows: tried, best, ...(own ? { own } : {}), tried: tried.length, failed: tried.filter(t => !t.none && !Number.isFinite(t.score)).length, unscored: tried.filter(t => t.none).length, taken: new Set(back.keys()) }
 }
 /** What a row says its result breaks, a rule of the task about what a result may use: nothing where it says none. */
 export function breaksOf(row: Record<string, unknown> | undefined): string | undefined {
@@ -893,7 +908,9 @@ export function breaksOf(row: Record<string, unknown> | undefined): string | und
   return typeof said === "string" && said.trim() ? wordsOf(said) : undefined
 }
 /** Why a row does not count, in a few words. */
-export const outWords = (out: NonNullable<ScoreRow["out"]>) => (out.by === "measure" ? `measured another way, not counted: ${out.why}` : out.by === "reference" ? `from outside, not counted${out.why ? `: ${out.why}` : ""}` : out.by === "file" ? `taken back${out.why ? `: ${out.why}` : ""}` : `disproved: the judge printed ${out.why || "another number"}`)
+export const outWords = (out: NonNullable<ScoreRow["out"]>) => (out.by === "measure" ? `measured another way, not counted: ${out.why}` : out.by === "reference" ? `a number reported outside, not held here${out.why ? `: ${out.why}` : ""}` : out.by === "file" ? `taken back${out.why ? `: ${out.why}` : ""}` : `disproved: the judge printed ${out.why || "another number"}`)
+/** Where a row that counts is from, when it is a result from outside held here: the label beside it, in a few words. */
+export const outsideWords = (o: NonNullable<ScoreRow["outside"]>) => `from outside${o.source ? `: ${o.source}` : ""}`
 /** Whether one of the cached extremes still counts, even after its row leaves the visible history. */
 const outOf = (read: ScoreRead, disproved: Disproved[], e: Extreme) => {
   const row = e.row
@@ -1102,7 +1119,7 @@ export function attemptsOf(panel: Extract<Panel, { type: "score" }>, data: Sourc
   const picked = rows.slice(-most).reverse()
   if (top && !picked.includes(top)) picked.push(top)
   const scores = sameDecimals(preciseAll(picked.map(a => a.score)))
-  return picked.map((a, k) => { const note = a.row[column]; return { n: a.n, score: scores[k]!, note: [a.run, note === undefined ? "" : String(note).replace(/\s+/g, " ").trim(), a.out ? outWords(a.out) : ""].filter(Boolean).join(" · "), best: a === top } })
+  return picked.map((a, k) => { const note = a.row[column]; return { n: a.n, score: scores[k]!, note: [a.run, note === undefined ? "" : String(note).replace(/\s+/g, " ").trim(), a.out ? outWords(a.out) : a.outside ? outsideWords(a.outside) : ""].filter(Boolean).join(" · "), best: a === top } })
 }
 /**
  * The score of an experiment. Every figure is counted from the rows: the best value, how many values there are and
@@ -1160,14 +1177,23 @@ export function scoreView(panel: Extract<Panel, { type: "score" }>, data: Source
   }
   const beaten = best !== undefined && base !== undefined && beats(best, base, panel.goal)
   const [bestText, baseText, gainText] = sameDecimals([...preciseAll([best, base]), beaten ? precise(gain!) : ""])
-  const figures: Metric[] = [{ label: "best so far", value: best === undefined ? "no value yet" : bestText!, tone: best === undefined ? "faint" : beaten ? "good" : undefined }] // no small trend under it: the chart below is that trend, large
+  // The best is the best result held, wherever it is from: where that one came from outside the label says so, and
+  // the best made here stands beside it. Of a long file only the rows held say where a row is from.
+  const rowOf = (b: ScoreBest | undefined) => (b ? reads[b.run]?.rows.find(a => a.n === b.n) : undefined)
+  const bestOutside = !!rowOf(count.best)?.outside || count.best?.row.origin === "outside"
+  const made = reads.flatMap(read => (read.own ? [read.own.score] : [])).reduce<number | undefined>((b, v) => (b === undefined || beats(v, b, panel.goal) ? v : b), undefined)
+  const figures: Metric[] = [{ label: bestOutside ? "best so far, from outside" : "best so far", value: best === undefined ? "no value yet" : bestText!, tone: best === undefined ? "faint" : beaten ? "good" : undefined }] // no small trend under it: the chart below is that trend, large
   if (base !== undefined) {
     figures.push({ label: "baseline", value: baseText! })
     figures.push({ label: beaten && base !== 0 ? `gain (${shortAll([(gain! / Math.abs(base)) * 100], 3)[0]} %)` : "gain", value: beaten ? gainText! : "none yet", tone: beaten ? "good" : "faint" })
   }
-  // what was brought in from outside stands beside the work, as the number to compare it with: never as its best
+  if (bestOutside && made !== undefined) figures.push({ label: cut ? "made here (latest rows)" : "made here", value: precise(made) })
+  // a result from outside that is held and is not the best stands beside the best, with its label
+  const brought = bestOutside ? [] : reads.flatMap(read => read.rows.filter(a => a.outside && !a.out && Number.isFinite(a.score)))
+  if (brought.length) figures.push({ label: cut ? "from outside (latest rows)" : "from outside", value: precise(brought.reduce((b, a) => (beats(a.score, b.score, panel.goal) ? a : b)).score) })
+  // a number that was only reported outside is no result held here: it stands beside the work, as a number to compare with
   const references = reads.flatMap(read => read.rows.filter(a => a.out?.by === "reference" && Number.isFinite(a.score)))
-  if (references.length) figures.push({ label: cut ? "from outside (latest rows)" : "from outside", value: precise(references.reduce((b, a) => (beats(a.score, b.score, panel.goal) ? a : b)).score) })
+  if (references.length) figures.push({ label: cut ? "reported outside (latest rows)" : "reported outside", value: precise(references.reduce((b, a) => (beats(a.score, b.score, panel.goal) ? a : b)).score) })
   figures.push({ label: "tried", value: precise(tried) })
   // an attempt that wrote NaN or an infinity was made, and failed: it is counted, and said
   if (failed) figures.push({ label: "failed", value: precise(failed), tone: "warn" })
@@ -1498,6 +1524,20 @@ export type BriefShown = "part" | "whole" | "shut"
  * the brief to take less room (2026-12-12).
  */
 export const briefShare = (height: number) => Math.max(6, Math.floor(height / 3))
+/**
+ * The rows the brief takes where Compute stands beside the Board, at the same height: as many as Compute, so the
+ * two end on one line, and never more than its share. A third of the Board was seventeen rows of brief in a window
+ * of 57: the person wanted it much lower, about as tall as Compute (2026-12-12).
+ *
+ * `board` and `compute` are the tiles of the two panes, and `body` the rows the Board has under its own title row.
+ * Nothing is said where no Compute stands level with the Board, or the Board is shown at another size than its
+ * tile (zoomed): the brief then has its share.
+ */
+export function briefBeside(board: { y: number; h: number } | undefined, body: number, compute: { y: number; h: number } | undefined): number | undefined {
+  if (!board || !compute || board.y !== compute.y || body > board.h) return undefined
+  const rows = compute.h - (board.h - body)
+  return rows >= 6 ? Math.min(rows, briefShare(body)) : undefined
+}
 /**
  * What a press on the brief shows next. One that is `cut` (longer than its share) opens whole first; `fold` is
  * whether it may be shut to two rows, which it may beside a list of attempts.

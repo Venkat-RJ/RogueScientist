@@ -10,6 +10,7 @@ import { BOLD, clamp, crop, fitParts, fuzzy, listKeys, pad, SearchField, windowS
 import { themeByName } from "../theme"
 import { wrapLine } from "../request-text"
 import { fit, Frame, Row, type OverlayProps } from "./frame"
+import { ACCOUNTS, accountSaid, connectAccount, useAccounts } from "../accounts"
 
 /** `verb`: what Enter does on this row, for the footer. */
 type Line = { head: string } | { label: string; value: string; tone?: "text" | "good" | "warn" | "error" | "muted" | "faint"; help?: string; enter?: () => void; verb?: string; cycle?: (delta: number) => void }
@@ -45,7 +46,7 @@ export const roleSaid = (name: string, role: ResearchRole) => (role === "both" ?
 const choiceHelp = <K extends string>(current: K, all: Record<K, string>) => `${current}: ${all[current]}. Other choices: ${(Object.keys(all) as K[]).filter(k => k !== current).map(k => `${k} (${all[k]})`).join("; ")}.`
 
 /** Settings as one scrolling list. Every change is written to the config file immediately. */
-export function Settings({ W, H }: OverlayProps) {
+export function Settings({ W, H, props }: OverlayProps) {
   const app = useApp()
   const c = useTheme()
   useTopic("config"); useTopic("providers"); useTopic("discovery")
@@ -57,7 +58,9 @@ export function Settings({ W, H }: OverlayProps) {
   const [picking, setPicking] = useState<string | undefined>()
   const [query, setQuery] = useState("")
   const [back, setBack] = useState(0) // the row the list of models was opened from
-  const [goTo, setGoTo] = useState<string | undefined>() // the row to put the cursor on once it exists (an endpoint that was just added)
+  // the row to put the cursor on once it exists: an endpoint that was just added, or the row the settings were opened for
+  const [goTo, setGoTo] = useState<string | undefined>(typeof props?.goTo === "string" ? props.goTo : undefined)
+  const accounts = useAccounts(app)
   const cycleOf = <T,>(list: T[], current: T, delta: number) => list[(Math.max(0, list.indexOf(current)) + delta + list.length) % list.length] as T
   /** The next of the four things an agent does in research. What it does without a word of the person's is not written: the file then says only what was changed. */
   const setRole = (p: { id: string }, delta: number) => app.configure(raw => {
@@ -181,6 +184,19 @@ export function Settings({ W, H }: OverlayProps) {
         help: `${roleSaid(p.name, role)} ← → changes that. Enter opens its models: each can be set apart. One that leads a run is not asked about that run. Config file: research_roles, model_roles, think_models.`,
         enter: () => { setBack(index); setPicking(p.id); setQuery(""); setIndex(0) },
         cycle: d => setRole(p, d) })
+    }
+
+    // The accounts a run goes out through besides the agents': Kaggle and Hugging Face, for jobs and for files that
+    // are sent. Connected here, where the person looks for what is set once.
+    if (app.compute) {
+      lines.push({ head: "Accounts for research" })
+      for (const { id, name } of ACCOUNTS) {
+        const a = accounts[id], on = a?.state === "connected"
+        lines.push({ label: name, value: accountSaid(a), tone: !a || a.state === "checking" ? "faint" : on ? "good" : "warn", verb: on ? "sign in again" : "connect",
+          help: id === "kaggle" ? "Kaggle runs jobs on its free machines and takes the files of a competition. Nothing is sent to a competition until you send it from the Inbox. Enter opens the sign-in in a pane."
+            : "Hugging Face runs jobs on its credit and holds models and datasets. Nothing is published until you publish it from the Inbox. Enter opens the sign-in in a pane.",
+          enter: a?.state === "unavailable" ? undefined : () => { app.close(); connectAccount(app, id) } })
+      }
     }
 
     lines.push({ head: "Earlier conversations from other tools (read-only)" })

@@ -28,22 +28,6 @@ export function closePane(app: App, paneId?: string) {
   if (busy) app.toast(`Pane closed · the agent keeps working · ${chordLabel(app.keys.sessions)} to reopen it`)
 }
 
-/**
- * Which view the library opens on, asked by a command before the pane is there and read once as it opens. The way
- * to a request that waits for the person was the word "Research" in the top bar or the command "Browse Kaggle and
- * Hugging Face", then "Review requests": no command was found by "submission" or "request" (the ShareChat run,
- * 2026-12-11).
- */
-export const researchOpens: { on?: "requests" } = {}
-export function openResearch(app: App, on?: "requests") {
-  const ws = app.workspace
-  const existing = ws.allPanes(ws.tab).find(p => p.content.type === "research")
-  // asked for the requests, a library that is open on something else is opened anew on them
-  if (existing && on) ws.closePane(existing.id)
-  if (existing && !on) ws.focus(existing.id)
-  else { researchOpens.on = on; app.did(ws.openReadable({ type: "research" }, { w: 64, h: 16 })) }
-}
-
 export function openCompute(app: App) {
   const ws = app.workspace
   const existing = ws.allPanes(ws.tab).find(pane => pane.content.type === "compute")
@@ -63,8 +47,19 @@ export function leadHere(app: App): string | undefined {
   if (ws.spaceOf(ws.tab) !== "laboratory") return undefined
   const shown = ws.focused?.content
   if (shown?.type === "analytics" || shown?.type === "prior") return shown.sessionId
-  const ids = ws.allPanes(ws.tab).flatMap(p => (p.content.type === "session" || p.content.type === "board" || p.content.type === "others" || p.content.type === "ideas" ? [p.content.sessionId] : []))
+  const ids = ws.allPanes(ws.tab).flatMap(p => (p.content.type === "session" || p.content.type === "board" || p.content.type === "others" || p.content.type === "ideas" || p.content.type === "spent" ? [p.content.sessionId] : []))
   return ids.find(id => { const r = app.lab.session(id)?.record; return !!r && !r.parentId && !r.runId })
+}
+
+/** The Spent pane of the conversation that leads here: the one that is open, or a new one under the sub agents, where they are on the screen. */
+export function openSpent(app: App) {
+  const ws = app.workspace, sessionId = leadHere(app)
+  if (!sessionId) return
+  const existing = ws.allPanes(ws.tab).find(p => p.content.type === "spent" && p.content.sessionId === sessionId)
+  if (existing) { ws.focus(existing.id); return }
+  const under = ws.allPanes(ws.tab).find(p => p.content.type === "others" && p.content.sessionId === sessionId)
+  if (under) { ws.attach("down", { type: "spent", sessionId }, under.id, undefined, 0.85); return }
+  app.did(ws.openReadable({ type: "spent", sessionId }, { w: 70, h: 9 }))
 }
 
 /** The Ideas pane of the conversation that leads here: the one that is open, or a new one where it fits. */
@@ -73,9 +68,9 @@ export function openIdeas(app: App) {
   if (!sessionId) return
   const existing = ws.allPanes(ws.tab).find(p => p.content.type === "ideas" && p.content.sessionId === sessionId)
   if (existing) { ws.focus(existing.id); return }
-  // under the sub agents where they are on the screen, as it is opened by itself (src/boot.ts)
-  const others = ws.allPanes(ws.tab).find(p => p.content.type === "others" && p.content.sessionId === sessionId)
-  if (others) { ws.attach("down", { type: "ideas", sessionId }, others.id, [others.id]); return }
+  // under the Board where it is on the screen, as it is opened by itself (src/boot.ts)
+  const board = ws.allPanes(ws.tab).find(p => p.content.type === "board" && p.content.sessionId === sessionId)
+  if (board) { ws.attach("down", { type: "ideas", sessionId }, board.id, undefined, 0.85); return }
   app.did(ws.openReadable({ type: "ideas", sessionId }, { w: 44, h: 10 }))
 }
 
@@ -269,10 +264,11 @@ export function buildActions(app: App): Action[] {
     { id: "activity", group: "Pane", title: "Open collaboration activity pane", run: () => { app.did(ws.split("right", { type: "activity" })) } },
     { id: "agents", group: "Pane", title: "Open the Agents pane", keys: `${L} p o`, detail: "Every agent at work as one tree: conversations, their helpers, subagents and background jobs, for how long and at what cost", run: openAgents },
     { id: "colab-setup", group: "Setup", title: "Set up Google Colab", when: !!app.compute, run: () => openColabSetup(app) },
-    { id: "research-library", group: "Laboratory", title: "Browse Kaggle and Hugging Face", when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", run: () => openResearch(app) },
-    { id: "research-requests", group: "Laboratory", title: "Review submission and publication requests", when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", run: () => openResearch(app, "requests") },
+    // found by "submission", "request" and "send": a file an agent made ready to go out waits in the Inbox, under "Needs you"
+    { id: "research-requests", group: "Laboratory", title: "Review submission and publication requests", when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", detail: "A file to send out waits in the Inbox, under Needs you", run: () => app.open("inbox") },
     { id: "analytics", group: "Laboratory", title: "Open the Analytics page", when: !!app.compute && !!leadHere(app), detail: "The research paths in lines of work: where the attempts went and what came of them", run: () => openAnalytics(app) },
     { id: "prior-work", group: "Laboratory", title: "Open the Prior work page", when: !!app.compute && !!leadHere(app), detail: "What was searched, read and noted of published work, and how the survey before the first research paths stands", run: () => openPrior(app) },
+    { id: "spent", group: "Laboratory", title: "Open the Spent pane", when: !!app.compute && !!leadHere(app), detail: "What this research has used so far: time, tokens, compute and money", run: () => openSpent(app) },
     { id: "ideas", group: "Laboratory", title: "Open the Ideas pane", when: !!app.compute && !!leadHere(app), detail: "What was thought of in this research and is neither tried nor set aside yet", run: () => openIdeas(app) },
     { id: "compute", group: "Pane", title: "Open the Compute pane", keys: `${L} p c`, when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", detail: "Discover resources, manage runtimes, and inspect experiment jobs", run: () => openCompute(app) },
 

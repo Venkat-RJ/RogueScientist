@@ -26,7 +26,7 @@ export function linePaths(store: Store, leadId: string, read: ScoreRead | undefi
     rows.set(path, (rows.get(path) ?? 0) + 1)
     // a row that was taken back, or is a result from outside, is an attempt with no score of the line's own
     const list = tries.get(path) ?? []
-    list.push(!row.out && !row.none && Number.isFinite(row.score) ? { n, score: row.score } : { n })
+    list.push(!row.out && !row.outside && !row.none && Number.isFinite(row.score) ? { n, score: row.score } : { n })
     tries.set(path, list)
   }
   return sharesOf(store, leadId).map(x => {

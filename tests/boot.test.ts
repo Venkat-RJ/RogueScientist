@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
+import { KNOWN_OF_THE_LEAD } from "../src/collab/drawbacks"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { boot, judgeHint } from "../src/boot"
@@ -224,10 +225,13 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     // In Laboratory mode: what can be drawn, where the agent can look at what was drawn for it, and after that how work that is followed is shown
     expect(told).toContain(BLOCKS_HINT); expect(told).toContain("whenever you want to check that a chart shows what you mean it to.\n\n" + LAB_HINT); expect(told).toContain('"type":"plot"'); expect(told).toContain("never invent a figure")
     expect(told).toContain('"type":"brief"'); expect(told).toContain("never call it a leaderboard score"); expect(told).toContain("Do not change the program that judges the work")
+    // and what is known of models at research, as a fact about itself and with nothing of what to try
+    expect(told).toContain(KNOWN_OF_THE_LEAD); expect(KNOWN_OF_THE_LEAD).toContain("countering it is yours"); expect(KNOWN_OF_THE_LEAD).not.toMatch(/\byou (?:should|must|have to)\b|\u2014/i)
     // In General mode: the forms a reply can hold, and nothing of boards, score files or briefs
     const general = core.lab.createSession({ target: { provider: "sim" }, cwd })
     const plainly = core.lab.instructionsFor!(general)!
     expect(plainly).toEndWith(REPLY_HINT); expect(plainly).toContain('"type":"table"'); expect(plainly).toContain("never invent a figure")
+    expect(plainly).not.toContain("Known of models at research"); expect(core.lab.instructionsFor!(helper) ?? "").not.toContain("Known of models at research")
     expect(plainly).not.toContain('"type":"board"'); expect(plainly).not.toContain("roguescientist-score.jsonl"); expect(plainly).not.toContain('"type":"brief"')
     // a helper works in the mode of the conversation that asked for it
     expect(core.lab.spaceOf(helper)).toBe("laboratory"); expect(core.lab.spaceOf(general)).toBe("general")
@@ -474,3 +478,49 @@ describe("where the rows of the score file came from", () => {
   }, 30_000)
 })
 
+
+describe("the pace of the best, looked at while a goal is kept", () => {
+  test("a best that is slow is said to the one that leads once, and forgotten when the pace is back", async () => {
+    // A live run (a competition, 2026-12-12) gained in 180 steps what it had gained in a tenth of the time before, and
+    // nothing was said in fourteen hours: every hundredth of the way began the count of a standstill anew.
+    const names = ["ROGUESCIENTIST_IDLE_LOOK_MS", "ROGUESCIENTIST_AGAIN_MINUTES", "ROGUESCIENTIST_START_MINDS", "ROGUESCIENTIST_SURVEY"] as const
+    const was = names.map(n => process.env[n])
+    // a look every 50 ms, and a research path that has 1.2 seconds: the round the pace is read by
+    Object.assign(process.env, { ROGUESCIENTIST_IDLE_LOOK_MS: "50", ROGUESCIENTIST_AGAIN_MINUTES: "0.02", ROGUESCIENTIST_START_MINDS: "off", ROGUESCIENTIST_SURVEY: "off" })
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    const { kept } = await import("../src/board/keep")
+    let id = ""
+    try {
+      await core.lab.refreshProviders()
+      id = core.lab.createSession({ target: { provider: "sim" }, cwd, space: "laboratory" }).record.id
+      const told = () => core.lab.session(id)!.items.flatMap(i => (i.kind === "user" && i.text.startsWith("The best score") ? [i.text] : []))
+      const said = () => core.store.get<{ slow?: number; ms?: number }>(`stood:said:${id}`, {})
+      const file = join(cwd, "roguescientist-score.jsonl"), row = (score: number) => appendFileSync(file, JSON.stringify({ score, time: Date.now() }) + "\n")
+      const since = Date.now()
+      writeFileSync(file, JSON.stringify({ score: 1000, goal: "min", time: since }) + "\n")
+      // a goal is kept, with 100 known of others: the way a gain is measured by
+      kept.set(id, { since, until: 8_640_000_000_000_000, asked: 0, still: 0, known: 100 } as never)
+      await Bun.sleep(60); row(300)
+      // one point at a time from there: each a new best, each a hundredth of nothing
+      let best = 300
+      const crawl = setInterval(() => row(--best), 90)
+      try {
+        await until(() => told().length > 0, 8000)
+        expect(told()[0]).toMatch(/^The best score has been slow for \d+s of work: it was 300 at \d\d:\d\d and is \d+ now, \d+ in \d+ steps, after \d+ attempts\. That is [\d,.]+ an hour: at that pace the way to the best result known of others, 100, takes [\dhms ]+, and the goal has been worked on for \d+s\. In the \d+s of work before that it gained 700 in 1 step\. 1 of the \d+ steps of both stretches made half of what was gained in them: a step of 700, written at \d\d:\d\d, \d+s ago, by the one that leads\./)
+        expect(told()[0]).not.toMatch(/[\u2013\u2014]/)
+        await until(() => said().slow !== undefined && said().ms !== undefined, 2000)
+        // it goes on gaining a little: the same standstill, not said again before it is twice as long
+        await Bun.sleep(700)
+        expect(told()).toHaveLength(1)
+      } finally { clearInterval(crawl) }
+      // a step that brings the whole stretch back to the pace: once a path's time has passed with it, nothing is kept of the standstill
+      row(110)
+      await until(() => said().slow === undefined && said().ms === undefined, 6000)
+      expect(told()).toHaveLength(1)
+    } finally {
+      kept.delete(id)
+      names.forEach((n, i) => { if (was[i] === undefined) delete process.env[n]; else process.env[n] = was[i] })
+      await core.shutdown(); core.store.close()
+    }
+  }, 30_000)
+})

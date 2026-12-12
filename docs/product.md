@@ -211,8 +211,8 @@ faster time to a score. [Run accounting](known-issues.md#research-with-several-m
 ## Not there yet
 
 See [known-issues.md](known-issues.md). In short: the score reached is
-behind published results; results imported from outside count like results
-that were found; restarting Rogue Scientist ends the paths at work; nothing draws
+behind published results; a result from outside is told from one made here
+only where its row says so; restarting Rogue Scientist ends the paths at work; nothing draws
 which idea grew from which.
 
 ## Words

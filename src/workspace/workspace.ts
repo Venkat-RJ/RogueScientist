@@ -8,7 +8,7 @@ import { uid } from "../core/types"
 import { StoreError, type Store } from "../store/db"
 import { tooShort } from "../board/seen"
 import {
-  activateInStack, cramped, equalize, evenOut, findPane, firstPane, isRecord, leaf, MIN_H, neighbor, panesOf, place, readFloating, readNode, removePane, resizeToward, setRatio, shareBefore, shownPanes, splitPane, swapPanes, updatePane,
+  activateInStack, cramped, equalize, evenOut, weighOut, findPane, firstPane, isRecord, leaf, MIN_H, neighbor, panesOf, place, readFloating, readNode, removePane, resizeToward, setRatio, shareBefore, shownPanes, splitPane, swapPanes, updatePane,
   type Dir, type Floating, type Node, type Pane, type PaneContent, type Rect,
 } from "./layout"
 
@@ -500,6 +500,19 @@ export class Workspace {
   }
   setRatio(splitId: string, ratio: number) { this.editTab(this.tab.id, t => ({ ...t, root: t.root ? setRatio(t.root, splitId, ratio) : t.root })) }
   equalize() { this.editTab(this.tab.id, t => ({ ...t, root: t.root ? equalize(t.root) : t.root })) }
+  /**
+   * Share the room of a group of neighbouring panes by weight, in whichever tab holds them (weighOut). Says whether
+   * the panes formed a group that could be shared out: with another pane among them nothing changes.
+   */
+  weigh(weights: Record<string, number>): boolean {
+    const ids = Object.keys(weights)
+    const tab = this.state.tabs.find(t => ids.every(id => this.pane(id, t)))
+    if (!tab?.root) return false
+    const root = weighOut(tab.root, weights)
+    if (root === tab.root) return false
+    this.editTab(tab.id, t => ({ ...t, root }))
+    return true
+  }
   /** Swap the focused pane with its neighbour in a direction; focus follows the pane. */
   movePane(dir: Dir) {
     const tab = this.tab

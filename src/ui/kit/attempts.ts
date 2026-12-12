@@ -37,8 +37,10 @@ export interface Attempt {
   why?: string
   /** It came with a note and no score: tried, and not failed. */
   none?: true
-  /** It is a result from outside (`"origin": "reference"`): shown beside the work with its number, never counted. */
+  /** It is a result from outside that is held here (`"origin": "outside"`): it counts like every attempt, and the row says where it is from. */
   outside?: boolean
+  /** It is a number that was only reported outside (`"origin": "reference"`): shown beside the work, and no result held here. */
+  reported?: boolean
   /** The research path the row says wrote it (`"path"`). */
   path?: string
   /** In a list it stands for this many rows in a row, all with its name and none of them a new best; `since` is the first of them. */
@@ -111,7 +113,7 @@ export function attemptsOf(data: SourceData, shown?: Extract<Panel, { type: "sco
       const top = !!count.best && count.best.run === run && count.best.n === a.n
       const path = typeof a.row.path === "string" && a.row.path.trim() ? a.row.path.trim() : undefined
       const base = { n: a.n, at, top, name: name || `row ${a.n}`, detail, ...(path ? { path } : {}) }
-      if (a.out) { list.push({ ...base, kind: "out", score: Number.isFinite(a.score) ? a.score : undefined, why: outWords(a.out), ...(a.out.by === "reference" ? { outside: true } : {}) }); continue }
+      if (a.out) { list.push({ ...base, kind: "out", score: Number.isFinite(a.score) ? a.score : undefined, why: outWords(a.out), ...(a.out.by === "reference" ? { reported: true } : {}) }); continue }
       if (!Number.isFinite(a.score)) { list.push({ ...base, kind: "failed", ...(a.none ? { none: true as const } : {}) }); continue }
       // a best by no more than the noise of the measure is listed as an attempt that gained nothing, and says so
       const within = steps.near.has(a.n)
@@ -120,7 +122,7 @@ export function attemptsOf(data: SourceData, shown?: Extract<Panel, { type: "sco
       const gain = kind === "best" && mark !== undefined ? Math.abs(mark - a.score) : undefined
       if (kind === "best") { if (mark !== undefined) improved++; mark = a.score }
       if (kind === "best" || within) best = a.score
-      list.push({ ...base, kind, score: a.score, gain, ...(within ? { within: true as const } : {}) })
+      list.push({ ...base, kind, score: a.score, gain, ...(within ? { within: true as const } : {}), ...(a.outside ? { outside: true } : {}) })
     }
   })
   if (!list.length) return undefined
@@ -209,13 +211,15 @@ export function standing(a: Attempts, goal?: string): { best: string; rest: stri
   const first = a.cut ? undefined : a.list.find(x => x.kind === "best" && x.gain === undefined)?.score
   const moved = first === undefined || first === a.best || first === 0 ? undefined : Math.abs(first - a.best) / Math.abs(first) * 100
   const from = moved === undefined ? "" : `${a.goal === "min" ? "down" : "up"} ${moved >= 10 ? moved.toFixed(1) : Number(moved.toPrecision(2))}% from ${said(first!, a.digits)}`
-  return { best: said(a.best, a.digits), rest: [goal ?? "", from, ...counts].filter(Boolean).join(" · ") }
+  // the best is the best result held, wherever it is from: where it came from outside, the line says so first
+  const outside = a.list.find(x => x.top)?.outside ? "from outside" : ""
+  return { best: said(a.best, a.digits), rest: [outside, goal ?? "", from, ...counts].filter(Boolean).join(" · ") }
 }
 
 /** One line for how the experiment stands: the best, and what was tried. */
 export function attemptsLine(a: Attempts): string {
   const n = (k: number, one: string, many = one) => `${k.toLocaleString("en-US")} ${k === 1 ? one : many}`
-  return [a.best === undefined ? "no score that counts yet" : `best ${scoreText(a.best, a.digits)}`, n(a.tried, "tried"), a.improved ? n(a.improved, "improved") : "", a.failed ? n(a.failed, "failed") : "", a.unscored ? n(a.unscored, "with no score") : ""].filter(Boolean).join(" · ")
+  return [a.best === undefined ? "no score that counts yet" : `best ${scoreText(a.best, a.digits)}${a.list.find(x => x.top)?.outside ? " from outside" : ""}`, n(a.tried, "tried"), a.improved ? n(a.improved, "improved") : "", a.failed ? n(a.failed, "failed") : "", a.unscored ? n(a.unscored, "with no score") : ""].filter(Boolean).join(" · ")
 }
 
 /** The part of the conversation an attempt was made in: the turn that was running when its row was written. */

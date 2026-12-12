@@ -490,7 +490,7 @@ function ClassificationCard({ result, width }: { result: Classification; width: 
  * the frames of the middle column in the other areas too): a framed card takes one column more than a card with a
  * bar, so the Board is laid out one column narrower.
  */
-export function BoardPane({ sessionId, width, height }: { sessionId: string; width: number; height: number }) {
+export function BoardPane({ sessionId, width, height, briefRows }: { sessionId: string; width: number; height: number; /** the rows the brief takes, where Compute stands beside the Board (kit/board.ts, briefBeside) */ briefRows?: number }) {
   const c = useTheme()
   const framed = width >= FRAME_MIN_W
   // The cards the person closed, by their headings (the person, 2026-12-09: the mark that closes belongs on each card
@@ -501,14 +501,15 @@ export function BoardPane({ sessionId, width, height }: { sessionId: string; wid
   const n = framed ? closed.size : 0
   return <FramedCards.Provider value={framed}><CardClose.Provider value={closing}>
     <box flexGrow={1} minHeight={0}>
-      <BoardBody sessionId={sessionId} width={framed ? width - 1 : width} height={height - (n ? 1 : 0)} />
+      <BoardBody sessionId={sessionId} width={framed ? width - 1 : width} height={height - (n ? 1 : 0)} briefRows={briefRows} />
       {n ? <box height={1} flexShrink={0} paddingLeft={1} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); setClosed(new Set()) } }}>
         <text wrapMode="none" selectable={false} fg={c.muted}>{fit(`▸ ${n === 1 ? "1 card is closed" : `${n} cards are closed`} · a click here shows ${n === 1 ? "it" : "them"} again`, width - 2)}</text>
       </box> : null}
     </box>
   </CardClose.Provider></FramedCards.Provider>
 }
-function BoardBody({ sessionId, width, height }: { sessionId: string; width: number; height: number }) {
+function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string; width: number; height: number; briefRows?: number }) {
+  const briefHas = briefRows ?? briefShare(height)
   const app = useApp()
   const c = useTheme()
   const active = useActive()
@@ -590,7 +591,7 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   // can be shut to two rows, and one cut at its share of the pane opens whole
   const beside = !!(lead && tried), briefShut = beside && list.brief === "shut"
   const briefAlone = !board || !feed
-  const briefCut = !briefAlone && !briefShut && briefTall > briefShare(height) - 2
+  const briefCut = !briefAlone && !briefShut && briefTall > briefHas - 2
   const pressBrief = () => setList(l => ({ ...l, brief: briefNext(l.brief, briefCut, beside) }))
   const openAttempt = (n: number) => {
     setList(l => { const open = new Set(l.open); if (open.has(n)) open.delete(n); else open.add(n); return { ...l, at: n, open } })
@@ -678,7 +679,7 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   // folded, with a click or B, by someone who wants the room for the list.
   // Over charts it has a third of the pane (briefShare): one longer than that is cut there, says so at its right,
   // and a click or B opens it whole.
-  const briefRoom = briefAlone || list.brief === "whole" ? undefined : briefShare(height) - 2
+  const briefRoom = briefAlone || list.brief === "whole" ? undefined : briefHas - 2
   const briefSays = briefed ? (briefed.brief.stopped ? `Stopped: ${briefed.brief.stopped}` : briefed.brief.problem) : ""
   // The goal the person set (/goal) is the first thing of the brief: what is to be reached, until when, and what
   // Rogue Scientist did about it last. It is said here and not in the chat.
@@ -808,10 +809,10 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   const chartRows = charts ? plotHeightFor(board, data, room, width, ask, height < SHORT_PANE) : SMALL_PICTURE
   // The brief stays where it is: at the top of the Board, above what scrolls. With no goal it was drawn under the
   // attempts or at the very end, and scrolled away with them (the person wanted the brief to stay in the top right
-  // corner, 2026-12-07). It takes a third of the pane, so the score under it is never pushed out; opened whole by
-  // the person, as much as the pane has.
+  // corner, 2026-12-07). It takes as many rows as Compute beside it, and a third of the pane at most, so the score
+  // under it is never pushed out; opened whole by the person, as much as the pane has.
   return <box flexGrow={1} minHeight={0}>
-    {briefCard ? <box flexShrink={0} maxHeight={list.brief === "whole" ? height : briefShare(height)} overflow="hidden">{briefCard}</box> : null}
+    {briefCard ? <box flexShrink={0} maxHeight={list.brief === "whole" ? height : briefHas} overflow="hidden">{briefCard}</box> : null}
     <scrollbox ref={scroll} focused={active} flexGrow={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
       {lead && tried ? <PanelView panel={lead} data={data(lead.source)} width={width} plotHeight={leadRows} now={now} ask={ask} stands={standing(tried, goalSays)} onAttempt={showAttempt} /> : null}
       {lead && tried ? <AttemptsCard attempts={tried} order={order} most={most} all={list.all} turns={attemptTurns(items, tried.list)} outcomes={turnOutcomes} width={width} selected={active ? list.at : undefined} open={list.open}

@@ -7,11 +7,12 @@ import { parseGoal, reached, targetText, goalArg } from "../src/board/keep"
 import { chooseMachine } from "../src/compute/choose"
 import { agentMark } from "../src/ui/kit/marks"
 import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince } from "../src/compute/now"
-import { KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalStands, gainSaid, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
+import { cutBy, KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalStands, gainSaid, madeHere, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
 import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
 import { FEED_LIMITS } from "../src/board/feed"
 import { SCORE_FILE } from "../src/ui/kit/board"
 import { tempDir, until } from "./helpers"
+import { Store } from "../src/store/db"
 
 const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK", "ROGUESCIENTIST_KEEP_WAIT_MS"]
 const before = Object.fromEntries(NAMES.map(n => [n, process.env[n]]))
@@ -28,6 +29,26 @@ describe("keeping an agent working", () => {
     // however long the person says: no time and no number of turns is too much to ask for
     expect(parseKeep("25h")).toEqual({ minutes: 1500, turns: KEEP_LIMITS.turns })
     expect(parseKeep("2h 9999 turns")).toEqual({ minutes: 120, turns: 9999 })
+  })
+  test("a result from outside that is held is the best, and a score to stop at is reached by one that was made here", () => {
+    const dir = tempDir("roguescientist-keep-")
+    writeFileSync(join(dir, SCORE_FILE), '{"score":30,"goal":"min"}\n{"score":20,"origin":"outside","source":"a public file","note":"replayed here"}\n')
+    const s = bestScore(dir)!
+    expect(s).toMatchObject({ best: 20, outside: true, own: 30 }); expect(madeHere(s)).toBe(30)
+    // a goal of "below 25" is not reached by the file that was brought in
+    expect(reached({ value: 25, way: "min", strict: true }, madeHere(s)!, s.goal)).toBe(false)
+    // a number that was only reported is no result here at all
+    appendFileSync(join(dir, SCORE_FILE), '{"score":15,"origin":"reference","source":"a leaderboard"}\n')
+    expect(bestScore(dir)).toMatchObject({ best: 20, outside: true })
+    // what was made from the file is the best like any other, and reaches the goal
+    appendFileSync(join(dir, SCORE_FILE), '{"score":19,"note":"made from the public file"}\n')
+    const t = bestScore(dir)!
+    expect(t.best).toBe(19); expect(t.outside).toBeUndefined(); expect(madeHere(t)).toBe(19)
+    expect(reached({ value: 25, way: "min", strict: true }, madeHere(t)!, t.goal)).toBe(true)
+    // only a result from outside in the file: nothing was made here yet
+    const only = tempDir("roguescientist-keep-")
+    writeFileSync(join(only, SCORE_FILE), '{"score":20,"goal":"min","origin":"outside","source":"a public file"}\n')
+    expect(madeHere(bestScore(only)!)).toBeUndefined()
   })
   test("the best score of a directory, from its score file", () => {
     const dir = tempDir("roguescientist-keep-")
@@ -683,6 +704,40 @@ describe("a goal taken up again after Rogue Scientist was closed", () => {
     expect(restartNote()).toBe(cut); expect(restartNote({ plan: [], jobs: [] })).toBe(cut)
     expect(restartNote({ plan: ["tilted bands", "merge the best of each puzzle"], jobs: ["job-0123456789abcdef (running)", "job-fedcba9876543210 (completed)"] })).toBe(
       `${cut} Jobs of this work that had not ended when Rogue Scientist closed, and how each stands now: job-0123456789abcdef (running), job-fedcba9876543210 (completed). Look at each (roguescientist compute status ID) before you start one like it again. What your brief said was running or next: tilted bands · merge the best of each puzzle.`)
+  })
+  test("it is told which of the agents it had asked for ended with the closing, and whether its own turn did", () => {
+    // a live run (2026-12-12): the one that led waited for four paths at the closing. It was told that its turn had ended with it, and nothing of the paths
+    const was = "Rogue Scientist was closed while this turn was running. The agent process ended with it; send a message to continue."
+    const kept = "Rogue Scientist was closed while this turn was running. The agent is kept at work here, so it goes on by itself when Rogue Scientist is open again."
+    const dir = tempDir(), store = new Store(join(dir, "roguescientist.db"))
+    const session = (id: string, at: number, more: object = {}) => store.saveSession({ id, title: id, provider: "sim", cwd: dir, origin: "roguescientist", status: "idle", createdAt: at, updatedAt: at, ...more } as any)
+    const put = (id: string, items: Array<[kind: string, ts: number, text: string]>) => store.saveItems(id, items.map(([kind, ts, text], i) => ({ seq: store.nextSeq(id) + i, item: { kind, id: `${id}-${ts}-${i}`, ts, text, ...(kind === "notice" ? { level: "warn" } : kind === "user" ? { source: "collab" } : {}) } as any })))
+    session("lead", 1)
+    put("lead", [["user", 100, "go on"], ["assistant", 200, "Four paths are at work."]])
+    // two paths were working at the closing, one had answered before it, and one is the path of another conversation
+    session("p2", 20, { parentId: "lead", title: "↳ basis-swap · the task of the second" }); put("p2", [["assistant", 250, "at work"], ["notice", 300, was]])
+    session("p1", 10, { parentId: "lead", title: "↳ window-rewrite · the task of the first" }); put("p1", [["notice", 300, was]])
+    session("p3", 30, { parentId: "lead", title: "↳ pool-select · the task of the third" }); put("p3", [["assistant", 150, "The answer."]])
+    session("other", 5); session("p4", 40, { parentId: "other", title: "↳ elsewhere · a task" }); put("p4", [["notice", 300, was]])
+    expect(cutBy(store, "lead")).toEqual({ cut: ["window-rewrite", "basis-swap"], own: false })
+    expect(restartNote({ plan: ["window-rewrite"], jobs: [], ...cutBy(store, "lead") })).toBe(
+      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. 2 of the agents you had asked for were working when it closed and ended with it. None of them is at work now: window-rewrite, basis-swap. What your brief said was running or next: window-rewrite.")
+    expect(restartNote({ plan: [], jobs: [], cut: ["basis-swap"], own: true })).toBe(
+      "Rogue Scientist was closed and opened again while you were working, and your last turn ended with it: a command that was running then may not have finished, so look at what is there before you go on. One of the agents you had asked for was working when it closed and ended with it. It is not at work now: basis-swap.")
+    expect(/[\u2013\u2014]/.test(restartNote({ plan: ["a"], jobs: ["job-1 (running)"], cut: ["a", "b"], own: false }))).toBe(false)
+    // its own turn was cut as well: the notice is the last of its conversation
+    put("lead", [["notice", 300, kept]])
+    expect(cutBy(store, "lead")).toEqual({ cut: ["window-rewrite", "basis-swap"], own: true })
+    // told at the restart, it has had a turn since: a path left where the closing cut it is not named at the next closing
+    put("lead", [["user", 400, "Rogue Scientist keeps you working"], ["assistant", 500, "Carried on."]])
+    expect(cutBy(store, "lead")).toEqual({ cut: [], own: false })
+    // and a path that went on after it was cut is at work or has answered: not cut
+    session("p5", 50, { parentId: "lead", title: "↳ forward-basis · the task of the fifth" }); put("p5", [["notice", 600, was], ["user", 700, "go on"], ["assistant", 800, "Done."]])
+    session("p6", 60, { parentId: "lead", title: "↳ upper-chains · the task of the sixth" }); put("p6", [["notice", 600, was]])
+    expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false })
+    // a conversation with nothing in it
+    expect(cutBy(store, "nobody")).toEqual({ cut: [], own: false })
+    store.close()
   })
   test("a score that differs only in its last digits is no gain", () => {
     expect(realGain(22.08151351088039, 22.08151351088036, "min")).toBe(false); expect(realGain(22.2, 22.1, "min")).toBe(true); expect(realGain(0.8, 0.9, "max")).toBe(true)

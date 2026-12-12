@@ -176,7 +176,10 @@ try {
     else if ("resize" in s) { [cols, rows] = s.resize; term.resize(cols, rows); pty.resize(cols, rows); await sleep(250) }
     else if ("shot" in s) await shot(s.shot)
     else if ("waitExit" in s) {
-      await Promise.race([proc.exited, sleep(s.waitExit * slow)])
+      // the answer is the race's own: the note that the program ended is set a moment after its promise resolves,
+      // so a program that quit at once used to be called one that did not
+      const gone = await Promise.race([proc.exited.then(() => true), sleep(s.waitExit * slow).then(() => false)])
+      if (gone) exited = true
       // what the screen shows says why: a question still open, or a program that never drew
       if (!exited) { await flush(); console.error(`process did not exit. The screen:\n${screenText()}`); failed = true }
     }

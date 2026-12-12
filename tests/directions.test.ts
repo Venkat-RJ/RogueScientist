@@ -180,7 +180,7 @@ describe("a line of work against itself", () => {
 
 // ── read from a record, and the command ──────────────────────────────────────────────────────────
 import { afterEach, beforeEach } from "bun:test"
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Store } from "../src/store/db"
@@ -262,7 +262,7 @@ describe("the rows of a conversation, from its record", () => {
       expect(held).toHaveLength(1)
       expect(held[0]).toStartWith("a real gain of the best score, or a task of another line of work: the best score, 21.97, has stood since ")
       expect(held[0]).toContain(', after 2 attempts, and "kick-b" joins the line of work with the most attempts (kick-a, alone so far: 5 attempts, 100% of all')
-      expect(held[0]).toEndWith('While the best stands there, a path that joins that line is not started; a path that takes up a direction with from="NAME" is')
+      expect(held[0]).toEndWith('While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
       expect(held[0]).not.toContain("—")
       // a path of another line starts, and so does one that takes a direction up
       expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
@@ -271,6 +271,57 @@ describe("the rows of a conversation, from its record", () => {
       appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: 1_800_000_900, score: 21.5, path: "kick-a", note: "kick 6: found one" }) + "\n")
       expect(standing(store, "lead", project)).toBeUndefined()
       expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+    } finally { kept.delete("lead"); store.close() }
+  })
+  test("the same while the best is slow by its pace: held from when that was said until the pace is back", () => {
+    // A live run (a competition, 2026-12-12): the best gained 4,244 in 180 steps over ten hours and forty minutes,
+    // each step a "new best", and every hundredth of the way began the count of a standstill anew. Nothing was held.
+    const { store, path } = record()
+    try {
+      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest", compute: "local:1" }
+      // every direction has its answer: nothing of them holds the request back
+      path("p3", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
+      setAside(store, "lead", "window encoding", "no exact solver is installed here", 9)
+      const m = 60_000, since = Date.now() - 185 * m
+      // the file of that record is put aside: a first hour from 1,000 to 210, then one point every ten minutes, with 100 known of others
+      const rows: Array<[number, number]> = [[0, 1000], [10, 400], [20, 300], [30, 250], [40, 220], [50, 210], ...Array.from({ length: 13 }, (_, i): [number, number] => [60 + i * 10, 209 - i])]
+      writeFileSync(join(project, "roguescientist-score.jsonl"), rows.map(([min, score], i) => JSON.stringify({ time: new Date(since + min * m).toISOString(), score, path: "kick-a", ...(i ? {} : { goal: "min" }) })).join("\n") + "\n")
+      kept.set("lead", { since, until: Infinity, asked: 0, still: 0, known: 100 } as unknown as Kept)
+      // the slow stretch stands, and nothing was said of it yet: nothing is held
+      expect(standing(store, "lead", project)).toBeUndefined()
+      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+      // said: a path that joins the most worked line is not started, and what comes back names the pace
+      store.set("stood:said:lead", { best: 197, slow: Date.now(), ms: 2 * 155 * m, at: Date.now() })
+      expect(standing(store, "lead", project)).toMatchObject({ best: "197", tries: 15, moved: true, slow: true })
+      const held = heldForDirections(store, "lead", project, [more])
+      expect(held).toHaveLength(1)
+      expect(held[0]).toStartWith("the pace of the best score back at what the way still to go needs (roguescientist goal says both), or a task of another line of work: the best score has been slow since ")
+      expect(held[0]).toContain(' and is 197, after 15 attempts, and "kick-b" joins the line of work with the most attempts (kick-a')
+      expect(held[0]).not.toMatch(/[\u2013\u2014]/)
+      expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
+      // A direction the one that leads adds itself is no way past it (a live run, 2026-12-12: four of its own, each
+      // taken up the same minute, all four in the most worked line). One a mind from outside named still is.
+      expect(addOwn(store, "lead", "Kick carried on", "the same kick, for the counts whose gap is widest")?.row.by).toEqual(["the one that leads"])
+      const own = heldForDirections(store, "lead", project, [{ ...more, from: "Kick carried on" }])
+      expect(own).toHaveLength(1)
+      expect(own[0]).toContain('"kick-b" joins the line of work with the most attempts (kick-a')
+      expect(own[0]).toEndWith('a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
+      expect(own[0]).not.toMatch(/[\u2013\u2014]/)
+      expect(heldForDirections(store, "lead", project, [{ ...more, from: "Exact window encoding" }])).toEqual([])
+      // of its own and of another line of work: started
+      expect(addOwn(store, "lead", "Published records read", "list which counts have a known optimal construction")).toBeDefined()
+      expect(heldForDirections(store, "lead", project, [{ path: "read", from: "Published records read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
+      // both have their answer again, so that what follows is held by the best alone
+      setAside(store, "lead", "Kick carried on", "held while the best is slow", 10); setAside(store, "lead", "Published records read", "not started here", 11)
+      // one more point does not end it, and a step that brings the stretch back to the pace does
+      appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: new Date().toISOString(), score: 196, path: "kick-a" }) + "\n")
+      expect(standing(store, "lead", project)).toMatchObject({ best: "196", slow: true })
+      appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: new Date().toISOString(), score: 150, path: "kick-a" }) + "\n")
+      expect(standing(store, "lead", project)).toBeUndefined()
+      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+      // a standstill said by the measure of before is not one of the pace, and the other way round
+      store.set("stood:said:lead", { best: 150, ms: 3_600_000, at: 1 })
+      expect(standing(store, "lead", project)).toBeUndefined()
     } finally { kept.delete("lead"); store.close() }
   })
   test("how alike two tasks are, with every word of each counted", () => {
@@ -284,7 +335,7 @@ describe("the rows of a conversation, from its record", () => {
   })
   test("what a request is told of a best that stands, in each of its two forms", () => {
     expect(standingMissing(undefined, ["a"], "x")).toBe(""); expect(standingMissing({ best: "1", since: "10:00", tries: 3, moved: false }, [], "x")).toBe("")
-    expect(standingMissing({ best: "0.8427095", since: "21:14", tries: 1089, moved: true }, ["astra-independent", "sol-next"], "boosted trees: 141 attempts, 47% of all")).toBe('a real gain of the best score, or a task of another line of work: the best score has hardly moved since 21:14 and is 0.8427095, after 1,089 attempts, and "astra-independent", "sol-next" join the line of work with the most attempts (boosted trees: 141 attempts, 47% of all). While the best stands there, a path that joins that line is not started; a path that takes up a direction with from="NAME" is')
+    expect(standingMissing({ best: "0.8427095", since: "21:14", tries: 1089, moved: true }, ["astra-independent", "sol-next"], "boosted trees: 141 attempts, 47% of all")).toBe('a real gain of the best score, or a task of another line of work: the best score has hardly moved since 21:14 and is 0.8427095, after 1,089 attempts, and "astra-independent", "sol-next" join the line of work with the most attempts (boosted trees: 141 attempts, 47% of all). While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
   })
   test("only an answer that was given whole names anything, and one direction of two minds is one row", () => {
     const { store } = record()

@@ -18,13 +18,15 @@ import { lastLocalScore } from "../compute/metrics"
 import { ComputeService } from "../compute/service"
 import { machineOf, sharesOf, shareWritten } from "../compute/share"
 import { AgentIcon } from "./agent-icon"
-import { useActive, useApp, useTheme, useTopic } from "./context"
+import { chordLabel, useActive, useApp, useTheme, useTopic } from "./context"
 import { Section } from "./section"
 import { BOLD, clock } from "./primitives"
 import { precise } from "./kit/board"
 import { fit } from "./kit/layout"
 import { pathsTree, type Tone, type TreeJob, type TreePath } from "./kit/paths-tree"
 import { agentMark } from "./kit/marks"
+import { BETWEEN, LOGO, providerGrid } from "./kit/providers"
+import { lastRound, skeleton, skeletonLine } from "./kit/others"
 import { effortOf } from "../core/types"
 import { agoWords, stillReached } from "../providers/limits"
 
@@ -49,7 +51,9 @@ const gist = (text: string) => {
   const flat = clean(text)
   return /^(.+?[.!?])(?:\s|$)/.exec(flat)?.[1] ?? flat
 }
-const TIME = 5, ROLE = 14
+const ROLE = 18
+/** The rows the shape of the tree takes where nothing is at work: its five rows, the line under them and the row before. */
+const SKELETON_ROWS = 7
 /** What each ended conversation gave back, by the state it was read in. */
 const came = new Map<string, { key: string; says: string }>()
 /**
@@ -79,8 +83,10 @@ export function backToList(app: ReturnType<typeof useApp>, paneId: string) {
 }
 
 /**
- * Like Compute above it: a line for each model with its company's icon, its name and how it stands in words, then
- * what it was asked, newest first, with what came back. A click on a row opens that conversation here.
+ * The services side by side, each with its company's icon, its name and how often it was brought in (kit/providers.ts),
+ * then the tree of the research paths at work. Where none is at work the shape of that tree stands there, faint.
+ * Of the sub agents that ended, the last round only, with what came back: a click on a row opens that conversation
+ * here. The earlier ones are a count, and are in the list of conversations (kit/others.ts).
  */
 export function OthersPane({ paneId, sessionId, width, height, boxed }: {
   paneId: string; sessionId: string; width: number; height: number
@@ -110,7 +116,7 @@ export function OthersPane({ paneId, sessionId, width, height, boxed }: {
     }
     // a research path is known by the name the orchestrator gave it; anything else by the part it plays
     const path = pathOf(r.title)
-    return { id: r.id, at: r.createdAt, provider: r.provider, name: nameOf(r.provider), model: r.model, effort: app.lab.session(r.id)?.effort ?? effortOf(app.lab.models.get(r.provider), r.model), role: path ?? roleOf(r.title), path, failed, working, says }
+    return { id: r.id, at: r.createdAt, end: working ? Date.now() : r.updatedAt, provider: r.provider, name: nameOf(r.provider), model: r.model, effort: app.lab.session(r.id)?.effort ?? effortOf(app.lab.models.get(r.provider), r.model), role: path ?? roleOf(r.title), path, failed, working, says }
   }), [sessionId, at])
   const atWork = asks.filter(ask => ask.working)
   // while something is at work the time it has taken moves, and so does what it has reached
@@ -134,7 +140,7 @@ export function OthersPane({ paneId, sessionId, width, height, boxed }: {
         if (!path) continue
         const had = by.get(path) ?? { best: NaN, tried: 0 }
         had.tried++
-        if (!row.out && Number.isFinite(row.score) && (!Number.isFinite(had.best) || (lower ? row.score < had.best : row.score > had.best))) had.best = row.score
+        if (!row.out && !row.outside && Number.isFinite(row.score) && (!Number.isFinite(had.best) || (lower ? row.score < had.best : row.score > had.best))) had.best = row.score
         by.set(path, had)
       }
     } catch { /* said as no attempt yet */ }
@@ -224,7 +230,14 @@ export function OthersPane({ paneId, sessionId, width, height, boxed }: {
   const ended = asks.filter(ask => !ask.working)
   // the tree and the list under it scroll together, so the list is not cut to what the pane has left
   // in a frame the pane has an edge above and below and no row kept clear at its top
-  const shown = ended.slice(0, tree ? 60 : Math.max(1, height - names.length - (boxed ? 7 : 6)))
+  const grid = providerGrid(names.map(name => { const mine = asks.filter(ask => ask.name === name); return { name, short: agentMark(name).short, brought: mine.length, failed: mine.filter(ask => ask.failed).length, limit: limitOf(name) } }), inner)
+  const serviceRows = grid.rows.length + (grid.rows.length && grid.legend.own ? 1 : 0) + grid.limited.length
+  // Of those that ended, the last round is listed, and the rest is a count (kit/others.ts): the list of all of them
+  // filled the pane, and said little that is not on the Board.
+  const round = lastRound(asks), shown = round.filter(ask => !ask.working), earlier = ended.length - shown.length
+  const roundEnd = shown.length ? Math.max(...shown.map(ask => ask.end)) : 0
+  // where nothing is at work the tree's place holds its shape, where the pane has the rows for it
+  const bare = !tree && names.length > 0 && height >= serviceRows + SKELETON_ROWS + (boxed ? 4 : 3)
   return <box width={width} height={height} paddingLeft={boxed ? 0 : 2} paddingRight={boxed ? 0 : 2} paddingTop={boxed ? 0 : 1} overflow="hidden">
     {boxed
       // The frame and nothing else: what is inside is what the pane showed under its bar. The person, 2026-12-09, of a
@@ -236,23 +249,39 @@ export function OthersPane({ paneId, sessionId, width, height, boxed }: {
   // rows, as plain functions and not components: a component made anew at every drawing would lose where its list is scrolled to
   function inside() { return <>
     {othersAgents()}
-    {!asks.length && names.length ? <box flexShrink={0} marginTop={1}><text wrapMode="none" selectable={false} fg={c.faint}>{fit("The agent gives research paths to sub agents here, side by side, when it judges that it helps.", inner)}</text></box> : null}
     {othersList()}
-    {asks.length ? <text wrapMode="none" selectable={false} fg={c.faint}>{fit(tree ? "A click on a path opens what it ran · on a row of the list, what it said" : "A click on a row opens what it said and did", inner)}</text> : null}
+    {tree || shown.length ? <text wrapMode="none" selectable={false} fg={c.faint}>{fit(tree ? "A click on a path opens what it ran · on a row of the list, what it said" : "A click on a row opens what it said and did", inner)}</text> : null}
   </> }
-  function othersAgents() { return <>
-    {names.length ? names.map(name => {
-      const mine = asks.filter(ask => ask.name === name), failed = mine.filter(ask => ask.failed).length, answered = mine.filter(ask => !ask.failed && !ask.working).length
-      const limit = limitOf(name)
-      const brought = `brought in ${mine.length} ${mine.length === 1 ? "time" : "times"}` + (answered ? ` · ${answered} answered` : "")
-      const state = limit ? (mine.length ? `${limit} · ${brought}` : limit) : !mine.length ? "ready · not brought in yet" : brought
-      return <box key={name} height={1} flexShrink={0} flexDirection="row" gap={1}>
-        <box width={2} height={1} flexShrink={0}><AgentIcon name={name} /></box>
-        <text wrapMode="none" selectable={false} width={14} flexShrink={0} fg={c.text} attributes={BOLD}>{fit(agentMark(name).short, 14)}</text>
-        <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}><span fg={c.faint}>{fit(state, Math.max(8, inner - 18 - (failed ? 11 : 0)))}</span>{failed ? <span fg={c.error}>{` · ${failed} failed`}</span> : null}</text>
-      </box>
-    }) : <text wrapMode="none" selectable={false} fg={c.faint}>{fit("No other model is signed in, so Rogue Scientist has no sub researcher to bring in.", inner)}</text>}
-  </> }
+  // The services side by side, each with its logo, how many times it was brought in and how many of those failed
+  // (kit/providers.ts). One at a usage limit has a row of its own in words, as every service had before.
+  function othersAgents() {
+    if (!names.length) return <text wrapMode="none" selectable={false} fg={c.faint}>{fit("No other model is signed in, so Rogue Scientist has no sub researcher to bring in.", inner)}</text>
+    return <>
+      {grid.rows.map((row, r) => <box key={r} height={1} flexShrink={0} flexDirection="row">
+        {row.map((cell, k) => { const col = grid.cols[k]!; return <box key={cell.name} flexDirection="row" flexShrink={0} marginRight={k < row.length - 1 ? BETWEEN : 0}>
+          <box width={2} height={1} flexShrink={0}><AgentIcon name={cell.name} /></box>
+          <text wrapMode="none" selectable={false} flexShrink={0}>
+            <span fg={c.text} attributes={BOLD}>{" " + cell.short.padEnd(col.name)}</span>
+            <span fg={c.muted}>{" " + cell.count.padStart(col.count)}</span>
+            {col.failed ? <span fg={c.error}>{" " + cell.failed.padEnd(col.failed)}</span> : null}
+          </text>
+        </box> })}
+        {r === grid.rows.length - 1 && !grid.legend.own ? <><box flexGrow={1} /><text wrapMode="none" selectable={false} flexShrink={0} fg={c.faint}>{grid.legend.text}</text></> : null}
+      </box>)}
+      {grid.rows.length && grid.legend.own ? <text wrapMode="none" selectable={false} fg={c.faint}>{fit(grid.legend.text, inner)}</text> : null}
+      {grid.limited.map(p => {
+        const brought = p.brought ? ` · brought in ${p.brought} ${p.brought === 1 ? "time" : "times"}` : ""
+        return <box key={p.name} height={1} flexShrink={0} flexDirection="row">
+          <box width={2} height={1} flexShrink={0}><AgentIcon name={p.name} /></box>
+          <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}>
+            <span fg={c.text} attributes={BOLD}>{" " + p.short}</span>
+            <span fg={c.warn}>{fit("  " + p.limit + brought, Math.max(8, inner - LOGO - Bun.stringWidth(p.short) - (p.failed ? 11 : 0))).trimEnd()}</span>
+            {p.failed ? <span fg={c.error}>{` · ${p.failed} failed`}</span> : null}
+          </text>
+        </box>
+      })}
+    </>
+  }
 
   function othersList() { return <scrollbox focusable={false} flexGrow={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
     {tree ? <box flexShrink={0} marginTop={1}>
@@ -265,16 +294,19 @@ export function OthersPane({ paneId, sessionId, width, height, boxed }: {
         <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}>{line.parts.map((part, n) => <span key={n} fg={tone[part.tone]} attributes={part.tone === "bold" ? BOLD : 0}>{part.t}</span>)}</text>
       </box>)}
     </box> : null}
-    {ended.length ? <box flexShrink={0} marginTop={1}>
-      <text wrapMode="none" selectable={false} fg={c.muted} attributes={BOLD}>{fit("When".padEnd(TIME + 2) + "Role".padEnd(ROLE + 2) + "What came back", inner)}</text>
+    {bare ? <box flexShrink={0} marginTop={1}>
+      {skeleton(inner).map((row, n) => <text key={n} wrapMode="none" selectable={false} fg={c.border}>{skeletonLine(row)}</text>)}
+      <text wrapMode="none" selectable={false} fg={c.faint}>{fit(asks.length ? "Research paths at work stand here" : "The agent gives research paths to sub agents here, side by side, when it judges that it helps.", inner)}</text>
+    </box> : !tree && !asks.length && names.length ? <box flexShrink={0} marginTop={1}><text wrapMode="none" selectable={false} fg={c.faint}>{fit("The agent gives research paths to sub agents here, side by side, when it judges that it helps.", inner)}</text></box> : null}
+    {shown.length ? <box flexShrink={0} marginTop={1}>
+      <text wrapMode="none" selectable={false} fg={c.muted} attributes={BOLD}>{fit(shown.length === round.length ? `Last round, ended ${clock(roundEnd)}` : "Ended in this round", inner)}</text>
       {shown.map(ask => <box key={ask.id} height={1} flexShrink={0} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); open(ask.id) } }}>
         <text wrapMode="none" selectable={false}>
-          <span fg={c.faint}>{clock(ask.at).padEnd(TIME + 2)}</span>
-          <span fg={c.text}>{fit(ask.role, ROLE).padEnd(ROLE + 2)}</span>
-          <span fg={ask.failed ? c.error : c.muted}>{fit(ask.path && reached.get(ask.path) && !ask.failed ? `${reachedWords(ask.path)} · ${ask.says}` : ask.says, Math.max(8, inner - TIME - ROLE - 4))}</span>
+          <span fg={c.text}>{" " + fit(ask.role, ROLE).padEnd(ROLE + 2)}</span>
+          <span fg={ask.failed ? c.error : c.muted}>{fit(ask.path && reached.get(ask.path) && !ask.failed ? `${reachedWords(ask.path)} · ${ask.says}` : ask.says, Math.max(8, inner - ROLE - 3))}</span>
         </text>
       </box>)}
-      {ended.length > shown.length ? <text wrapMode="none" selectable={false} fg={c.faint}>{`and ${ended.length - shown.length} earlier`}</text> : null}
     </box> : null}
+    {earlier > 0 ? <box flexShrink={0} marginTop={1}><text wrapMode="none" selectable={false} fg={c.faint}>{fit(`${precise(earlier)} earlier · ${chordLabel(app.keys.sessions)} lists every conversation`, inner)}</text></box> : null}
   </scrollbox> }
 }

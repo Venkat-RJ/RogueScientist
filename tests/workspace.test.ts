@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 import { Bus } from "../src/core/bus"
 import { Store } from "../src/store/db"
-import { MIN_H, MIN_W, equalize, evenOut, leaf, minSize, neighbor, panesOf, place, readFloating, readNode, removePane, resizeToward, setRatio, shareBefore, splitPane, swapPanes, type Node, type Pane } from "../src/workspace/layout"
+import { MIN_H, MIN_W, equalize, evenOut, weighOut, leaf, minSize, neighbor, panesOf, place, readFloating, readNode, removePane, resizeToward, setRatio, shareBefore, splitPane, swapPanes, type Node, type Pane } from "../src/workspace/layout"
 import { BOARD_ROWS, Workspace } from "../src/workspace/workspace"
 import { tooShort } from "../src/board/seen"
 import { tempDir } from "./helpers"
@@ -785,5 +785,25 @@ describe("the mode of a tab: General or Laboratory", () => {
     ws.save()
     const again = new Workspace(new Store(join(dir, "w.db")), new Bus(), "/elsewhere")
     expect(again.state.tabs.map(t => again.spaceOf(t))).toEqual(["laboratory", "general"])
+  })
+})
+
+describe("a group of panes shares its room by weight", () => {
+  const pane = (id: string): Pane => ({ id, content: { type: "compute" } })
+  const column = () => { let root: Node = leaf(pane("a")); for (const [at, id] of [["a", "b"], ["b", "c"], ["c", "d"]] as const) root = splitPane(root, at, pane(id), "down"); return root }
+  const heights = (root: Node) => Object.fromEntries(place(root, { x: 0, y: 0, w: 70, h: 55 }).tiles.map(t => [t.panes[0]!.id, t.rect.h]))
+  test("one pane takes a few rows and the others share the rest alike", () => {
+    const h = heights(weighOut(column(), { a: 1, b: 1, c: 1, d: 0.3 }))
+    expect(h.d).toBeGreaterThanOrEqual(4); expect(h.d).toBeLessThanOrEqual(6)
+    expect(Math.max(h.a!, h.b!, h.c!) - Math.min(h.a!, h.b!, h.c!)).toBeLessThanOrEqual(1)
+    expect(h.a).toBeGreaterThanOrEqual(15)
+  })
+  test("with another pane among them nothing changes, and neither does a split outside the group", () => {
+    const root = column()
+    expect(weighOut(root, { a: 1, b: 1, d: 0.3 })).toBe(root)
+    const beside = splitPane(root, "a", pane("z"), "right"), before = place(beside, { x: 0, y: 0, w: 70, h: 55 }).tiles.find(t => t.panes[0]!.id === "z")!.rect
+    const out = weighOut(beside, { b: 1, c: 1, d: 0.3 })
+    expect(place(out, { x: 0, y: 0, w: 70, h: 55 }).tiles.find(t => t.panes[0]!.id === "z")!.rect).toEqual(before)
+    expect(heights(out).d).toBeLessThan(heights(beside).d!)
   })
 })

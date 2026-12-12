@@ -7,7 +7,8 @@ import { scoreForRun } from "../src/research/score-goal"
 import { ComputeService } from "../src/compute/service"
 import { evidence, verifyRun } from "../src/research/evidence"
 import { dispatchFromWorkspace, prepareRelease, sendApproved } from "../src/research/releases"
-import { APPROVAL, preparedAt, releaseDir, releaseFacts, releases, requestRow, scoreSaid, scoreStep } from "../src/research/release-state"
+import { APPROVAL, approvalSaid, preparedAt, releaseDir, releaseFacts, releaseRecord, releases, requestFacts, requestRow, scoreSaid, scoreStep, shownOf, type Release } from "../src/research/release-state"
+import { readState } from "../src/compute/state"
 
 let root: string
 const priorHome = process.env.ROGUESCIENTIST_HOME
@@ -60,20 +61,32 @@ test("approval binds immutable file bytes, one destination and one provider rece
   const job = await run("train",[], 'await Bun.write(process.env.ROGUESCIENTIST_ARTIFACT_DIR+"/submission.csv","predictions")')
   await expect(prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root)).rejects.toThrow("columns")
   writeFileSync(join(job.outputDir,"submission.csv"),csv)
-  const r = await prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root)
+  let r = await prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root)
+  const first = r
+  expect(r.replaces).toBeUndefined(); expect(approvalSaid(r)).toStartWith(APPROVAL); expect(approvalSaid({ note: "a file" })).toBe(APPROVAL)
   const copy = join(root, "data", "sample.csv")
   mkdirSync(join(root, "data"))
   writeFileSync(copy, sample)
   for (const path of ["data/sample.csv", copy]) {
-    const draft = await prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root,path)
+    const draft = await prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root,path,"  the first\n try ")
     expect(draft.validation).toMatchObject({sample:"sample_submission.csv",rows:1})
     expect(draft.status).toBe("pending")
+    // one request waits for a destination, the newest: it takes the place of the one that waited, and says so
+    expect(draft.replaces).toBe(1); expect(readState<Release>(releaseRecord(r.id))).toMatchObject({ status: "withdrawn", replacedBy: draft.id })
+    expect(releases(root).filter(x => x.status === "pending").map(x => x.id)).toEqual([draft.id])
+    expect(approvalSaid(draft)).toEndWith(" One request waits for a destination, the newest: this one took the place of the request that waited before it, and that one is withdrawn.")
+    r = draft
   }
+  // what the card of a request reads: the line the agent gave, the rows of the file, the job, and that one waits
+  expect(requestFacts(r)).toMatchObject({ job: "train", note: "the first try", rows: 1 }); expect(requestFacts(r).score).toBeUndefined(); expect(requestFacts(r).given).toBeUndefined()
+  expect(shownOf(root).map(x => [x.r.id, x.r.status])).toEqual([[r.id, "pending"]]); expect(approvalSaid(first)).toContain('say that line with --note "..."'); expect(approvalSaid(r)).not.toContain("--note")
+  // a request that was replaced can no longer be sent
+  await expect(sendApproved(first, async () => ({}))).rejects.toThrow("changed")
   writeFileSync(copy, csv)
   await expect(prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root,copy)).rejects.toThrow("reference CSV")
   let calls = 0
   const fakeSend = async () => { calls++; return {ref:123} }
-  expect(releases(root)[0]?.status).toBe("pending")
+  expect(releases(root).find(x => x.id === r.id)?.status).toBe("pending")
   expect(calls).toBe(0)
   await expect(dispatchFromWorkspace("unused")).rejects.toThrow("approve")
   writeFileSync(join(job.outputDir,"submission.csv"),"changed")
@@ -83,6 +96,8 @@ test("approval binds immutable file bytes, one destination and one provider rece
   expect(results.filter(v => v.status === "fulfilled")).toHaveLength(1)
   expect(calls).toBe(1)
   expect((await evidence(job.id)).releases.find(release => release.id === r.id)).toMatchObject({remote:{ref:123},status:"sent"})
+  // once it is sent nothing waits, and the card reads when it was sent
+  expect(shownOf(root).map(x => [x.r.id, x.r.status])).toEqual([[r.id, "sent"]]); expect(shownOf(root)[0]!.at).toBeGreaterThan(Date.now() - 60_000); expect(requestFacts(releases(root).find(x => x.id === r.id)!).sentAt).toBeGreaterThan(Date.now() - 60_000)
   // a request is told from the others by the job its file came from and when it was prepared
   expect(releaseFacts(r.id)).toMatchObject({ job: "train" }); expect(releaseFacts(r.id).at).toBeGreaterThan(Date.now() - 60_000)
   expect(requestRow(r.id)).toMatch(new RegExp(`^train · prepared \\d\\d:\\d\\d · ${r.id.slice(-6)}$`))
@@ -96,10 +111,11 @@ test("approval binds immutable file bytes, one destination and one provider rece
   const step = scoreStep(root, said)
   expect(step.ask).toEqual([]); expect(step.say).toEqual([{ id: r.id, text: `Kaggle has scored the submission the person sent to titanic (request ${r.id.slice(-6)}, submission.csv of the job "train"): public 0.91424, private 0.91523. These are scores Kaggle gave that file, not local scores.` }])
   told.add(r.id); expect(scoreStep(root, said)).toEqual({ say: [], ask: [] })
+  expect(requestFacts(releases(root).find(x => x.id === r.id)!).given).toEqual({ final: true, public: "0.91424", private: "0.91523" })
   // a competition still open shows no private score, and a file Kaggle could not score is said as that
   const sent = releases(root).find(x => x.id === r.id)!
   expect(scoreSaid(sent, { status: "SubmissionStatus.COMPLETE", publicScore: "0.5", privateScore: "" })).toContain("public 0.5. Kaggle shows no private score of it yet.")
   expect(scoreSaid(sent, { status: "ERROR" })).toBe(`Kaggle has not scored the submission the person sent to titanic (request ${r.id.slice(-6)}, submission.csv): it says "ERROR".`)
   expect(scoreSaid(sent, { status: "PENDING" })).toBeUndefined(); expect(scoreSaid(sent, null)).toBeUndefined()
-  expect(APPROVAL).toContain("Research library"); expect(APPROVAL).toContain("not in the Inbox")
+  expect(APPROVAL).toContain('Inbox under "Needs you"'); expect(APPROVAL).not.toContain("Research library")
 })

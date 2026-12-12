@@ -26,11 +26,13 @@ export const attemptRowId = (n: number) => `attempt-${n}`
 /** What a row says at its right end: the score and the step it made, or why there is no score. */
 function rightOf(a: Attempt, all: Attempts, wide: boolean): { score: string; step: string } {
   if (a.kind === "failed") return { score: "", step: "no score" }
-  // a result from outside keeps its number, as what the work is compared with: it was not taken back, it never counted
-  if (a.outside) return { score: a.score === undefined ? "" : scoreText(a.score, all.digits), step: wide || a.score === undefined ? "from outside" : "" }
+  // a number reported outside keeps its number, as what the work is compared with: it was not taken back, and nothing of it is held here
+  if (a.reported) return { score: a.score === undefined ? "" : scoreText(a.score, all.digits), step: wide || a.score === undefined ? "reported outside" : "" }
   if (a.kind === "out") return { score: "", step: a.why?.startsWith("disproved") ? "disproved" : "taken back" }
   const score = scoreText(a.score!, all.digits)
   if (!wide) return { score, step: "" }
+  // a result from outside that is held here counts like any attempt: where it is from is what its row says
+  if (a.outside) return { score, step: "from outside" }
   return { score, step: a.kind === "best" ? (a.gain === undefined ? "first" : gainText(a.gain, all.digits, all.goal)) : a.kind === "tie" ? "tie" : a.within ? "within the noise" : "no gain" }
 }
 
@@ -56,7 +58,7 @@ function Row({ a, all, width, widths, selected, open, turn, outcome, from, by, o
   onPress: (n: number) => void
 }) {
   const c = useTheme()
-  const tone = a.kind === "best" ? c.good : a.outside || a.none ? c.faint : a.kind === "failed" || a.kind === "out" ? c.error : c.faint
+  const tone = a.kind === "best" ? c.good : a.reported || a.none ? c.faint : a.kind === "failed" || a.kind === "out" ? c.error : c.faint
   const r = rightOf(a, all, widths.step > 0)
   // a row without a score says why across both columns; one with a score keeps its columns in line with the others
   const right = r.score ? r.score.padStart(widths.score) + (widths.step ? "  " + r.step.padEnd(widths.step) : "") : r.step
@@ -69,7 +71,7 @@ function Row({ a, all, width, widths, selected, open, turn, outcome, from, by, o
   return <box id={attemptRowId(a.n)} flexShrink={0} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); onPress(a.n) } }}>
     <box height={1} flexDirection="row" backgroundColor={selected ? c.raised : undefined} paddingLeft={1} paddingRight={1}>
       <text wrapMode="none" selectable={false} flexGrow={1} flexShrink={1}>
-        <span fg={tone} attributes={a.top ? BOLD : 0}>{(a.outside ? "◇" : a.none ? NO_SCORE : MARK[a.kind]) + " "}</span>
+        <span fg={tone} attributes={a.top ? BOLD : 0}>{(a.reported ? "◇" : a.none ? NO_SCORE : MARK[a.kind]) + " "}</span>
         <span fg={c.faint}>{number + "  "}</span>
         {by ? <span fg={by.color}>{by.glyph + " "}</span> : null}
         <span fg={a.top ? c.text : a.kind === "best" ? c.muted : c.faint} attributes={a.top ? BOLD : 0}>{fit(a.name, room - (a.times ? String(a.times).length + 3 : 0))}</span>

@@ -401,7 +401,7 @@ export class ModelSession implements AgentSession {
       // what the model writes here is no part of the conversation: only what it costs is passed on
       const quiet = (e: AgentEvent) => {
         if (e.type === "raw") emit(e)
-        else if (e.type === "usage") { const { contextTokens: _, contextWindow: __, ...usage } = e.usage; emit({ type: "usage", usage }) }
+        else if (e.type === "usage") { const { contextTokens: _, contextWindow: __, ...usage } = e.usage; emit({ type: "usage", usage, ...(e.used ? { used: e.used } : {}) }) }
       }
       try {
         emit({ type: "raw", direction: "out", data: `Summary of the ${span.to - span.from} oldest messages asked of ${this.opts.model}: ${encodeInput({ tools: [], messages: ask }).length.toLocaleString("en-US")} characters sent` })
