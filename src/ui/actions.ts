@@ -62,9 +62,21 @@ export function leadHere(app: App): string | undefined {
   const ws = app.workspace
   if (ws.spaceOf(ws.tab) !== "laboratory") return undefined
   const shown = ws.focused?.content
-  if (shown?.type === "analytics") return shown.sessionId
-  const ids = ws.allPanes(ws.tab).flatMap(p => (p.content.type === "session" || p.content.type === "board" || p.content.type === "others" ? [p.content.sessionId] : []))
+  if (shown?.type === "analytics" || shown?.type === "prior") return shown.sessionId
+  const ids = ws.allPanes(ws.tab).flatMap(p => (p.content.type === "session" || p.content.type === "board" || p.content.type === "others" || p.content.type === "ideas" ? [p.content.sessionId] : []))
   return ids.find(id => { const r = app.lab.session(id)?.record; return !!r && !r.parentId && !r.runId })
+}
+
+/** The Ideas pane of the conversation that leads here: the one that is open, or a new one where it fits. */
+export function openIdeas(app: App) {
+  const ws = app.workspace, sessionId = leadHere(app)
+  if (!sessionId) return
+  const existing = ws.allPanes(ws.tab).find(p => p.content.type === "ideas" && p.content.sessionId === sessionId)
+  if (existing) { ws.focus(existing.id); return }
+  // under the sub agents where they are on the screen, as it is opened by itself (src/boot.ts)
+  const others = ws.allPanes(ws.tab).find(p => p.content.type === "others" && p.content.sessionId === sessionId)
+  if (others) { ws.attach("down", { type: "ideas", sessionId }, others.id, [others.id]); return }
+  app.did(ws.openReadable({ type: "ideas", sessionId }, { w: 44, h: 10 }))
 }
 
 /** The Analytics page, in a tab of its own: the one that is open for this conversation, or a new one. */
@@ -76,6 +88,17 @@ export function openAnalytics(app: App) {
     if (pane) { ws.switchTab(tab.id); ws.focus(pane.id); return }
   }
   ws.newTab(app.lab.session(sessionId)?.record.cwd ?? ws.tab.cwd, "Analytics", { type: "analytics", sessionId }, "laboratory")
+}
+
+/** The Prior work page, in a tab of its own: the one that is open for this conversation, or a new one. */
+export function openPrior(app: App) {
+  const ws = app.workspace, sessionId = leadHere(app)
+  if (!sessionId) return
+  for (const tab of ws.state.tabs) {
+    const pane = ws.allPanes(tab).find(p => p.content.type === "prior" && p.content.sessionId === sessionId)
+    if (pane) { ws.switchTab(tab.id); ws.focus(pane.id); return }
+  }
+  ws.newTab(app.lab.session(sessionId)?.record.cwd ?? ws.tab.cwd, "Prior work", { type: "prior", sessionId }, "laboratory")
 }
 
 export function openColabSetup(app: App) {
@@ -249,6 +272,8 @@ export function buildActions(app: App): Action[] {
     { id: "research-library", group: "Laboratory", title: "Browse Kaggle and Hugging Face", when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", run: () => openResearch(app) },
     { id: "research-requests", group: "Laboratory", title: "Review submission and publication requests", when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", run: () => openResearch(app, "requests") },
     { id: "analytics", group: "Laboratory", title: "Open the Analytics page", when: !!app.compute && !!leadHere(app), detail: "The research paths in lines of work: where the attempts went and what came of them", run: () => openAnalytics(app) },
+    { id: "prior-work", group: "Laboratory", title: "Open the Prior work page", when: !!app.compute && !!leadHere(app), detail: "What was searched, read and noted of published work, and how the survey before the first research paths stands", run: () => openPrior(app) },
+    { id: "ideas", group: "Laboratory", title: "Open the Ideas pane", when: !!app.compute && !!leadHere(app), detail: "What was thought of in this research and is neither tried nor set aside yet", run: () => openIdeas(app) },
     { id: "compute", group: "Pane", title: "Open the Compute pane", keys: `${L} p c`, when: !!app.compute && ws.spaceOf(ws.tab) === "laboratory", detail: "Discover resources, manage runtimes, and inspect experiment jobs", run: () => openCompute(app) },
 
     { id: "rescan", group: "Rogue Scientist", title: "Rescan agents and earlier conversations", run: () => { void lab.refreshProviders(); void app.discovery.refresh(); app.toast("Looking again for agents and earlier conversations") } },

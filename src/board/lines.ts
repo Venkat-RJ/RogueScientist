@@ -23,7 +23,7 @@
  *
  * What it does not know: it groups by what the one that leads wrote, and not by what a path found.
  */
-import { bestSteps, preciseAll, type ScoreRead } from "../ui/kit/board"
+import { beats, bestSteps, preciseAll, type ScoreRead } from "../ui/kit/board"
 
 export interface LinePath {
   name: string
@@ -323,6 +323,32 @@ export function spreadSaid(x: Lines): string {
   if (!spread || x.lines.length < 2) return ""
   return `The attempts are spread as if over ${spreadShown(spread)} of the ${count(x.lines.length)} lines.`
 }
+/**
+ * Where the lines of work have landed, in words: how far apart their own bests lie, and the best result known of
+ * others where one is ahead of them all. Empty until two lines have a score.
+ *
+ * Why it is said: the spread counts where the attempts went, and says nothing of where they arrived. In a live run
+ * (Santa 2026, 2026-12-11) the attempts were spread as if over 5.2 of 9 lines, and the own bests of the eight lines
+ * with a score lay within 1.5% of each other (154,053 to 156,389) while the best known of others was 122,168: every
+ * line searched the same way, taking only what was shorter. The one that led never asked for its lines by the
+ * command (no call of roguescientist lines in 8.5 hours) and was told what its new paths joined 14 times, so this
+ * is said with what it is told anyway: the result of a request for paths, and the sentence of a plateau.
+ *
+ * It says what is counted and no more. Lines often begin from the best of the run, so own bests that lie near are
+ * in part how the work was begun: what follows from the number stays with the one that leads.
+ */
+export function landedSaid(x: Lines, known?: number): string {
+  const goal = x.paths.find(p => p.goal)?.goal ?? "min", bests = x.lines.flatMap(l => (l.own ? [l.own.best] : []))
+  if (bests.length < 2) return ""
+  const best = bests.reduce((a, b) => (beats(b, a, goal) ? b : a)), worst = bests.reduce((a, b) => (beats(a, b, goal) ? b : a))
+  const ahead = known !== undefined && Number.isFinite(known) && beats(known, best, goal)
+  const [b, w, k] = preciseAll([best, worst, ahead ? known : undefined])
+  const others = ahead ? ` The best result known of others is ${k}.` : ""
+  const whose = `The own bests of the ${count(bests.length)} lines of work that have a score`
+  if (best === worst) return `${whose} are the same, ${b}.${others}`
+  const share = best !== 0 ? (100 * Math.abs(worst - best)) / Math.abs(best) : undefined
+  return `${whose} lie ${share !== undefined ? `within ${String(Number(share.toPrecision(share >= 1 ? 2 : 1)))}% of each other (${b} to ${w})` : `between ${b} and ${w}`}.${others}`
+}
 /** The spread as it is written: one decimal, and none where it is a whole number. */
 export const spreadShown = (over: number) => (Math.abs(over - Math.round(over)) < 0.05 ? String(Math.round(over)) : over.toFixed(1))
 /** The share of all attempts as a bar of this many cells: every line that took any has one cell at least. */
@@ -368,8 +394,8 @@ export function alikeSaid(x: Lines, names: string[]): string {
 }
 /** The facts of a line as two sentences. */
 const factsSaid = (l: Line, all: number) => lineFacts(l, all).split(" · ").map(part => part[0]!.toUpperCase() + part.slice(1) + ".").join(" ")
-/** The whole of it as text, for the command. With a name, the paths of the line that path is in. */
-export function linesText(x: Lines, name?: string, now = Date.now()): string[] {
+/** The whole of it as text, for the command. With a name, the paths of the line that path is in. `known` is the best result known of others, where the goal has one. */
+export function linesText(x: Lines, name?: string, now = Date.now(), known?: number): string[] {
   if (!x.paths.length) return [linesHead(x)]
   if (name) {
     const i = x.paths.findIndex(p => p.name === name.trim().toLowerCase())
@@ -379,5 +405,5 @@ export function linesText(x: Lines, name?: string, now = Date.now()): string[] {
     return [`${lineTitle(l)} (${lineState(l, now)})`, `  ${factsSaid(l, x.rows)}`, ...(own ? [`  ${own.split(" · ").map(part => part[0]!.toUpperCase() + part.slice(1) + ".").join(" ")}`] : []), ...l.paths.map(j => `- ${pathRow(x, j, now)}`)]
   }
   const own = (l: Line) => { const said = lineOwn(l); return said ? [`  ${said.split(" · ").map(part => part[0]!.toUpperCase() + part.slice(1) + ".").join(" ")}`] : [] }
-  return [[linesHead(x), spreadSaid(x)].filter(Boolean).join(" "), "", ...x.lines.flatMap(l => [`${lineTitle(l)} (${lineState(l, now)})`, `  ${factsSaid(l, x.rows)}`, ...own(l)]), "", "roguescientist lines NAME names the paths of the line that path is in."]
+  return [[linesHead(x), spreadSaid(x), landedSaid(x, known)].filter(Boolean).join(" "), "", ...x.lines.flatMap(l => [`${lineTitle(l)} (${lineState(l, now)})`, `  ${factsSaid(l, x.rows)}`, ...own(l)]), "", "roguescientist lines NAME names the paths of the line that path is in."]
 }

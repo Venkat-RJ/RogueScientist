@@ -74,7 +74,9 @@ the available compute before it starts paths.
 The lead chooses which paths to start and allots their compute. Each research
 path has up to one hour. A goal for the lead has a deadline when you give it
 one. In the Board you can follow each scored attempt and open its record.
-**Analytics** shows the attempts and gains by line of work.
+**Analytics** shows the attempts and gains by line of work. **Prior work**
+shows the literature survey written before the first paths started: what is
+established, the lines of work with their works, and what is open.
 [Research workflow](docs/research.md)
 
 ![A conversation with its Board: three training runs, their figures and a loss chart](docs/images/board.png)

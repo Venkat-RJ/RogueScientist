@@ -93,7 +93,7 @@ In this order, and stop at the first that fails.
 |---|---|---|
 | Types | `bun run check` | seconds |
 | The test file beside the change | `bun test tests/NAME.test.ts` | seconds |
-| The screen, simulated | `bun tools/sim-live.ts` (the Sub agents tree with real local jobs), `bun tools/sim-lines.ts` (the Analytics page), or a script for `tools/shot.ts` | a minute |
+| The screen, simulated | `bun tools/sim-live.ts` (the Sub agents tree with real local jobs), `bun tools/sim-lines.ts` (the Analytics page), `bun tools/sim-ideas.ts` (the Ideas pane), `bun tools/sim-prior.ts` (the Prior work page), or a script for `tools/shot.ts` | a minute |
 | A real agent on a real task | see below | minutes |
 | Everything | `bun test` | 7 to 10 minutes |
 
@@ -119,8 +119,13 @@ A run is restarted on the same home and project folder with
 `ROGUESCIENTIST_STARTUP=restore`, never from fresh.
 
 What to read from a run, beyond the screen: the run database under the
-fresh home (`roguescientist.db`), the project's `roguescientist-score.jsonl`, and `.roguescientist-compute/`
-for the jobs.
+fresh home (`roguescientist.db`), the project's `roguescientist-score.jsonl`, `.roguescientist-compute/`
+for the jobs, and `.roguescientist-research/prior-work/record.jsonl` for every
+search of the web and every page an agent opened.
+
+Started through `bin/roguescientist` outside Ghostty, the interface opens a
+Ghostty window of its own and the command returns at once. To drive it with
+no window, start `bun src/main.tsx` as `tools/shot.ts` does.
 
 ## Where things are
 
@@ -134,11 +139,12 @@ for the jobs.
 | `src/board/` | The record and what follows from it: the order of research (`order.ts`), keeping a goal (`keep.ts`), what a reply claims (`claims.ts`), the lines of work (`lines.ts`), the score file |
 | `src/compute/` | Jobs: the service, this computer, Kaggle, Colab, Hugging Face, shares (`share.ts`), the `roguescientist compute` commands (`cli.ts`) |
 | `src/research/` | Evidence, releases and checks for a competition result |
+| `src/prior/` | Prior work: the three tools every agent has (`asked.ts`: a search, a page, a note of a source), the literature survey Rogue Scientist starts before the first research paths (`skills/literature-survey/SKILL.md`: how it is done, one file the survey is given whole; `survey.ts`: what it is told, what the lead is told at its end, and how the survey as written is read by its headings; started in `src/boot.ts`, run by `Helpers.askSurvey`), which signed-in service carries a search (`search.ts`; Claude's in `src/providers/claude-search.ts`), opening a page as text with no model (`page.ts`), and the project's record of every search, page and note, with the survey as written beside it (`store.ts`, kept in `.roguescientist-research/prior-work/`) |
 | `src/discovery/` | Finds the agents signed in on the computer and their histories. Read only |
 | `src/store/` | The database and file paths |
-| `src/ui/` | Panes. `analytics-pane.tsx` is the Analytics page. `src/ui/kit/` holds the drawing logic as plain functions with tests: `board.ts`, `paths-tree.ts`, `attempts.ts`, `chart.tsx`, `welcome-art.ts` (the scientist and the name of the welcome screen). `home-pane.tsx` is the welcome screen, sized by `welcomeStage` and `welcomeShape` in `status-text.ts` |
+| `src/ui/` | Panes. `analytics-pane.tsx` is the Analytics page, `prior-pane.tsx` the Prior work page (its rows in `kit/prior.ts`), `ideas-pane.tsx` the Ideas pane under the sub agents (its rows in `kit/ideas.ts`). `src/ui/kit/` holds the drawing logic as plain functions with tests: `board.ts`, `paths-tree.ts`, `attempts.ts`, `chart.tsx`, `welcome-art.ts` (the scientist and the name of the welcome screen). `home-pane.tsx` is the welcome screen, sized by `welcomeStage` and `welcomeShape` in `status-text.ts` |
 | `tests/` | One file per part; `fixture-home.ts` and `helpers.ts` build throwaway homes |
-| `tools/` | `shot.ts` and `shots.ts` (captures), `sim-live.ts`, `sim-lines.ts` (the Analytics page), `gallery.tsx`, `samples.ts`, `package-macos.sh` with `macos/` (the Mac app) |
+| `tools/` | `shot.ts` and `shots.ts` (captures), `sim-live.ts`, `sim-lines.ts` (the Analytics page), `sim-ideas.ts` (the Ideas pane), `sim-prior.ts` (the Prior work page), `gallery.tsx`, `samples.ts`, `package-macos.sh` with `macos/` (the Mac app) |
 | `bench/` | Running benchmark tasks through Rogue Scientist |
 | `site/` | The public page, one file. `.github/workflows/pages.yml` publishes it to GitHub Pages with `docs/images/board.png` beside it. To look at a change, copy both into one folder and open `index.html` |
 | `docs/images/` | The pictures the README shows. `bun tools/shots.ts` writes captures of every screen at four sizes to `screenshots/`, which git ignores: take them to look at a change |

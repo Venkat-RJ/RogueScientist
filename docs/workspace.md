@@ -2,7 +2,7 @@
 
 A tab has a project directory and a mode. General mode is for talking to an
 agent and working in the project. Laboratory mode opens the lead's
-conversation, Compute, Sub agents and the Board. You can switch modes from
+conversation, Compute, Sub agents, Ideas and the Board. You can switch modes from
 the menu. Conversations stay open and their agents learn the mode on their
 next turn. [How Laboratory mode runs](research.md)
 
@@ -96,6 +96,23 @@ tables, layouts or saved images. Rogue Scientist reads these files as they grow 
 reports missing files or columns to the agent. Select a score dot to find its
 attempt.
 
+The brief stays at the top of the Board and takes at most a third of it, so
+the chart and the attempts under it stay in sight. A brief longer than that
+says "▸ the whole brief" at its right: a click on it, or `B` on the Board,
+opens it whole. Beside a list of attempts the next click shuts it to two rows,
+and one more shows it as before.
+
+The Ideas pane, under Sub agents, lists what was thought of in the research
+and is neither tried nor set aside yet: what the other models named, what
+they thought of and left out of their answers (the row says so), and what
+the lead added itself. The latest is at the top, with who had it at the
+right. A click opens an idea: its sentence whole, its field, and the model
+that had it. An idea leaves the list when a research path takes it up or
+the lead sets it aside, and the edge of the pane keeps the count: "5
+waiting · 2 answered". The list has no length at which it ends, and it
+scrolls. In a window under 36 rows the pane is not opened by itself;
+"Open the Ideas pane" in commands opens it.
+
 Under the heading of the Attempts card one row says how wide the work
 lies, in three counts. "Spread 6.5 of 9 lines" is over how many lines of
 work the attempts lie, as if each held the same share: 1 is one line
@@ -112,3 +129,11 @@ bytes it checked. [Research evidence](research.md#record-the-choice-behind-a-sco
 In a Laboratory tab, open **Analytics** to see research paths grouped by the
 words in their tasks, with attempts and improvements for each group.
 `roguescientist lines` prints the same grouping. [What the groups mean](architecture.md#lines-of-work)
+
+**Prior work**, beside Analytics in the top bar, shows the literature survey
+of the run: how the survey before the first research paths stands, what is
+established, the lines of work with the works of each, what is open, and at
+the foot every work by year, the searches and what no agent opened. A click
+shuts a line of work, opens a work, or opens a list. `J` and `K` move
+through the works.
+[The survey and the page](research.md#the-web-and-the-record-of-prior-work)

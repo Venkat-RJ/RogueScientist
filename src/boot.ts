@@ -31,7 +31,7 @@ import { helperScoreHint, triedHere } from "./board/memory"
 import { KEEP_OPENING, Keeper, bestScore, goalOfBrief, keeping, kept, paceOf, stillWords, gainSaid, standStep, type StoodTold } from "./board/keep"
 import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
 import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, THOUGHT, againMs, freshAsks, lastThought, secondAsk, startAsks, startKey } from "./board/second"
-import { alikeSaid, linesOf } from "./board/lines"
+import { alikeSaid, landedSaid, linesOf } from "./board/lines"
 import { namedATime, stillReached } from "./providers/limits"
 import { linePaths } from "./collab/lines"
 import { bestRow, judgeFor, judgeText, judged, judgedLine, readScoreFile, runJudge } from "./board/judge"
@@ -41,6 +41,9 @@ import { RowWatch, backNotice, bestNotice, cutNotice, cutText, turnsOf, type Cut
 import { boardDir } from "./store/paths"
 import { SCORE_FILE, boardShown, clock, latestBoard, latestBrief, pictureSources, scoreFileFault, sourcesOf, spreadSources, wholeSources, wideSources } from "./ui/kit/board"
 import { NAME } from "./core/name"
+import { SURVEY, recordHas, surveyKey, surveySaid, surveyTask } from "./prior/survey"
+import { addRow as addPriorRow, keepSurvey, readRows as priorRows, surveyOf } from "./prior/store"
+import { searchRoutes } from "./prior/search"
 
 /**
  * What an agent is told about the judge of its directory, when there is one: that the best row is measured again by
@@ -268,6 +271,8 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     // is used): the conversation, the other models, the Board. The middle one is put between the conversation and
     // its board once for a conversation, when the window has the room; closed by the person, it stays closed.
     const columned = new Set<string>()
+    /** The rows a window has to have for Compute, the sub agents and the ideas to be read one under the other. */
+    const IDEAS_ROWS = 36
     const middle = (id: string) => {
       if (columned.has(id)) return
       const at = ws.locate(id)
@@ -291,6 +296,27 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const top = ws.attach("right", { type: "compute" }, at.pane.id, [at.pane.id, board.id])
       if (top) ws.attach("down", { type: "others", sessionId: id }, top.id, [top.id])
     }
+    // Under the sub agents, what was thought of and has no answer yet (ui/ideas-pane.tsx): the person wanted the
+    // ideas of a run in the second column under the sub agents (2026-12-11). It is put there once for a
+    // conversation, so closed by the person it stays closed, and a column from before the pane was there gets it
+    // when the run is opened again. It waits for the sub agents to be on the screen and for a window with the
+    // rows for three panes in the column: asked once at the start, before the size of the window was known, it
+    // was left out of a run that was opened again in a window of 57 rows (a live run, 2026-12-11).
+    const ideasPut = new Set<string>()
+    const ideasUnder = (id: string) => {
+      if (ideasPut.has(id)) return
+      const at = ws.locate(id)
+      if (!at) return
+      const now = ws.allPanes(at.tab)
+      if (now.some(p => p.content.type === "ideas" && p.content.sessionId === id)) { ideasPut.add(id); return }
+      const under = now.find(p => p.content.type === "others" && p.content.sessionId === id)
+      if (!under || ws.bounds.h < IDEAS_ROWS) return
+      ideasPut.add(id)
+      // the three of the column share its rows alike: left to halve the rows of the sub agents, Compute kept half
+      // the column for a few rows of bars and the list of sub agents was cut to one row
+      const compute = now.find(p => p.content.type === "compute")
+      ws.attach("down", { type: "ideas", sessionId: id }, under.id, [...(compute ? [compute.id] : []), under.id])
+    }
     // A Laboratory conversation has its Board beside it from its first message, and the column for the other models
     // between the two: what is read where does not change as the work goes on.
     const columns = () => {
@@ -298,12 +324,14 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         if (ws.spaceOf(tab) !== "laboratory") continue
         for (const p of ws.allPanes(tab)) {
           const id = shows(p), s = id ? lab.session(id) : undefined
-          if (!id || !s || columned.has(id) || s.record.parentId || s.record.runId || !(s.items.length || s.history.length)) continue
+          if (!id || !s || s.record.parentId || s.record.runId || !(s.items.length || s.history.length)) continue
+          if (columned.has(id)) { ideasUnder(id); continue }
           if (!ws.state.tabs.some(t => ws.allPanes(t).some(q => q.content.type === "board" && q.content.sessionId === id))) {
             if (ws.bounds.w < 2 * 44) continue
             ws.adopt(p.id, { type: "board", sessionId: id }, [])
           }
           middle(id)
+          ideasUnder(id)
         }
       }
     }
@@ -444,9 +472,10 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         const looked = said || all.some(i => i.kind === "tool" && asksCompute(`${i.command ?? ""}\n${i.title}\n${typeof i.input === "string" ? i.input : JSON.stringify(i.input ?? "")}`))
         const missing = missingBeforePaths({ brief: latestBrief(all)?.brief, goal: kept.has(lead.record.id), rows, ...(noise !== undefined ? { noise } : {}), looked })
         // and the first paths wait for the views from outside, where they were asked for and have not come yet
-        let views: string | undefined
+        let views: string | undefined, survey: string | undefined
+        try { survey = surveyBefore(lead) } catch { /* nothing is held back for it */ }
         try { views = beforeFirst(lead) } catch { /* nothing is held back for it */ }
-        return views ? [...missing, views] : missing
+        return [...missing, ...[survey, views].filter((x): x is string => !!x)]
       }
       // Before the first research path Rogue Scientist asks the minds it asks at a plateau, once, as soon as a brief is on the
       // Board (board/second.ts): the one that leads writes every task, so the first paths are of one mind unless
@@ -455,7 +484,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const beforeFirst = (lead: NonNullable<ReturnType<typeof lab.session>>): string | undefined => {
         const id = lead.record.id
         if (process.env.ROGUESCIENTIST_START_MINDS === "off" || lead.record.parentId || lead.record.runId || lab.spaceOf(lead) !== "laboratory") return undefined
-        if (store.sessions(1000).some(r => r.parentId === id && !THOUGHT.test(r.title))) return undefined
+        if (store.sessions(1000).some(r => r.parentId === id && !THOUGHT.test(r.title) && !SURVEY.test(r.title))) return undefined
         let asked = store.get<{ at: number } | null>(startKey(id), null)
         if (!asked) {
           if (!latestBrief([...lead.history, ...lead.items])) return undefined
@@ -469,13 +498,85 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         return `the views from outside that Rogue Scientist asked for before the first paths (they reach you together, by ${String(by.getHours()).padStart(2, "0")}:${String(by.getMinutes()).padStart(2, "0")} at the latest)`
       }
       lab.onTurnEnd.push(s => { if (!closing) { try { beforeFirst(s) } catch { /* asked with the first request for paths */ } } })
+      // The literature survey (prior/survey.ts). Every agent can search the web and open a page, and in the first
+      // real run with those tools the one that led started five paths before its first search, and 23 sub agents
+      // made none in 29 minutes (2026-12-12): the person looked at that run and asked where the survey was. So
+      // Rogue Scientist starts one sub agent for it as soon as a brief is on the Board, while the baseline is still being
+      // measured, and a request for research paths that comes while it is at work is not started. It is the
+      // agent and the model of the one that leads (ROGUESCIENTIST_SURVEY_MODEL names another model of that agent),
+      // with the time every research path has. Started once for a run and kept with it, never for a run that has
+      // started a path, and only where a signed-in service can carry a search of the web.
+      const clockOf = (at: number) => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` }
+      const lowerOf = (cwd: string, lead?: NonNullable<ReturnType<typeof lab.session>>): boolean | undefined => {
+        try { const goal = readScoreFile(cwd)?.goal; if (goal) return goal === "min" } catch { /* read from the brief */ }
+        const better = lead ? latestBrief([...lead.history, ...lead.items])?.brief.goal?.better : undefined
+        return better ? better === "lower" : undefined
+      }
+      /** The conversations whose survey has ended, or is not to be started: nothing is read for them again. */
+      const surveyDone = new Set<string>()
+      // whether a service that can carry a search answers here (its command is there): looked at once, at the start
+      let searchReady: boolean | undefined
+      void Promise.all(searchRoutes().map(r => r.unready().catch(() => "it cannot be asked"))).then(why => { searchReady = why.some(x => !x) }).catch(() => { /* taken as it is listed */ })
+      const surveyBefore = (lead: NonNullable<ReturnType<typeof lab.session>>): string | undefined => {
+        const id = lead.record.id
+        if (process.env.ROGUESCIENTIST_SURVEY === "off" || lead.record.parentId || lead.record.runId || lab.spaceOf(lead) !== "laboratory") return undefined
+        const waits = (ends: number) => `the literature survey that Rogue Scientist started when the brief was on the Board (it reaches you when it ends, by ${clockOf(ends)} at the latest)`
+        const at = h.surveys(id)
+        if (at) return waits(at.ends)
+        if (surveyDone.has(id)) return undefined
+        if (store.get<{ at: number } | null>(surveyKey(id), null)) {
+          // Started before and not at work now: it ended, or Rogue Scientist was closed while it worked. One that the record
+          // still has as started was cut by the close: that is written, and it is started again below, on the
+          // record the first one left. A run restarted two minutes into its survey would else have none.
+          let cut = false
+          try { cut = surveyOf(priorRows(lead.record.cwd))?.state === "started" } catch { /* taken as ended */ }
+          if (!cut) { surveyDone.add(id); return undefined }
+          try { addPriorRow(lead.record.cwd, { kind: "survey", at: Date.now(), lead: id, state: "failed", why: "Rogue Scientist was closed while it was at work" }) } catch { /* the record stays as it is */ }
+        }
+        const all = [...lead.history, ...lead.items], brief = latestBrief(all)?.brief
+        if (!brief || searchReady === false || !searchRoutes().length) return undefined
+        if (store.sessions(1000).some(r => r.parentId === id && !THOUGHT.test(r.title) && !SURVEY.test(r.title))) { surveyDone.add(id); return undefined }
+        // the agent of the one that leads on its model, where that may be given research; else an agent that may
+        const own = lab.modelChoices().find(p => p.id === lead.record.provider)
+        const provider = own && lab.mayResearch(own.id) ? own : lab.pathChoices().find(p => { const l = lab.limits.get(p.id); return !l || !stillReached(l, Date.now()) })
+        if (!provider) return undefined
+        const wanted = process.env.ROGUESCIENTIST_SURVEY_MODEL?.trim()
+        const model = wanted || (provider.id === lead.record.provider && lead.record.model && lab.mayResearch(provider.id, lead.record.model) ? lead.record.model : lab.usualFor(provider.id, "paths"))
+        const first = all.find(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as { text?: string } | undefined
+        let has = ""
+        try { has = recordHas(priorRows(lead.record.cwd)) } catch { /* said without it */ }
+        const task = surveyTask({ ...(brief.problem ? { problem: brief.problem } : {}), ...(brief.measure ? { measure: brief.measure } : {}), ...(first?.text ? { asked: first.text } : {}), minutes: PATH_MINUTES, launcher: "roguescientist", ...(has ? { has } : {}) })
+        const who = provider.name + (model ? ` (${model})` : "")
+        store.set(surveyKey(id), { at: Date.now() })
+        const failed = h.askSurvey(id, { agent: provider.id, ...(model ? { model } : {}), ...(provider.id === lead.record.provider && !wanted && lead.effort ? { effort: lead.effort } : {}), task }, who, PATH_MINUTES * 60_000,
+          (sessionId, ends) => { try { addPriorRow(lead.record.cwd, { kind: "survey", at: Date.now(), by: sessionId, lead: id, state: "started", ends }) } catch { /* it surveys, unrecorded */ } },
+          got => {
+            // cut by the close of Rogue Scientist: nothing is written and nobody is told, and the restart starts it again
+            if (closing && !got.report) return undefined
+            surveyDone.add(id)
+            // the survey as it was written is kept as a file beside the record: the page reads its parts from it,
+            // and every agent of the project reads it whole
+            let file: string | undefined
+            if (got.report) { try { file = keepSurvey(lead.record.cwd, got.report) } catch { /* it stays in the survey's conversation */ } }
+            try { addPriorRow(lead.record.cwd, { kind: "survey", at: Date.now(), by: got.sessionId, lead: id, state: got.report ? "ended" : "failed", ...(got.none ? { why: got.none } : {}), ...(file ? { file } : {}) }) } catch { /* said all the same */ }
+            return surveySaid(lead.record.cwd, { ...got, ...(file ? { file } : {}) }, lowerOf(lead.record.cwd, lab.session(id)))
+          })
+        if (failed) { surveyDone.add(id); lab.addNotice(id, "info", `No literature survey was started: ${failed}.`); return undefined }
+        lab.addNotice(id, "info", `Before the first research paths, Rogue Scientist started a literature survey with ${who}: it searches the web for what is published on this problem, reads the works and notes each in the project's record by its line of work. Research paths wait for it, ${PATH_MINUTES} minutes at most. The Prior work tab shows it as it grows.`)
+        const now = h.surveys(id)
+        return now ? waits(now.ends) : undefined
+      }
+      lab.onReply.push(s => { if (!closing) { try { surveyBefore(s) } catch { /* started with the first request for paths */ } } })
+      lab.onTurnEnd.push(s => { if (!closing) { try { surveyBefore(s) } catch { /* started with the first request for paths */ } } })
       // how the tasks of new paths read beside those before them is said with the result of the request (board/lines.ts)
       h.alike = (id, started) => {
         const lead = lab.session(id)
         if (!lead || !started.length) return ""
         let read: ReturnType<typeof readScoreFile>
         try { read = readScoreFile(lead.record.cwd) } catch { /* said without the attempts */ }
-        return alikeSaid(linesOf(linePaths(store, id, read ?? undefined, new Map(started.map(x => [x.sessionId, x.task])))), started.map(x => x.name))
+        const lines = linesOf(linePaths(store, id, read ?? undefined, new Map(started.map(x => [x.sessionId, x.task])))), alike = alikeSaid(lines, started.map(x => x.name))
+        // and where the lines have landed by their own bests, beside the best known of others (landedSaid)
+        return alike ? [alike, landedSaid(lines, kept.get(id)?.known)].filter(Boolean).join(" ") : ""
       }
       h.beside = (id, started) => keeping.keeper?.wake(id, started)
       // what a request for paths leaves unused is the end of its result, and compute given to a path that stands
@@ -539,6 +640,13 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
                   const made = standFacts(store, id, from, compute.listJobs(), machines, PATH_MINUTES, at)
                   if (made) step.fact = `${step.fact} ${made}`
                 } catch { /* the sentence is said without them */ }
+                // and where the lines of work have landed: said to the one that leads, and to the minds from outside
+                // that are asked with the sentence (landedSaid in board/lines.ts). The best known of others is not
+                // said again here: the sentence of a plateau names it where it has one
+                try {
+                  const landed = landedSaid(linesOf(linePaths(store, id, readScoreFile(s.record.cwd) ?? undefined)))
+                  if (landed) step.fact = `${step.fact} ${landed}`
+                } catch { /* the sentence is said without it */ }
                 // with the sentence comes a view from outside, where a model of another family can be asked
                 // (board/second.ts): the sentence alone was answered with a further path of the same kind (a live
                 // run, 2026-12-09)

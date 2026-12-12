@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { DIRECTION_FORM, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, type Named } from "../src/board/directions"
-import { lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
+import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, type Named } from "../src/board/directions"
+import { landedSaid, lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
 import { parseDelegates } from "../src/collab/helpers"
 import { freshTask, startTask } from "../src/board/second"
 
@@ -26,6 +26,22 @@ describe("what an answer names", () => {
     expect(directionsIn("I would look at jamming. Direction of travel: unclear.")).toEqual([])
     expect(directionsIn(DIRECTION_FORM)).toEqual([])
   })
+  test("what a mind thought of and left out is a line of its own, and nothing of a line is cut", () => {
+    const long = "accept a longer program now and then so that the search can leave a low point, " + "and cool slowly ".repeat(40).trim()
+    const found = directionsIn(`I would build the pool.\n\nDirection: Shared anchor pool (compilers): build one pool.\nLeft out: Simulated annealing (optimization): ${long}.\n- **Left out:** Tabu search (operations research): forbid the last moves.`)
+    expect(found).toEqual([
+      { name: "Shared anchor pool", field: "compilers", said: "build one pool." },
+      { name: "Simulated annealing", field: "optimization", said: `${long}.`, left: true },
+      { name: "Tabu search", field: "operations research", said: "forbid the last moves.", left: true },
+    ])
+    expect(found[1]!.said.length).toBeGreaterThan(600)
+    // named and left out in one answer: it was named
+    expect(directionsIn("Left out: Tabu search (or): a.\nDirection: Tabu search (or): b.")).toEqual([{ name: "Tabu search", field: "or", said: "a." }])
+    expect(DIRECTION_FORM).toContain("Left out: NAME (FIELD)")
+    // the words said twice are said once
+    expect(directionsIn("Left out: Left out: Beam register writer (compiler scheduling): keep it as a filter.")).toEqual([{ name: "Beam register writer", field: "compiler scheduling", said: "keep it as a filter.", left: true }])
+    expect(DIRECTION_FORM).not.toContain("Left out: Left out")
+  })
   test("one direction named twice in an answer is kept once", () => {
     expect(directionsIn("Direction: Jamming compression (physics): a.\nDirection: compression jamming (physics): b.")).toHaveLength(1)
   })
@@ -45,6 +61,20 @@ describe("the rows", () => {
     expect(sameDirection("Jamming under slow compression", "Slow jamming compression")).toBe(true)
     const rows = directionsOf([...all, named("slow compression jamming", "fresh-mind-gemini", 4)], [])
     expect(rows.map(r => [r.name, r.by.length])).toEqual([["Jamming under slow compression", 2], ["Slow compression of a jammed packing", 1], ["Exact window encoding", 1]])
+  })
+  test("a row every mind left out says so, one that a mind named does not, and one of the lead's own says whose it is", () => {
+    const left = (name: string, by: string, at: number): Named => ({ ...named(name, by, at, "optimization"), left: true })
+    const own: Named = { name: "Anneal the merged program", field: "", said: "anneal from the merged best", by: BY_LEAD, at: 9 }
+    const rows = directionsOf([left("Simulated annealing", "think-kimi", 1), left("Annealing, simulated", "think-qwen", 2), left("Tabu search", "think-kimi", 3), named("Tabu search", "think-grok", 4), own], [])
+    expect(rows.map(r => [r.name, !!r.left, r.by.length])).toEqual([["Simulated annealing", true, 2], ["Tabu search", false, 2], ["Anneal the merged program", false, 1]])
+    expect(rows.map(directionRow)).toEqual([
+      "Simulated annealing (optimization): thought of and left out by 2 minds · no answer yet",
+      "Tabu search (optimization): named by 2 minds · no answer yet",
+      "Anneal the merged program: added by the one that leads · no answer yet",
+    ])
+    expect(directionBy({ ...rows[1]!, by: ["think-grok", BY_LEAD] })).toBe("named by 1 mind and the one that leads")
+    expect(directionsHead(rows)).toBe("3 directions named by minds from outside and by the one that leads: 0 taken by a path, 0 set aside, 3 with no answer yet. 1 of them is one a mind thought of and left out of what it named.")
+    expect(directionsText(rows).at(-1)).toEndWith('roguescientist directions add NAME "what would be tried" adds one of your own.')
   })
   test("the same mind asked again an hour later counts once", () => {
     expect(directionsOf([named("Exact window encoding", "fresh-mind-grok", 1), named("Exact window encoding", "fresh-mind-grok", 9)], [])[0]!.by).toEqual(["fresh-mind-grok"])
@@ -122,6 +152,30 @@ describe("a line of work against itself", () => {
     const x = linesOf([path("a", "Kick the tilted block and squeeze", { rows: 90 }), path("b", "Prove a lower bound by counting area", { rows: 10 }), path("c", "Read the published records of packings", { rows: 0 })])
     expect(spreadSaid(x)).toBe(`The attempts are spread as if over 1.4 of the ${x.lines.length} lines.`)
   })
+  test("where the lines have landed is said from their own bests, with the best known of others where it is ahead", () => {
+    const scored = (a: number, b: number) => [{ n: 1, score: a }, { n: 2, score: b }]
+    const three = (goal: "min" | "max", bests: [number, number]) => linesOf([
+      path("kick", "Kick the tilted block and squeeze the layout again", { rows: 2, tries: scored(bests[0] + (goal === "min" ? 300 : -0.1), bests[0]), goal }),
+      path("bound", "Prove a lower bound by counting area", { rows: 2, tries: scored(bests[1] + (goal === "min" ? 300 : -0.1), bests[1]), goal }),
+      path("papers", "Read the published records of packings", { rows: 0, goal }),
+    ])
+    const x = three("min", [154053, 156389])
+    expect(x.lines.length).toBe(3)
+    // the line with no score is not counted, and a lower score is the better one here
+    expect(landedSaid(x)).toBe("The own bests of the 2 lines of work that have a score lie within 1.5% of each other (154,053 to 156,389).")
+    expect(landedSaid(x, 122168)).toBe("The own bests of the 2 lines of work that have a score lie within 1.5% of each other (154,053 to 156,389). The best result known of others is 122,168.")
+    // a result of others that is behind the best here is not said
+    expect(landedSaid(x, 160000)).toBe(landedSaid(x))
+    expect(linesText(x, undefined, undefined, 122168)[0]).toEndWith("(154,053 to 156,389). The best result known of others is 122,168.")
+    // a higher score is the better one: the range is said from the best
+    expect(landedSaid(three("max", [0.8368, 0.8334]), 0.92)).toBe("The own bests of the 2 lines of work that have a score lie within 0.4% of each other (0.8368 to 0.8334). The best result known of others is 0.92.")
+    expect(landedSaid(three("min", [22.0771, 22.0771]))).toBe("The own bests of the 2 lines of work that have a score are the same, 22.0771.")
+    // no share of a best of nothing
+    expect(landedSaid(three("min", [0, 12]))).toBe("The own bests of the 2 lines of work that have a score lie between 0 and 12.")
+    // one line with a score has landed nowhere against another
+    expect(landedSaid(linesOf([path("solo", "Kick the tilted block", { rows: 2, tries: scored(9, 8), goal: "min" }), path("papers", "Read the published records", { rows: 0 })]))).toBe("")
+    expect(landedSaid(linesOf([]))).toBe("")
+  })
 })
 
 // ── read from a record, and the command ──────────────────────────────────────────────────────────
@@ -131,7 +185,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Store } from "../src/store/db"
 import { setShare } from "../src/compute/share"
-import { directionsFor, directionsSaid, heldForDirections, namedFor, setAside, standing } from "../src/collab/directions"
+import { addOwn, directionsFor, directionsSaid, heldForDirections, namedFor, setAside, standing } from "../src/collab/directions"
 import { standingMissing } from "../src/board/directions"
 import { kept, type Kept } from "../src/board/keep"
 
@@ -164,6 +218,29 @@ describe("the rows of a conversation, from its record", () => {
     return { store, path }
   }
 
+  test("the one that leads adds a direction of its own, kept with the run, and its reason for another is kept whole", () => {
+    const { store } = record()
+    try {
+      const before = directionsFor(store, "lead").length
+      const added = addOwn(store, "lead", "  Anneal the   merged program ", "accept a longer program now and then", 5000)
+      expect(added?.had).toBe(false)
+      expect(directionRow(added!.row)).toBe("Anneal the merged program: added by the one that leads · no answer yet")
+      // said again in other words, it is the row that is there
+      expect(addOwn(store, "lead", "anneal merged program", "again")?.had).toBe(true)
+      // a name a mind gave is that mind's row, and nothing is added
+      expect(addOwn(store, "lead", "Exact window encoding", "mine too")?.row.by).toEqual(["fresh-mind-grok"])
+      expect(addOwn(store, "lead", "the of", "no word")).toBeUndefined()
+      expect(directionsFor(store, "lead").length).toBe(before + 1)
+      // it waits for an answer like every other row, and is answered like one
+      expect(openDirections(directionsFor(store, "lead")).map(r => r.name)).toContain("Anneal the merged program")
+      const why = "tried by hand on 50 puzzles: " + "no shorter program at any temperature, ".repeat(12).trim()
+      expect(setAside(store, "lead", "Anneal the merged program", why, 9)?.aside?.why).toBe(why)
+      expect(why.length).toBeGreaterThan(300)
+    } finally { store.close() }
+    // read again from the file: it is kept with the run
+    const again = new Store(join(home, "roguescientist.db"))
+    try { expect(directionsFor(again, "lead").find(r => r.name === "Anneal the merged program")?.by).toEqual([BY_LEAD]) } finally { again.close() }
+  })
   test("while the best stands still, a path that joins the most worked line is not started, whatever the directions say", () => {
     const { store, path } = record()
     try {

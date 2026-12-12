@@ -1099,6 +1099,22 @@ what the lead set aside is kept under `directions:aside:<lead>`.
 `heldForDirections` is asked where the order of the work is held
 (`held` in `src/collab/helpers.ts`).
 
+A row has three sources. A line "Direction:" of an answer is one a mind
+named. A line "Left out:" is one it thought of and left out of what it
+named (`left` on the row, until another mind names it). And `addOwn` keeps
+what the lead adds itself under `directions:own:<lead>`
+(`roguescientist directions add`). `roguescientist think` ends the lead's
+own question with `DIRECTION_FORM`. Nothing of a row is cut, and every
+conversation of the run is read for them.
+
+The Ideas pane (`src/ui/ideas-pane.tsx`, pane kind `ideas`) shows the rows
+that wait. `ideasView` in `src/ui/kit/ideas.ts` makes its rows at a width
+and `ideasHead` the words of its edge. `src/boot.ts` opens it under the
+sub agents when the middle column of a Laboratory conversation is made
+(`middle`), and gives Compute, the sub agents and the ideas the same share
+of the column. The pane reads the record again every three seconds: an
+idea is answered by a command, which is another process.
+
 ### Research that is not training
 
 A board draws benchmarks, comparisons of methods and scaling studies as well
@@ -1160,6 +1176,141 @@ same terminal. It is a development tool and reads nothing from a Rogue Scientist
 conversations (a software task and a trip plan) for looking at the
 components on other kinds of work.
 
+## Prior work: the web for every agent
+
+Every agent runs in one loop with one list of tools (`src/providers/tools.ts`),
+so three entries there reach every agent on every service: `web_search`,
+`open_page` and `note_source`. What they do is in `src/prior/`.
+
+- `search.ts` decides which signed-in service carries a search
+  (`searchRoutes`, `searchWeb`): the first that is there and answers, with
+  what the ones before it said. A route is one object (`SearchRoute`: an id,
+  a name, `unready`, `search`), so another service is one more entry.
+- `src/providers/claude-search.ts` is the one route there is. It starts the
+  Claude command with only its web search switched on, checks from the
+  command's first event that it had that one tool, no MCP server and the
+  subscription's sign-in, and ends the command the moment the search returns
+  (`searchReader`): the links and the search's own summary are in that
+  result, so the model that wraps the search writes nothing.
+- `page.ts` opens an address with no model: `webAddress` refuses what is not
+  the web, redirects are followed by hand so that each hop is checked, and
+  `pageText` turns HTML into text with Bun's `HTMLRewriter` (scripts,
+  styles, menus and hidden parts go; headings, lists and text set as written
+  stay; the links come out as a list).
+- `store.ts` is the record: rows added to
+  `.roguescientist-research/prior-work/record.jsonl` in the project's
+  folder and never changed, pages as files beside it. Four kinds of row:
+  `search`, `page`, `note` (what an agent read in a work: its authors, its
+  year, its line of work, what it adds, how it stands to other works, what
+  it claims) and `survey` (when the survey began and how it ended, with the
+  file it was kept as). `sourcesOf` folds the rows into
+  sources (an address, in how many searches it was found, its latest
+  reading, its notes laid over each other), `standingOf` says how one stands
+  (found, read, noted, replayed), `bestClaimed` the best number a note
+  claims by the direction of the measure (`sameClaim`: one result written
+  with more or fewer digits is one claim), `surveyOf` how the survey stands,
+  `linesOfWork` the noted works by the line each names (`lineKey`: letter
+  case and marks do not make another line; the earliest work of a line
+  first), `workName` a work as a survey cites it, from the names the note
+  gives and with no guessing of family names, `keepSurvey` and `readSurvey`
+  the survey as written (`survey.md` beside the record),
+  `addressKey` makes two ways of writing one address one
+  source, `searchedBefore`, `readBefore` and `nearSearches` are what the
+  tools answer from.
+- `asked.ts` is what an agent gets back, and where the row is written: at the
+  moment the result is there, by the tool, also for a failure. `askNote`
+  writes a note and says where it stands: beside a kept page or not,
+  whether the address was noted before, and the lines of work the record
+  has, so that the next note of a line uses the same words.
+- `survey.ts` holds the words of the survey: what it is told (`surveyTask`,
+  which gives it the skill whole), what the record holds counted from its
+  rows (`recordSaid`), and what the one that leads is told when it ends
+  (`surveySaid`). It also reads a survey as written by its headings
+  (`surveyParts`), joins a line the survey names to the line the notes
+  name (`sameLine`: the same words whatever their order and small words)
+  and takes the marks of markdown out for the page (`plainOf`).
+- `skills/literature-survey/SKILL.md` is how a literature survey is done:
+  one file a person reads and changes, loaded as `SURVEY_SKILL`, as
+  `src/research/skills/scored-experiment/SKILL.md` is for a scored
+  experiment. The five headings it asks for are the ones `surveyParts`
+  reads, and a test holds the two together, with the fields it asks a note
+  for and the fields `note_source` takes.
+
+### The literature survey before the first research paths
+
+The survey is a step of the order (see "The order is held, not coached" under Sub agents and research paths), held where
+the others are: `h.gate` in `src/boot.ts`. `surveyBefore` there starts it
+and says what a request for paths waits for.
+
+- It is started from `lab.onReply` and `lab.onTurnEnd`, so it begins when
+  the brief arrives in the middle of the lead's first turn and works beside
+  the baseline. `surveyKey` in the store keeps that it was started: once
+  for a run, also after a restart.
+- It is not started for a conversation that is no lead in the Laboratory,
+  for one that has a child that is a research path, where
+  `ROGUESCIENTIST_SURVEY=off`, or where `searchRoutes()` is empty or no
+  route answered at the start.
+- `Helpers.askSurvey` (`src/collab/helpers.ts`) makes the conversation: a
+  child of the lead titled `↳ prior-work · A literature survey`, with the
+  lead's permission mode (the readers of Kaggle and Hugging Face are
+  commands), on the lead's agent and model. A turn that ends at the number
+  of tool calls of one turn goes on as the next. `awakeTimeout` ends it
+  after `PATH_MINUTES`, counted in minutes awake.
+- While `Helpers.surveys(leadId)` holds it, the gate adds one more missing
+  thing to a request for paths. When it ends, `wake` tells the lead once,
+  with `surveySaid`.
+- A row `survey` is written to the record when it starts and when it ends.
+  At its end `keepSurvey` writes the survey as written to `survey.md`
+  beside the record, and the row names the file. The lead gets it whole,
+  and by its first 40,000 characters with the file named where it is
+  longer (`MOST`): a real survey was 16,227 characters.
+  When Rogue Scientist is closed while it works, no end is written and
+  nobody is told. At the restart the record still has it as started: that
+  is written as cut, and the survey is started again, on the record the
+  first one left.
+- Its title matches `SURVEY` and not `THOUGHT`. Where a child that only
+  thought is told from a research path (`beforeFirst` in `src/boot.ts`,
+  the paths listed for a fresh mind in `src/board/second.ts`), the survey
+  is told from both: it is neither.
+
+### The Prior work page
+
+`src/ui/prior-pane.tsx` draws the page and `src/ui/kit/prior.ts` makes its
+rows as plain functions (`surveyLine`, `countsLine`, `bestLine`,
+`pageLines`, `priorView`). The pane kind is `prior` in
+`src/workspace/layout.ts`, opened by `openPrior` in `src/ui/actions.ts` in
+a tab of its own, as the Analytics page is. The record and `survey.md` are
+written by other processes, so the page looks every three seconds whether
+either file's size or time changed and reads it again only then.
+
+The page is the literature survey. Two things are read for it:
+
+- the survey as written, by its headings (`surveyParts`): the sentences
+  under "What is established", under each line of work, and under the
+  three parts after them are the survey's own, shown as written;
+- the notes of the record: the works under a line are the notes that name
+  that line (`pageLines` joins the two by name), the earliest first, and
+  one sentence under "What is established" says the best a noted work
+  claims beside the best of this work.
+
+So the lines of work fill from the notes while the survey is still at
+work, and a survey that kept none of the headings is shown whole under the
+lines the notes give. What the survey wrote under "What is established"
+and under a line is folded to its first paragraph where it is longer than
+`FOLD_SAID.from` rows (a real survey wrote 37 rows there, and the lines of
+work were below the first screen). `plainRows` takes the marks of markdown
+out and says which words a line began with in bold, and those are drawn
+bold. What is opened and shut is state of the pane: one
+opened work (`open`), and a set of what was flipped from how it first
+stands (`flipped`: a line of work is open, a long part of the survey and a
+list at the foot are shut). `order` holds the works under the open lines, which `J`
+and `K` move through.
+
+The record is in the project's folder and not in the database because the
+one that leads and its research paths share that folder, the pages are then
+files every agent's own tools read, and a later run in the same folder
+starts with what an earlier one found.
+
 ## Security posture
 
 - Native histories are opened read-only and never written.
@@ -1186,6 +1337,15 @@ components on other kinds of work.
 - Rogue Scientist's built-in file tools resolve paths inside the session's working
   directory. Shell commands start there with the user account's operating
   system permissions.
+- The two tools of the web ask no permission in any mode, also `read-only`:
+  they change nothing but the project's record of prior work. `open_page`
+  opens http and https addresses of the web only. An address on the computer
+  itself or inside a private network is refused as written, also where a
+  page sends on to one; a name that the network resolves to such an address
+  is not caught. The words of a search go to the service that carries it.
+- A search carried by the Claude subscription starts Claude with its web
+  search and no other tool, no MCP server, in an empty folder, and is
+  refused when the command was signed in by a key and not the subscription.
 - Switching to a different provider never moves a transcript silently: it
   opens a draft the user can read and edit, and nothing is sent until Enter.
 - Collaboration passes on only what the workflow names (`{{input}}`, a step's

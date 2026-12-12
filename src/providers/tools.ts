@@ -1,12 +1,14 @@
 /**
  * The small tool set Rogue Scientist gives to models it runs directly. Reads are free;
  * anything that writes or executes goes through a permission request first.
- * Every path is confined to the session's working directory.
+ * Every path is confined to the session's working directory. The two tools of the web
+ * (a search, a page) are reads: they change nothing but the project's record of prior work.
  */
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import type { ToolKind } from "../core/types"
 import { toolEnv } from "./emitter"
+import { askNote, askPage, askSearch, PAGE_AT_ONCE } from "../prior/asked"
 
 export interface ToolSpec {
   name: string
@@ -118,6 +120,41 @@ export const TOOLS: ToolSpec[] = [
       await p.exited
       return { ok: true, output: cap(out.split("\n").slice(0, 200).join("\n")) || "No matches" }
     },
+  },
+  // The web, for every agent whatever its own service can do. Both are kept in the project's record of prior work
+  // at the moment they come back and answered from it where it holds them already (prior/asked.ts).
+  {
+    name: "web_search", kind: "fetch", gated: false,
+    description: "Search the web. Returns the results as titles and addresses, and what the search service wrote of them. Every search is kept in the project's record of prior work, where every agent of the project reads it: words searched before are answered from that record with the time they were searched, unless `again` is true.",
+    parameters: obj({ query: str("The words to search for"), again: { type: "boolean", description: "Search anew, also when these words were searched before in this project" } }, ["query"]),
+    title: a => `Search the web: ${String(a?.query ?? "").replace(/\s+/g, " ").slice(0, 100)}`,
+    run: (a, cwd, signal, sessionId) => askSearch(cwd, a, signal, sessionId),
+  },
+  {
+    name: "open_page", kind: "fetch", gated: false,
+    description: `Open an address of the web (http or https) and read it as text. Returns up to ${PAGE_AT_ONCE.toLocaleString("en-US")} characters starting at \`offset\` (1-based). The whole page is kept as a file in the project's record of prior work, with the page's links at its end, and a page read before is given from that file unless \`again\` is true. What is no text (a PDF) is kept as it came and its path is returned.`,
+    parameters: obj({ url: str("The address, beginning with https:// or http://"), offset: { type: "integer", description: "The first character to return, default 1" }, again: { type: "boolean", description: "Fetch the page anew, also when it was read before in this project" } }, ["url"]),
+    title: a => `Open ${String(a?.url ?? "").slice(0, 110)}`,
+    run: (a, cwd, signal, sessionId) => askPage(cwd, a, signal, sessionId),
+  },
+  {
+    name: "note_source", kind: "fetch", gated: false,
+    description: "Write into the project's record of prior work what a source of the web holds, once you have read it: what it is, who wrote it and when, the line of work it belongs to, what it adds, how it stands to other works, and the best it claims. A search keeps addresses and a page keeps text; this keeps what you read there, so that every other agent of the project, the one that leads and the person have it without reading the page again. A later note of the same address adds to the earlier one: what it leaves out stays as it was.",
+    parameters: obj({
+      url: str("The address of the source"),
+      title: str("Its title"),
+      authors: str("Who wrote it, by family name as a survey cites a work: Trump; Gensane and Ryckelynck; Berthold and others. A group or a project by its own name"),
+      year: { type: "integer", description: "The year it was published" },
+      what: str("What it is, in a word or two: paper, code, notebook, discussion, table of results, documentation"),
+      line: str("The line of work it belongs to, in a few words (an approach or a question several works share). Use the same words for every work of one line: the answer to a note lists the lines the record has"),
+      does: str("What it adds, in a sentence or two: what it showed or built that was not there before"),
+      relates: str("How it stands to other works: what it builds on, improves, contradicts, or what replaced it"),
+      claim: str("The best result it claims, in words: the number, on what, by whom, when. Leave out where it claims none"),
+      score: { type: "number", description: "That result as a number, only where it is on the measure of this work and can be set beside the work's own scores" },
+      replayed: str("Only where it was run here: what came of it, with the number reached"),
+    }, ["url"]),
+    title: a => `Note ${String(a?.title ?? a?.url ?? "").replace(/\s+/g, " ").slice(0, 110)}`,
+    run: (a, cwd, signal, sessionId) => askNote(cwd, a, signal, sessionId),
   },
   {
     name: "write_file", kind: "edit", gated: true,

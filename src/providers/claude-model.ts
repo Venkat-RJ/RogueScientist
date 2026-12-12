@@ -3,7 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { effortFor, type Effort, type Provider } from "../core/types"
-import { detectLocalLogin, localClientPath, localClientSearchPath } from "../discovery/local-login"
+import { detectLocalLogin, localClientPath } from "../discovery/local-login"
+import { claudeEnv } from "./claude-env"
 import { ModelSession, type CompletionRequest } from "./openai"
 import { encodeMore, markOf } from "./codex-thread"
 
@@ -88,12 +89,7 @@ type Part = { type: string; name?: string; input?: unknown; text?: string; think
 async function inference({ id, model, messages, tools, signal, emit }: CompletionRequest, effort?: Effort, retry = false, route?: ClaudeRoute) {
   const cli = localClientPath("claude")
   if (!cli) throw new Error("Claude Code was not found.")
-  const env: Record<string, string> = {}
-  for (const name of ["HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]) {
-    if (process.env[name]) env[name] = process.env[name]!
-  }
-  env.PATH = localClientSearchPath()
-  env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1"
+  const env = claudeEnv()
   // The cache is asked to be kept for an hour: kept for 5 minutes, as the command does by itself, a reply that comes
   // later than that after the one before pays for the whole conversation again, and the replies of a path that asks
   // for many steps at once came 7 to 20 minutes apart (2026-12-09). Writing to the cache of an hour costs more, and

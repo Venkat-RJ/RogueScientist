@@ -19,12 +19,16 @@ export type PaneContent =
   | { type: "board"; sessionId: string }
   /** The column kept for the other models of a conversation, before any is brought in: it becomes the conversation of the first that is. */
   | { type: "others"; sessionId: string }
+  /** What was thought of in a conversation's research and has no answer yet: under its sub agents. */
+  | { type: "ideas"; sessionId: string }
   /** Every agent at work, as one tree: conversations, the helpers they asked for, their subagents, background jobs and collaboration runs. */
   | { type: "agents" }
   | { type: "research" }
   | { type: "compute" }
   /** The lines of work of a conversation that leads research: where its attempts went and what came of them. */
   | { type: "analytics"; sessionId: string }
+  /** The prior work of a conversation that leads research: what was searched, read and noted, and how the survey stands. */
+  | { type: "prior"; sessionId: string }
 
 export interface Pane { id: string; content: PaneContent }
 
@@ -282,10 +286,12 @@ function readContent(v: unknown): PaneContent | undefined {
     case "activity": return { type: "activity", ...(isText(v.runId) ? { runId: v.runId } : {}) }
     case "board": return isText(v.sessionId) ? { type: "board", sessionId: v.sessionId } : undefined
     case "others": return isText(v.sessionId) ? { type: "others", sessionId: v.sessionId } : undefined
+    case "ideas": return isText(v.sessionId) ? { type: "ideas", sessionId: v.sessionId } : undefined
     case "agents": return { type: "agents" }
     case "research": return { type: "research" }
     case "compute": return { type: "compute" }
     case "analytics": return isText(v.sessionId) ? { type: "analytics", sessionId: v.sessionId } : undefined
+    case "prior": return isText(v.sessionId) ? { type: "prior", sessionId: v.sessionId } : undefined
     // a terminal cannot outlive the process that owned it, and a kind this version does not know cannot be drawn
     default: return undefined
   }

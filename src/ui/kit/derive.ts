@@ -29,6 +29,8 @@ export interface HelperView {
 }
 export interface Delegation { helpers: HelperView[]; answered: boolean }
 
+/** A conversation Rogue Scientist started of itself, by its title: a mind that only thought (THOUGHT in board/second.ts) or the literature survey (SURVEY in prior/survey.ts). */
+const OWN_START = /^↳ (fresh-mind|think-|prior-work · )/
 /** The agents an entry asked for, in the order it asked. Empty when it asked for none. */
 export const asksOf = (item: Item) => (item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate") ? parseDelegates(item.text) : [])
 
@@ -91,7 +93,11 @@ export function delegationOf(item: Item, children: SessionRecord[], report: Repo
 export function delegations(items: Item[], children: SessionRecord[], opts: { nameOf: (provider: string) => string; now: number; pendingId?: string; /** Helpers of the request being worked on now, by conversation. */ live?: Map<string, LiveHelper> }): Map<string, Delegation> {
   const out = new Map<string, Delegation>()
   const asking = items.filter(i => asksOf(i).length > 0)
-  const kids = [...children].sort((a, b) => a.createdAt - b.createdAt)
+  // A conversation that Rogue Scientist started itself answers no request: a mind that only thought, the survey of prior
+  // work. Both begin with the first brief, at the moment of the first request for paths, and a request that was
+  // not started was shown as "Started 4 research paths", its first path with the survey's model and time and its
+  // third with a fresh mind's (a live run, 2026-12-12).
+  const kids = children.filter(c => !OWN_START.test(c.title ?? "")).sort((a, b) => a.createdAt - b.createdAt)
   asking.forEach((item, n) => {
     const until = asking[n + 1]?.ts ?? Infinity
     const mine = kids.filter(c => c.createdAt >= item.ts && c.createdAt < until)
@@ -518,9 +524,11 @@ export const isSteps = (row: Item | Steps): row is Steps => !("kind" in row)
 const READS = new Set(["cat", "head", "tail", "nl", "less", "bat", "wc", "file", "stat"])
 const LOOKS = new Set(["rg", "grep", "find", "ls", "fd", "tree", "du", "df", "pwd", "which"])
 /** What a step was, in one word, from the tool and, for a command, the program it ran. */
-export function stepKind(t: ToolItem): "read" | "search" | "run" | "other" {
+export function stepKind(t: ToolItem): "read" | "search" | "web" | "run" | "other" {
   if (t.toolKind === "read") return "read"
   if (t.toolKind === "search") return "search"
+  // a search of the web or a page opened there
+  if (t.toolKind === "fetch") return "web"
   if (t.toolKind !== "exec") return "other"
   const script = t.command ?? (t.title.endsWith("…") ? "" : t.title.replace(/^↳ [^:]+: /, ""))
   const program = lastProgram(script)?.program
@@ -532,9 +540,9 @@ export function stepKind(t: ToolItem): "read" | "search" | "run" | "other" {
 /** What a run of steps says of itself: how many, of which kinds, how many went wrong and how many were a subagent's. */
 export function stepsSummary(steps: Steps): { count: number; kinds: string; failed: number; bySub: number; last?: ToolItem; ms: number } {
   const tools = steps.items.filter((i): i is ToolItem => i.kind === "tool")
-  const n = { read: 0, search: 0, run: 0, other: 0 }
+  const n = { read: 0, search: 0, web: 0, run: 0, other: 0 }
   for (const t of tools) n[stepKind(t)]++
-  const kinds = [n.read ? `read ${n.read}` : "", n.search ? `looked ${n.search}` : "", n.run ? `ran ${n.run}` : "", n.other ? `${n.other} other` : ""].filter(Boolean).join(" · ")
+  const kinds = [n.read ? `read ${n.read}` : "", n.search ? `looked ${n.search}` : "", n.web ? `web ${n.web}` : "", n.run ? `ran ${n.run}` : "", n.other ? `${n.other} other` : ""].filter(Boolean).join(" · ")
   const ms = tools.reduce((sum, t) => sum + (t.endedAt !== undefined ? Math.max(0, t.endedAt - (t.runningSince ?? t.ts)) : 0), 0)
   return { count: tools.length, kinds, failed: tools.filter(t => failedCommand(t)).length, bySub: tools.filter(t => !!t.by).length, last: tools[tools.length - 1], ms }
 }

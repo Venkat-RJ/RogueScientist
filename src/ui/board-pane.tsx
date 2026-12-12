@@ -11,7 +11,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { mkdirSync, readdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { computeCharts, type ComputeCharts } from "../board/compute-scores"
 import { classificationSummary, type Classification } from "../board/classification"
 import { LayoutsCard, usePackingComparison, type LayoutEntry } from "./packing-comparison"
@@ -31,7 +31,7 @@ import type { Item } from "../core/types"
 import { chordLabel, plain, useActive, useApp, useKeys, useTheme, useTopic } from "./context"
 import { BOLD, clamp, clock, fitParts } from "./primitives"
 import type { Board, Panel } from "./kit/blocks"
-import { boardTotals, latestBoard, latestBrief, metricsNotes, metricsView, metricsWarnings, panelTitle, plotView, precise, runsView, scoreView, scoreCount, sourcesOf, squaresView, cornersOf, straight, wholeSources, waitingOf, written, SCORE_FILE, boardShown, scoreFileFault, wideSources, heatmapView, imagesView, pictureSources, spreadSources, preciseAll, panelData, barsView, type Attempt, type BarsView, type HeatView, type PlotAsk } from "./kit/board"
+import { boardTotals, briefNext, briefShare, latestBoard, latestBrief, metricsNotes, metricsView, metricsWarnings, panelTitle, plotView, precise, runsView, scoreView, scoreCount, sourcesOf, squaresView, cornersOf, straight, wholeSources, waitingOf, written, SCORE_FILE, boardShown, scoreFileFault, wideSources, heatmapView, imagesView, pictureSources, spreadSources, preciseAll, panelData, barsView, type Attempt, type BarsView, type HeatView, type BriefShown, type PlotAsk } from "./kit/board"
 import { fitPicture, openPicture, type Opened } from "./kit/pictures"
 import { Chart, Picture, chartExtra, chartPad, chartPixels } from "./kit/chart"
 import { encodePng, hexRgb, lightness, mixRgb, rasterShapes, rgbHex, type Shape } from "./kit/raster"
@@ -535,7 +535,9 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   const [compute, setCompute] = useState<ComputeCharts>()
   // the attempts of the score file, listed under its chart: the row the keyboard is on, the rows that are open, and
   // whether all of them are listed where the first screen holds fewer
-  const [list, setList] = useState<{ at?: number; open: Set<number>; all: boolean; brief: boolean }>({ open: new Set(), all: false, brief: false })
+  const [list, setList] = useState<{ at?: number; open: Set<number>; all: boolean; brief: BriefShown }>({ open: new Set(), all: false, brief: "part" })
+  // the rows the brief takes when nothing cuts it, as it was last drawn
+  const [briefTall, setBriefTall] = useState(0)
   const working = s?.record.status === "working" || s?.record.status === "waiting"
   const turnOutcomes = useMemo(() => outcomes(items, working, cwd), [items, working, cwd])
   const currentItems = useRef(items)
@@ -584,6 +586,12 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   const order = tried ? foldRepeats([...tried.list].reverse(), tried.goal) : []
   const leadRows = clamp(Math.floor((height - 3) * 0.3), 6, 14)
   const most = list.all ? Infinity : attemptsShown(height - 3, leadRows)
+  // how much of the brief is shown, and what a press on it shows next (briefNext): beside a list of attempts it
+  // can be shut to two rows, and one cut at its share of the pane opens whole
+  const beside = !!(lead && tried), briefShut = beside && list.brief === "shut"
+  const briefAlone = !board || !feed
+  const briefCut = !briefAlone && !briefShut && briefTall > briefShare(height) - 2
+  const pressBrief = () => setList(l => ({ ...l, brief: briefNext(l.brief, briefCut, beside) }))
   const openAttempt = (n: number) => {
     setList(l => { const open = new Set(l.open); if (open.has(n)) open.delete(n); else open.add(n); return { ...l, at: n, open } })
     // once it is drawn at its new height it is brought whole into view
@@ -634,7 +642,7 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
     }
     else if (tried && plain(e, "return") && list.at !== undefined) { e.preventDefault(); openAttempt(list.at) }
     else if (tried && plain(e, "a")) { e.preventDefault(); setList(l => ({ ...l, all: !l.all })) }
-    else if (tried && briefed && plain(e, "b")) { e.preventDefault(); setList(l => ({ ...l, brief: !l.brief })) }
+    else if (briefed && plain(e, "b")) { e.preventDefault(); pressBrief() }
     else if (plain(e, "pageup")) { e.preventDefault(); scroll.current?.scrollBy(-0.9, "viewport") }
     else if (plain(e, "pagedown") || plain(e, "space")) { e.preventDefault(); scroll.current?.scrollBy(0.9, "viewport") }
     else if (plain(e, "home")) { e.preventDefault(); scroll.current?.scrollTo(0) }
@@ -668,7 +676,9 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   // The brief is what the work is about (the problem, what is measured, the number to beat, the budget), and it is
   // shown whole: closed to its "Next" line, the person no longer saw what exactly was being worked on. It can be
   // folded, with a click or B, by someone who wants the room for the list.
-  const beside = !!(lead && tried), briefShut = beside && list.brief
+  // Over charts it has a third of the pane (briefShare): one longer than that is cut there, says so at its right,
+  // and a click or B opens it whole.
+  const briefRoom = briefAlone || list.brief === "whole" ? undefined : briefShare(height) - 2
   const briefSays = briefed ? (briefed.brief.stopped ? `Stopped: ${briefed.brief.stopped}` : briefed.brief.problem) : ""
   // The goal the person set (/goal) is the first thing of the brief: what is to be reached, until when, and what
   // Rogue Scientist did about it last. It is said here and not in the chat.
@@ -717,7 +727,8 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   const askedFirst = lead0 && !briefed ? items.find(i => i.kind === "user" && i.source === "user") : undefined
   // the agent asked Rogue Scientist what compute there is (one of the steps before sub agents: src/board/order.ts)
   const looked = lead0 ? items.findLast(i => i.kind === "tool" && asksCompute(`${i.command ?? ""}\n${i.title}`)) : undefined
-  const briefCard = briefed || goalRows || lead0 ? <Card kind="accent" glyph="◆" title={briefed?.brief.title ?? "Brief"} right={briefed ? (briefShut ? "▸ the whole brief" : `as ${agentName} wrote it at ${clock(briefed.ts)}`) : goalRows ? "the goal you set" : `${agentName} has not written it yet`} width={width} onPress={beside && briefed ? () => setList(l => ({ ...l, brief: !l.brief })) : undefined}>
+  const briefCard = briefed || goalRows || lead0 ? <Card kind="accent" glyph="◆" title={briefed?.brief.title ?? "Brief"} right={briefed ? (briefShut ? "▸ the brief" : briefCut && list.brief === "part" ? "▸ the whole brief" : `as ${agentName} wrote it at ${clock(briefed.ts)}`) : goalRows ? "the goal you set" : `${agentName} has not written it yet`} width={width} onPress={briefed && (beside || briefCut || list.brief === "whole") ? pressBrief : undefined}>
+    <box flexShrink={0} maxHeight={briefRoom} overflow="hidden"><box flexShrink={0} onSizeChange={briefShut ? undefined : function (this: BoxRenderable) { setBriefTall(this.height) }}>
     {goalRows ?? (lead0 && !briefShut ? pendingRow("Goal") : null)}
     {briefed ? (briefShut ? wrapText(briefSays, cardInner(width)).slice(0, 2).map((row, i) => <text key={i} fg={c.text} wrapMode="none">{row}</text>)
       : <BriefView core pending={lead0} baselineKnown={baselineKnown} brief={briefed.brief} width={cardInner(width)} live={s.record.status === "working"} short={height < SHORT_PANE} agent={agentName} />)
@@ -728,6 +739,7 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
         {baselineKnown ? bField("Baseline", wrapText(baselineKnown, bRoom), c.text, "baseline") : pendingRow("Baseline")}
       </box> : null}
     {lead0 && !briefShut ? bField("Compute", [looked ? `checked at ${clock(looked.ts)}: what is available` : "pending"], looked ? c.muted : c.faint, "compute") : null}
+    </box></box>
   </Card> : null
   if ((!board || !feed) && briefCard) return <box flexGrow={1} minHeight={0}>
     <scrollbox ref={scroll} focused={active} flexGrow={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>{briefCard}</scrollbox>
@@ -796,9 +808,10 @@ function BoardBody({ sessionId, width, height }: { sessionId: string; width: num
   const chartRows = charts ? plotHeightFor(board, data, room, width, ask, height < SHORT_PANE) : SMALL_PICTURE
   // The brief stays where it is: at the top of the Board, above what scrolls. With no goal it was drawn under the
   // attempts or at the very end, and scrolled away with them (the person wanted the brief to stay in the top right
-  // corner, 2026-12-07). It takes at most half the pane, so the score under it is never pushed out.
+  // corner, 2026-12-07). It takes a third of the pane, so the score under it is never pushed out; opened whole by
+  // the person, as much as the pane has.
   return <box flexGrow={1} minHeight={0}>
-    {briefCard ? <box flexShrink={0} maxHeight={Math.max(6, Math.floor(height / 2))} overflow="hidden">{briefCard}</box> : null}
+    {briefCard ? <box flexShrink={0} maxHeight={list.brief === "whole" ? height : briefShare(height)} overflow="hidden">{briefCard}</box> : null}
     <scrollbox ref={scroll} focused={active} flexGrow={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
       {lead && tried ? <PanelView panel={lead} data={data(lead.source)} width={width} plotHeight={leadRows} now={now} ask={ask} stands={standing(tried, goalSays)} onAttempt={showAttempt} /> : null}
       {lead && tried ? <AttemptsCard attempts={tried} order={order} most={most} all={list.all} turns={attemptTurns(items, tried.list)} outcomes={turnOutcomes} width={width} selected={active ? list.at : undefined} open={list.open}

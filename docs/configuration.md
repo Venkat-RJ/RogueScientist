@@ -311,6 +311,10 @@ marked as working. A run started under `nohup` ignores HUP, as nohup intends.
 | `ROGUESCIENTIST_DISCOVERY=off` | Do not look at other applications' session histories |
 | `ROGUESCIENTIST_PROVIDERS` | Comma-separated provider ids to load (for tests and sandboxes) |
 | `ROGUESCIENTIST_SIM=1` | Enable the scripted test agent |
+| `ROGUESCIENTIST_SEARCH` | Which services carry an agent's search of the web: a comma-separated list of their ids (`claude-cli`), `off` for no search, or `sim` for a simulated search that asks nothing of the web |
+| `ROGUESCIENTIST_SURVEY` | `off` starts no literature survey before the first research paths |
+| `ROGUESCIENTIST_SURVEY_MODEL` | The model of the lead's agent that writes the literature survey (default: the lead's own model) |
+| `ROGUESCIENTIST_SEARCH_MODEL` | The model that wraps a search carried by the Claude subscription (default: its lightest, `haiku`) |
 | `ROGUESCIENTIST_CHARTS=blocks` | Draw a board's charts as coloured half blocks also in a terminal that could show them as real pixels |
 | `ROGUESCIENTIST_BOARD_FEEDBACK=off` | Do not tell an agent what of its board could not be drawn |
 | `ROGUESCIENTIST_LOCAL_CPU_ONLY=1` | Restrict Rogue Scientist Compute to this computer: no job is sent to Kaggle, Colab or Hugging Face |

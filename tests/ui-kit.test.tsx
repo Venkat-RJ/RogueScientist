@@ -162,6 +162,15 @@ describe("what Rogue Scientist reads from a conversation's own records", () => {
     expect(later.helpers.map(h => h.elapsedMs)).toEqual([300_000, 40_000])
   })
 
+  test("a request that was not started is not shown with the conversations Rogue Scientist started of itself at that moment", () => {
+    // the literature survey and a fresh mind begin with the first brief, which is when the first request comes
+    const own = [{ ...record("sv", "claude", "working", T0 + 1, T0 + 500_000), title: "↳ prior-work · A literature survey" }, { ...record("fm", "codex", "idle", T0 + 1, T0 + 6000), title: "↳ fresh-mind-gpt · A view before the work begins" }]
+    expect(delegations([ask], own, { nameOf, now: T0 + 600_000 }).get("ask")!.helpers.map(h => [h.name, h.state, h.sessionId])).toEqual([["Sim Codex", "queued", undefined], ["Sim Claude", "queued", undefined]])
+    // and a request that did start is matched with its own conversations beside them
+    const d = delegations([ask], [...own, record("c1", "codex", "working", T0 + 10, T0 + 20), record("c2", "claude", "working", T0 + 11, T0 + 20)], { nameOf, now: T0 + 60_000 }).get("ask")!
+    expect(d.helpers.map(h => h.sessionId)).toEqual(["c1", "c2"])
+  })
+
   test("a helper that never reported is not shown as finished: at rest with no results, it was stopped", () => {
     const stopped = delegations([ask], [record("c1", "codex", "idle", T0, T0 + 9000), record("c2", "claude", "idle", T0, T0 + 9000)], { nameOf, now: T0 + 60_000 }).get("ask")!
     expect(stopped.helpers.map(h => h.state)).toEqual(["stopped", "stopped"]); expect(standing(stopped.helpers)).toBe("2 stopped")
@@ -647,6 +656,10 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
     expect(rows.map(r => (isSteps(r) ? `steps:${r.items.length}` : r.id))).toEqual(["m1", "steps:3", "m2"])
     expect(rows.flatMap(r => (isSteps(r) ? r.items : [r]))).toEqual(items) // every entry is still there, in order
     expect(stepsSummary(rows[1] as never)).toMatchObject({ count: 3, kinds: "read 1 · looked 1 · ran 1", failed: 0, ms: 1500 })
+    // a search of the web and a page opened there are counted as what they are, not as "other"
+    const web = (id: string, tool: string, title: string): Item => ({ kind: "tool", id, ts: T0, tool, toolKind: "fetch", title, status: "ok", endedAt: T0 + 500 } as unknown as Item)
+    const onTheWeb = quietRows([web("w1", "web_search", "Search the web: square packing"), web("w2", "open_page", "Open https://example.org/a"), run("r", "cat a.py")])
+    expect(stepsSummary(onTheWeb[0] as never)).toMatchObject({ count: 3, kinds: "read 1 · web 2" })
   })
 
   test("a step that still runs, was refused, changed a file, is a subagent or waits for the person keeps its own row", () => {

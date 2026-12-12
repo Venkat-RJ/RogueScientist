@@ -20,6 +20,7 @@ import { stillReached } from "../providers/limits"
 import { ideasOf } from "../collab/ideas"
 import { lastAssistantText } from "../core/reduce"
 import { DIRECTION_FORM } from "./directions"
+import { SURVEY } from "../prior/survey"
 
 /** The makers of the models an agent runs on, as far as a name says: two agents of one family think alike more than two of different ones. */
 export function familyOf(p: { id: string; name: string }): string {
@@ -277,7 +278,7 @@ export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = fa
   const brief = latestBrief([...lead.history, ...lead.items])?.brief
   const first = [...lead.history, ...lead.items].find(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as { text?: string } | undefined
   // one line for each path, by the name and the task it was given, and what each said it would try (roguescientist ideas)
-  const paths = lab.store.sessions(1000).filter(r => r.parentId === lead.record.id && /^↳ [^·]+ · /.test(r.title) && !THOUGHT.test(r.title)).sort((a, b) => a.createdAt - b.createdAt).map(r => `- ${few(r.title.replace(/^↳ /, ""), 150)}`)
+  const paths = lab.store.sessions(1000).filter(r => r.parentId === lead.record.id && /^↳ [^·]+ · /.test(r.title) && !THOUGHT.test(r.title) && !SURVEY.test(r.title)).sort((a, b) => a.createdAt - b.createdAt).map(r => `- ${few(r.title.replace(/^↳ /, ""), 150)}`)
   const ideas: string[] = []
   // a service with a small allowance refuses a long message for its size (HTTP 413 from Groq, a live run, 2026-12-09)
   let room = short ? 2500 - before.join("\n").length : 9000

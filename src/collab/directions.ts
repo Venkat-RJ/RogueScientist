@@ -7,7 +7,7 @@
 import type { Store } from "../store/db"
 import { lastAssistantText } from "../core/reduce"
 import { sharesOf } from "../compute/share"
-import { directionKey, directionsHead, directionsIn, directionsMissing, directionsOf, findDirection, openDirections, standingMissing, type Asides, type Direction, type Named } from "../board/directions"
+import { BY_LEAD, directionKey, directionsHead, directionsIn, directionsMissing, directionsOf, findDirection, openDirections, standingMissing, type Asides, type Direction, type Named } from "../board/directions"
 import { bestScore, clockAt, kept, paceOf, type StoodTold } from "../board/keep"
 import { precise } from "../ui/kit/board"
 import { distances, lineFacts, lineTitle, linesOf } from "../board/lines"
@@ -17,15 +17,18 @@ import { linePaths } from "./lines"
 /** A conversation that only thought for this one, by its title (THOUGHT in board/second.ts). */
 const THOUGHT = /^↳ (fresh-mind|think-)/
 const asidesKey = (leadId: string) => `directions:aside:${leadId}`
+const ownKey = (leadId: string) => `directions:own:${leadId}`
+/** How many conversations are read for what minds named: all of a run. A list of ideas has no number that ends it. */
+const ALL = 1_000_000
 /** How near a new task has to be to an earlier one to count as more of the same: they share more than half of what their words weigh (0 the same words, 1 none in common). */
 const ALIKE = 0.5
 /** What an answer named, by its conversation and when it was last written: an answer that stands is read once. */
-const read = new Map<string, Array<{ name: string; field: string; said: string }>>()
+const read = new Map<string, Array<{ name: string; field: string; said: string; left?: true }>>()
 
 /** Every direction a mind from outside named for this conversation, from the answers that were given whole. */
 export function namedFor(store: Store, leadId: string): Named[] {
   const out: Named[] = []
-  for (const r of store.sessions(1000)) {
+  for (const r of store.sessions(ALL)) {
     if (r.parentId !== leadId || !THOUGHT.test(r.title)) continue
     const at = Math.max(r.createdAt, r.updatedAt ?? 0), key = `${r.id}:${at}`
     let found = read.get(key)
@@ -37,9 +40,26 @@ export function namedFor(store: Store, leadId: string): Named[] {
       read.set(key, found)
     }
     const by = r.title.replace(/^↳ /, "").split(" · ")[0]!.trim()
-    for (const d of found) out.push({ ...d, by, at })
+    for (const d of found) out.push({ ...d, by, at, provider: r.provider, ...(r.model ? { model: r.model } : {}) })
   }
+  // and what the one that leads added itself (addOwn)
+  try { out.push(...(store.get<Named[] | null>(ownKey(leadId), null) ?? [])) } catch { /* the rows of the minds are said without them */ }
   return out
+}
+/**
+ * A direction the one that leads adds itself: a row like any other, with no answer until a path takes it up or it
+ * is set aside. Until this the one that led could answer the rows of others and write none: what it thought of
+ * between two rounds of minds was in its own conversation and nowhere else. `had` where the name means a row that
+ * is there already, which is then given back as it is.
+ */
+export function addOwn(store: Store, leadId: string, name: string, said: string, now = Date.now()): { row: Direction; had: boolean } | undefined {
+  const clean = name.replace(/\s+/g, " ").trim()
+  if (!directionKey(clean)) return undefined
+  const before = findDirection(directionsFor(store, leadId), clean)
+  if (before) return { row: before, had: true }
+  store.atomic(() => store.set(ownKey(leadId), [...(store.get<Named[] | null>(ownKey(leadId), null) ?? []), { name: clean, field: "", said: said.replace(/\s+/g, " ").trim(), by: BY_LEAD, at: now }]))
+  const row = findDirection(directionsFor(store, leadId), clean)
+  return row ? { row, had: false } : undefined
 }
 /** The rows of this conversation. */
 export function directionsFor(store: Store, leadId: string): Direction[] {
@@ -54,7 +74,7 @@ export function setAside(store: Store, leadId: string, name: string, why: string
   const row = findDirection(directionsFor(store, leadId), name)
   if (!row) return undefined
   const all = store.get<Asides | null>(asidesKey(leadId), null) ?? {}
-  all[directionKey(row.name)] = { why: why.trim().slice(0, 300), at: now, ...(done ? { done: true as const } : {}) }
+  all[directionKey(row.name)] = { why: why.trim(), at: now, ...(done ? { done: true as const } : {}) }
   store.set(asidesKey(leadId), all)
   return { ...row, aside: all[directionKey(row.name)]! }
 }

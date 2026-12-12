@@ -1487,6 +1487,24 @@ export function boardTotals(board: Board, data: (source: string) => SourceData):
   return { runs, files, rows, mtime, pictures }
 }
 
+/**
+ * How much of the brief the Board shows: `part`, what fits in its share of the pane; `whole`; or `shut`, its first
+ * two rows.
+ */
+export type BriefShown = "part" | "whole" | "shut"
+/**
+ * The rows the brief may take at the top of a Board of `height` rows, its edges included: a third. It had half, and
+ * with a long brief the chart under it was pushed out of sight: the person no longer saw the chart and asked for
+ * the brief to take less room (2026-12-12).
+ */
+export const briefShare = (height: number) => Math.max(6, Math.floor(height / 3))
+/**
+ * What a press on the brief shows next. One that is `cut` (longer than its share) opens whole first; `fold` is
+ * whether it may be shut to two rows, which it may beside a list of attempts.
+ */
+export const briefNext = (now: BriefShown, cut: boolean, fold: boolean): BriefShown =>
+  now === "shut" ? "part" : now === "part" && cut ? "whole" : fold ? "shut" : "part"
+
 /** The brief of a conversation: the last one its agent handed over in a reply that has finished arriving. */
 export function latestBrief(items: readonly Item[], from = 0): { itemId: string; ts: number; brief: Brief } | undefined {
   for (let i = items.length - 1; i >= from; i--) {

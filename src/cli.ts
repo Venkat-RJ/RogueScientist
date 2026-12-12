@@ -201,6 +201,10 @@ Puts one question to an agent and prints its answer. The agent only thinks: it h
 tools, sees nothing of this work and reads no file, so the question has to hold all it
 needs to know. It answers once, and nothing is sent to anyone.
 
+Rogue Scientist ends the question with what it asks of every mind from outside: a line
+for each direction the answer names, and a line for each other thing it thought of and
+left out. Both are kept as rows (roguescientist directions).
+
 This is how the agents the person keeps for thinking are reached (the settings
 thinks_only, research_roles and model_roles): no research path is given to them.
 roguescientist think alone lists them with their models that are asked. A model the person
@@ -232,6 +236,7 @@ when it began, and the earlier path whose task is nearest to its own.
 const DIRECTIONS_HELP = `roguescientist directions [--as ID] [--json]
 roguescientist directions aside NAME "why" [--as ID]
 roguescientist directions done NAME "what it showed" [--as ID]
+roguescientist directions add NAME "what would be tried" [--as ID]
 
 roguescientist directions lists what minds from outside named as worth a look, a row each: its
 name and the field it comes from, how many minds named it, and how it stands. A row is
@@ -253,6 +258,14 @@ can, and the reason is kept with the row.
 
 roguescientist directions done NAME "what it showed" says that the one that leads looked at a
 row itself, without a path, and keeps what it showed with the row.
+
+roguescientist directions add NAME "what would be tried" adds a row of the one that leads: a
+direction it thought of itself, in two to five words, with one sentence on it. It has
+no answer until a path takes it up or it is set aside, like every other row.
+
+A row may also be one a mind thought of and left out of what it named: each mind is
+asked to end its answer with a line for those too. No row is cut or dropped, however
+many there are.
 
   --as <id>            the conversation you are, when Rogue Scientist cannot tell
   --json               machine-readable
@@ -658,7 +671,11 @@ async function think(words: string[], o: { as?: string; model?: string; cwd: str
       target: { provider: p.id, ...(model ? { model } : {}) }, cwd: o.cwd, title: `↳ think-${p.id} · ${question.replace(/\s+/g, " ").slice(0, 60)}`,
       ...(parent ? { parentId: parent } : {}), role: "helper", permissionMode: "read-only", thinks: true,
     })
-    const end = await lab.ask(s.record.id, question, { source: "collab", from: parent ? (lab.providers.get(lab.store.session(parent)?.provider ?? "")?.name ?? "the one that leads") : "you" })
+    // the question ends as every question to a mind from outside does, so that what it names, and what it thought of
+    // and left out, are kept as rows: one that led asked three times for "one line", and answers of up to 20,000
+    // characters were one row each (a live run, 2026-12-11)
+    const { DIRECTION_FORM } = await import("./board/directions")
+    const end = await lab.ask(s.record.id, `${question}\n\n${DIRECTION_FORM}`, { source: "collab", from: parent ? (lab.providers.get(lab.store.session(parent)?.provider ?? "")?.name ?? "the one that leads") : "you" })
     try { lab.flush() } catch { /* the answer is printed all the same */ }
     const answer = (end.output ?? "").trim()
     // what the service said of its allowance with this answer, as a fact beside the answer
@@ -725,10 +742,10 @@ async function pathsNow(words: string[], as: string | undefined, json: boolean):
   } finally { store.close() }
 }
 
-/** roguescientist directions [aside NAME "why" | done NAME "what it showed"]: what minds from outside named, and what became of each (board/directions.ts). */
+/** roguescientist directions [aside NAME "why" | done NAME "what it showed" | add NAME "what would be tried"]: what minds from outside named, and what became of each (board/directions.ts). */
 async function directionsNow(words: string[], as: string | undefined, json: boolean): Promise<number> {
   const { standing } = await import("./compute/share")
-  const { directionsFor, setAside } = await import("./collab/directions")
+  const { addOwn, directionsFor, setAside } = await import("./collab/directions")
   const { directionRow, directionsText } = await import("./board/directions")
   const store = new Store()
   try {
@@ -744,6 +761,15 @@ async function directionsNow(words: string[], as: string | undefined, json: bool
       const row = setAside(store, leadId, name, why, Date.now(), done)
       if (!row) throw new Stop(`No direction is named "${name}" here. roguescientist directions lists them.`, 1)
       if (json) out(JSON.stringify(row)); else say(directionRow(row))
+      return 0
+    }
+    if (words[0] === "add") {
+      const name = words[1]?.trim(), said = words.slice(2).join(" ").trim()
+      if (!name || !said) throw new Stop('Say the direction in two to five words and what would be tried: roguescientist directions add NAME "what would be tried".', 2)
+      if (st.held) throw new Stop("Only the conversation that leads adds a direction. A research path says what it is about to try with roguescientist ideas.", 1)
+      const added = addOwn(store, leadId, name, said)
+      if (!added) throw new Stop(`"${name}" has no word that could name a direction.`, 2)
+      if (json) out(JSON.stringify(added.row)); else say(added.had ? `A row says this already: ${directionRow(added.row)}` : directionRow(added.row))
       return 0
     }
     if (words.length) throw new Stop(`roguescientist directions takes no "${words[0]}". roguescientist help directions says what it takes.`, 2)
@@ -770,7 +796,9 @@ async function linesNow(name: string | undefined, as: string | undefined, json: 
     try { score = cwd ? readScoreFile(cwd) : undefined } catch { score = undefined }
     const all = linesOf(linePaths(store, leadId, score))
     if (json) { out(JSON.stringify({ paths: all.paths.map((p, i) => ({ name: p.name, line: all.lines[all.lineOf[i]!]!.name, started: p.started, atWork: p.atWork, rows: p.rows, improved: p.improved, nearest: all.nearest[i] !== undefined ? all.paths[all.nearest[i]!]!.name : undefined })), lines: all.lines.map(l => ({ ...l, paths: l.paths.map(i => all.paths[i]!.name) })), rows: all.rows }, null, 2) + "\n"); return 0 }
-    const text = linesText(all, name)
+    let known: number | undefined
+    try { known = store.get<{ known?: number } | null>(`kept:${leadId}`, null)?.known } catch { /* said without it */ }
+    const text = linesText(all, name, undefined, known)
     if (name && text.length === 1) throw new Stop(text[0]!, 1)
     for (const line of text) say(line)
     return 0

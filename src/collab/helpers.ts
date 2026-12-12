@@ -34,6 +34,7 @@ import { parseShare, pathEndedKey, setShare, shareOf, shareText, shareWritten, S
 import { directionsSaid, heldForDirections } from "./directions"
 import { NAME } from "../core/name"
 import { awakeTimeout, sleptBetween } from "../core/awake"
+import { SURVEY_TITLE } from "../prior/survey"
 
 export interface HelperAsk {
   agent: string; model?: string; task: string
@@ -259,6 +260,60 @@ export class Helpers {
   }
   /** Whether minds from outside think for this conversation now. */
   thinks(leadId: string): boolean { return this.thinking.has(leadId) }
+  /** The survey of prior work that is at work for a conversation now, and by when Rogue Scientist ends it (askSurvey). */
+  private surveying = new Map<string, { sessionId: string; ends: number }>()
+  /**
+   * The survey of prior work, started by Rogue Scientist before the first research paths (prior/survey.ts): one conversation
+   * of its own that searches the web, reads sources and notes them in the project's record. It works with the
+   * tools and the permissions of the one that leads, since the readers of Kaggle and Hugging Face are commands, and
+   * it has the time every research path has. A turn of it that ends at the number of tool calls of one turn goes
+   * on as the next, as a path's does. `ended` is called with its report, or with why none came, and returns what
+   * is said to the one that leads: that wakes it once. Where it returns nothing, nothing is said. Returns why it
+   * could not be started, when it could not.
+   */
+  askSurvey(leadId: string, ask: HelperAsk, who: string, limitMs: number, started: (sessionId: string, ends: number) => void, ended: (got: { who: string; sessionId: string; report?: string; none?: string }) => string | undefined): string | undefined {
+    const lead = this.lab.session(leadId)
+    if (!lead) return "the conversation is not open"
+    const provider = this.findAny(ask.agent)
+    if (!provider) return `${ask.agent} is not available`
+    if (this.surveying.has(leadId)) return "a survey is at work already"
+    const session = this.lab.createSession({
+      target: { provider: provider.id, ...(ask.model ? { model: ask.model } : {}), ...(ask.effort ? { effort: ask.effort } : {}) }, cwd: lead.record.cwd,
+      title: SURVEY_TITLE, parentId: leadId, role: "helper", permissionMode: lead.permissionMode,
+    })
+    const id = session.record.id, ends = Date.now() + limitMs, minutes = Math.max(1, Math.round(limitMs / 60_000))
+    this.surveying.set(leadId, { sessionId: id, ends })
+    try { started(id, ends) } catch { /* it surveys, unrecorded */ }
+    this.onHelper?.(leadId, id, 0, 1)
+    this.log(leadId, "survey.started", "roguescientist", `Started a literature survey for "${lead.record.title}"`, { sessionId: id, agent: provider.id, ...(ask.model ? { model: ask.model } : {}) })
+    this.changed(leadId)
+    let late = false
+    // its minutes are minutes awake, as a path's are
+    const timer = awakeTimeout(() => { late = true; void this.lab.cancel(id) }, limitMs)
+    timer.unref()
+    void (async (): Promise<{ report?: string; none?: string }> => {
+      let end = await this.lab.ask(id, ask.task, { source: "collab", from: "Rogue Scientist" })
+      while (!late && end.reason === "limit" && /tool rounds/i.test(end.error ?? "")) end = await this.lab.ask(id, ROUNDS_GO_ON, { source: "collab", from: "Rogue Scientist" })
+      const report = (end.output ?? "").trim()
+      if (end.reason === "completed" && report) return { report }
+      // ended at its time: what it had written last is what it brought, and that is said with it
+      if (late) return { none: `Rogue Scientist ended it after the ${minutes} ${minutes === 1 ? "minute" : "minutes"} it had` }
+      return { none: end.reason === "cancelled" ? "it was stopped before it finished" : `it ${end.reason === "completed" ? "ended without one" : `failed${end.error ? `: ${end.error.replace(/[.\s]+$/, "")}` : ""}`}` }
+    })().catch((err: unknown): { report?: string; none?: string } => ({ none: `it failed: ${(err as Error)?.message ?? "no reason was given"}` })).then(got => {
+      timer.clear()
+      this.surveying.delete(leadId)
+      this.changed(leadId)
+      let said: string | undefined = ""
+      try { said = ended({ who, sessionId: id, ...got }) } catch { /* said in a sentence */ }
+      // nothing to say: Rogue Scientist is closing, and the survey is started again when it is opened
+      if (said === undefined) return
+      this.log(leadId, "survey.ended", "roguescientist", got.report ? "The literature survey ended and was given to the agent" : `The literature survey brought no survey: ${got.none}`, { sessionId: id })
+      if (this.lab.session(leadId)) this.wake(leadId, said || `The literature survey that Rogue Scientist started before the first research paths has ended${got.none ? ` and brought no survey: ${got.none}` : ""}. Research paths no longer wait for it.`)
+    })
+    return undefined
+  }
+  /** The survey of prior work that is at work for this conversation now. */
+  surveys(leadId: string): { sessionId: string; ends: number } | undefined { return this.surveying.get(leadId) }
   /** What a request for paths was last said to leave unused, for each conversation that leads. */
   private leftSaid = new Map<string, string>()
   /**

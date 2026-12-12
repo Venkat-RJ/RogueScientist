@@ -110,6 +110,24 @@ bun tools/sim-lines.ts                     # ten sample paths
 bun tools/sim-lines.ts --tasks FILE.json   # the paths of a real run
 ```
 
+To see the Ideas pane the same way, with ideas named, left out, taken up,
+set aside and added by the lead:
+
+```sh
+bun tools/sim-ideas.ts
+```
+
+To see the Prior work page the same way, with a record of prior work as a
+literature survey would have left it: notes with their lines of work, and
+the survey as written (every work and address in it is made up). It prints
+the page as it opens, with two lines of work shut and a list opened, with a
+work opened, and at two smaller sizes:
+
+```sh
+bun tools/sim-prior.ts                   # the survey ended
+bun tools/sim-prior.ts --state started   # the survey still at work
+```
+
 It starts Rogue Scientist in the Laboratory on a throwaway home, writes research
 paths with their tasks into that home's record and their attempts into the
 score file, opens the page and prints the screen with the first line
@@ -249,6 +267,8 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 
 | File | What it covers |
 |---|---|
+| `tests/prior.test.ts` | The web for every agent: a page of HTML as text (what goes, what stays, links as a list), addresses that are no part of the web refused also behind a redirect, the record of prior work (rows, one address written two ways, sources), Claude's search read from its command's events (found, not started as asked, failed, a limit, an answer with no search), which service carries a search, what an agent gets back (kept at once, answered from the record, close earlier searches named, a long page in parts, a page with no text, failures kept), and the three tools in every agent's list. A note of a source (kept as a row, said back where it stands, a later note laid over an earlier one, one claim written with more or fewer digits read as one; the authors, year and line of work of a literature survey, the lines of the record said back, a work cited by the names its note gives). The words of the literature survey (what it is told, with the skill file whole; that the skill's headings are the ones the page reads and its note fields the ones the tool takes; what the record holds by line of work; what the lead is told at its end, and the survey kept as a file), a survey as written read by its headings, and the rows of the Prior work page: the lines of work filling from the notes, the survey's parts, a line shut, a work opened, the lists opened, every row inside its width at four widths. No test asks anything of the web: `tests/preload.ts` sets `ROGUESCIENTIST_SEARCH=off`, and with no search no survey is started in any other test. The survey at the start of a run (it starts with the brief, a request for paths waits for it, it reaches the lead once and is kept as a file, no second one is started) is in `tests/boot.test.ts` |
+| `tests/ideas-pane.test.ts` | The rows of the Ideas pane: only what waits, the latest first, who had it, an opened idea whole, no length that ends the list |
 | `tests/workspace.test.ts` | Tabs, splits, stacks, floating panes, resize, close, a split that does not fit, saving and restoring a layout, damaged saved layouts |
 | `tests/render-log.test.ts` | React keeps no measurement of its renders once `src/ui/no-render-log.ts` is loaded, a control that it does without, and that the program's entry loads it first |
 | `tests/overlay-layout.test.ts` | Overlay sizes at every terminal width, list position markers, preview text |
@@ -365,6 +385,226 @@ terminal emulator draws glyphs. The program was not driven by hand in Apple
 Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
+
+### Where the lines of work have landed, December 11
+
+Read on a copy of the record of a live run on Santa 2026 (led by Claude,
+8.5 hours, 30 research paths), with the run still at work on its own copy
+of the code. `roguescientist lines` of the changed code began:
+
+"30 research paths in 9 lines of work, grouped by what their tasks say. 384
+attempts by paths. The attempts are spread as if over 5.2 of the 9 lines.
+The own bests of the 8 lines of work that have a score lie within 1.5% of
+each other (154,053 to 156,389). The best result known of others is
+122,168."
+
+Checked by the type check and by `tests/directions.test.ts`,
+`tests/lines.test.ts`, `tests/breadth.test.ts`, `tests/keep.test.ts` and
+`tests/agent-helpers.test.ts`. Not checked: the sentence as it
+is said with a request for paths and with a plateau (`src/boot.ts`), which
+no test reaches, and no agent has read it in a real run yet. What the
+record of that run showed is in [known issues](known-issues.md).
+
+### The Ideas pane, December 11
+
+Seen in a simulated Laboratory run (`bun tools/sim-ideas.ts`) at 200x56,
+150x46 and 110x36: the pane opens under the sub agents, the three panes of
+the column share its rows, five ideas wait and two are answered, the two a
+mind left out say so, and a click opens an idea whole with its field and
+the models that had it. `roguescientist directions add` and
+`roguescientist directions aside` answered as the tests say.
+
+Seen in a real run the same night (a competition, the lead on a Claude
+subscription, restarted on its own record): the lead asked sixteen minds
+from outside, nine answered, and seven of those wrote "Left out:" lines
+after the directions they named. The rows went from 20 to 97, 40 of them
+left out, and the pane listed what waited. One model copied the words
+"Left out:" twice into its lines; the form no longer invites that and the
+reader takes the doubled words off.
+
+Not seen: an agent adding a direction of its own in a real run, and the
+pane opening by itself after a restart of a real run (it was opened by its
+command there; the fix was seen in a simulated restart).
+
+### The brief's share of the Board, December 12
+
+Seen in a simulated run restored with a long brief and a score file, at
+200x56 and 150x40: the brief takes a third of the Board and closes with
+its own edge, the chart and fourteen attempts are in sight under it, its
+right says "▸ the whole brief", a click opens it whole, the next shuts it
+to two rows, and one more shows it as before.
+
+Not seen: the same in a real run.
+
+### The web for every agent, December 12
+
+Checked by the type check and `tests/prior.test.ts` (24 tests), and seen
+with real agents in a fresh home and folder, each allowed only to read:
+
+- One request to the Claude command with only its web search switched on:
+  the result was there after 5 seconds with 10 links and the search's own
+  summary, signed in by the subscription, with no other tool and no MCP
+  server.
+- Claude (Sonnet) on a question that needs the web: it searched (7 s),
+  opened a page that had moved (71 characters and one link), followed that
+  link to the new page (151,835 characters) and answered, 34 seconds in
+  all. Three rows were in the record and two pages kept as files.
+- Gemini (`gemini-3.8-flash`, a service with no search of its own here), in
+  the same folder on the same question: its search was carried by the
+  Claude subscription (6 s), it opened two pages and answered. Six rows
+  stood in one record under two conversations.
+- It worded its search another way, so the record answered it nothing: it
+  never learned what the first agent had found. Since then every search
+  result names the earlier searches of the project with close words.
+- Claude again, in the interface, asked for two searches and a page: the
+  words Gemini had used were answered from the record and nothing was asked
+  of the web, the new search named the two earlier ones and marked two
+  results as read, and the page came from its kept file. The agent then
+  corrected its first answer from that page. The conversation folds the
+  three steps into "Worked 27s 3 lookups" and shows each with its own row
+  when opened.
+- Pages opened by hand: an arXiv abstract, a paper's HTML page (83,079
+  characters, given in parts), a GitHub repository, Wikipedia, a PDF (kept
+  as it came), and a Kaggle page drawn by scripts (said to hold no text).
+
+Not seen: a search carried by any service but Claude; Claude at its limit
+with a second service taking over (there is no second one); the tools used
+by the one that leads and its research paths in a long run; GPT via Codex
+using the two tools (its plan was at its limit).
+
+### The survey of prior work, December 12
+
+Checked by the type check, `tests/prior.test.ts` (37 tests), three tests in
+`tests/boot.test.ts`, one in `tests/ui-kit.test.tsx`, and the ten test
+files beside the change (317 tests). The page was read at 170x48, 110x36
+and 80x30 from `bun tools/sim-prior.ts`. The full suite was not run.
+
+Seen in a real run in a fresh home and an empty folder, the lead Claude
+Fable on high reasoning, on the task of the run before it ("Pack 11 unit
+squares into the smallest square you can"):
+
+- The lead wrote its judge and its baseline, searched once and noted three
+  sources itself, and handed over its brief four minutes in, with a request
+  for four research paths in the same reply.
+- The survey started in that second, on the lead's agent and model, and its
+  conversation opened in the column of the sub agents. The request was not
+  started, and the lead was told: "Missing before research paths can start:
+  the survey of prior work that Rogue Scientist started when the brief was
+  on the Board (its report reaches you when it ends, by 12:47 at the
+  latest) and the views from outside ...". The ten minds asked before the
+  first paths were asked as before: the survey did not count as a path.
+- The survey made 17 searches, opened 40 pages and wrote 37 notes, and
+  ended by itself after 9 minutes with a report of four sections. In the run
+  before it, without the survey, 23 sub agents made no search in 29 minutes.
+- The lead was told once, with the report and the record's own counts: 18
+  searches, 130 sources found, 42 pages read, 38 with a note, 88 found and
+  not opened. The survey's own report said "about 44 pages read": the
+  counts said to the lead are the code's.
+- The lead worked on beside the survey: it rebuilt the published packing
+  from its formulas and had the best known side, 3.877084, as a row of its
+  own before the survey ended.
+- The Prior work page, opened from the commands, showed the survey's end,
+  the counts, 38 noted sources with their numbers and kinds, the read ones
+  and the ones only found.
+
+Found in that run and changed since:
+
+- Sources write one result with more or fewer digits (3.87708, 3.877084,
+  3.8770835900228). Read as three numbers, the shortest was said to be the
+  best a source claims. One claim written shorter is now read as one
+  claim, and the source with the most digits is the one named.
+- The chat showed the request that was not started as "Started 4 research
+  paths", its first path with the survey's model and time and its third
+  with a fresh mind's: a request was matched with any conversation of the
+  same agent started at that moment. Conversations Rogue Scientist starts
+  of itself are no longer matched to a request.
+- A source with a title in characters two columns wide made its row 23
+  columns too wide. Titles are padded by the columns they take.
+
+Four minutes after the survey ended, the lead asked for four paths again
+and they started, named after ideas from the survey's report and from the
+views from outside. The run was stopped there: its agents from the
+commands, its seven jobs each by its id.
+
+Not seen: a survey ended by its hour, a restart while a survey is at work
+(a test has the record and the store as a restart finds them, and the
+survey starts again),
+a survey on another agent than Claude, how much of a plan a survey uses,
+and the three changes above in a real run (the record of that run was
+drawn again with the changed code, and reads as meant).
+
+### The literature survey, December 12
+
+The owner read the Prior work page of the run above, a table of sources
+with the number each claims, and asked why it says only a score: it needs
+to be a literature survey. The survey and the page were rebuilt for that:
+how a literature survey is done is a skill file the survey is given whole,
+a note holds the authors, the year and the line of work of a work, the
+survey as written is kept as a file, and the page follows the survey by
+lines of work.
+
+Checked by the type check, `tests/prior.test.ts` (42 tests), three tests in
+`tests/boot.test.ts`, and the five test files nearest the change (243
+tests). The page was read at 170x48, 110x36 and 80x30 from
+`bun tools/sim-prior.ts`, with the survey ended and still at work. The
+full suite ran once before the commit: 1,357 tests in 78 files, none
+failed.
+
+Seen in a real run in a fresh home and an empty folder, the same task and
+lead as the run above (Claude Fable on high reasoning), with the views from
+outside switched off to spare the plan:
+
+- The lead noted five works itself before its brief, each with its
+  authors, its year and a line of work: the tool's own description was
+  enough for that.
+- The survey started in the second the brief arrived. The lead's request
+  for four paths in that reply was not started, and the chat showed it as
+  "Asked for 4 research paths", each "not started": the wrong "Started 4
+  research paths" of the run above did not come back.
+- While the survey worked, the Prior work page showed the lines of work
+  filling from the notes.
+- The survey made 25 searches, opened 43 pages and wrote 36 notes, 30 of
+  them with a line of work, and ended by itself after 13 minutes. It wrote
+  under the five headings the skill asks for: nine statements under "What
+  is established", each with its work and whether it was read there; four
+  lines of work, each with its works in order and where the line stands;
+  what is open; what it looked for and did not find, with the words it
+  searched; what it could not read. It wrote no advice.
+- Rogue Scientist kept the survey as `survey.md` (16,227 characters) and
+  told the lead once, with the record's counts and the noted works by line
+  of work: 27 searches, 184 sources found, 46 pages read, 35 works with a
+  note in 4 lines of work.
+- The page showed what is established, the four lines with 8, 19, 5 and 3
+  works by author and year, and the parts after them, with no row wider
+  than the page at 211, 170, 106, 76 and 40 columns.
+
+Found in that run and changed since:
+
+- The lead got the first 12,000 characters of the survey, so the part on
+  what is open in the literature did not reach it. A survey is now given
+  whole up to 40,000 characters.
+- "What is established" was 37 rows and each line's text about 15, so the
+  lines of work and their works were below the first screen. A long part
+  is now its first paragraph until a click.
+- The survey begins statements and list points in bold ("**Optimality.**",
+  "**Trump 1979**"). The marks were taken out and the words read as plain
+  text: they are drawn bold now.
+- A note had its authors as "Levy, after Ahmed", and the page joined the
+  two as "Levy and after Ahmed". One or two names are shown as written.
+- The lines were named in small letters and read so beside the headings. A
+  line's name begins with a capital on the page.
+- The lead was told the lines by how many works each has. They are said in
+  the order the survey wrote them.
+
+The window was then restarted on the same home and folder with the changed
+code, and the page read as meant with the real survey. The run was stopped
+once the survey had reached the lead: its one running agent from the
+commands. Its eight jobs had completed.
+
+Not seen: research paths started after a literature survey (the run was
+stopped before the lead asked again), a survey that keeps none of the
+headings, a survey that names a line in other words than its notes, a
+survey on another agent than Claude, and how much of a plan a survey uses.
 
 ### The checks on GitHub, December 11
 

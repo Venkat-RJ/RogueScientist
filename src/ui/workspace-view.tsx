@@ -13,21 +13,24 @@ import { AgentsPane, atWork, atWorkText } from "./agents-pane"
 import { BoardPane } from "./board-pane"
 import { ResearchPane } from "./research-pane"
 import { AnalyticsPane } from "./analytics-pane"
+import { PriorPane } from "./prior-pane"
 import { ComputePane } from "./compute-pane"
 import { computeHeadlines } from "./compute-glance"
-import { closePane, leadHere, openAnalytics, openCompute, openResearch } from "./actions"
+import { closePane, leadHere, openAnalytics, openCompute, openPrior, openResearch } from "./actions"
 import { latestBoard } from "./kit/board"
 import { sweepShells } from "./terminals"
 import { Boundary, PaneError } from "./boundary"
 import { AgentIcon } from "./agent-icon"
 import { backToList, listBehind, OthersPane } from "./others-pane"
+import { IdeasPane, ideasOfConversation } from "./ideas-pane"
+import { ideasHead } from "./kit/ideas"
 import { agentMark } from "./kit/marks"
 import { FRAME_MIN_H, FRAME_MIN_W, sectionBottom } from "./kit/section"
 
 
 /** Below this a pane's contents are not drawn at all: there is no room for them, and layout arithmetic must never go negative. */
 const MIN_BODY_W = 12, MIN_BODY_H = 2
-const contentKey = (pane: Pane) => { const c = pane.content; return c.type === "session" ? c.sessionId : c.type === "terminal" ? c.termId : c.type === "board" ? `board:${c.sessionId}` : c.type === "others" ? `others:${c.sessionId}` : c.type }
+const contentKey = (pane: Pane) => { const c = pane.content; return c.type === "session" ? c.sessionId : c.type === "terminal" ? c.termId : c.type === "board" ? `board:${c.sessionId}` : c.type === "others" ? `others:${c.sessionId}` : c.type === "ideas" ? `ideas:${c.sessionId}` : c.type }
 
 /** A pane's contents, fenced: an error in one pane is shown in that pane and logged, and everything else keeps working. */
 function Body({ pane, tab, w, h, boxed }: { pane: Pane; tab: Tab; w: number; h: number; boxed?: boolean }) {
@@ -42,7 +45,7 @@ function Body({ pane, tab, w, h, boxed }: { pane: Pane; tab: Tab; w: number; h: 
  * pane then sits in the edge of its first frame, and no bar is drawn over it (kit/section.ts). In a narrow or low
  * tile, and in a floating pane, which has an edge already, they are drawn as before.
  */
-const framesItself = (pane: Pane, w: number, h: number) => (pane.content.type === "others" || pane.content.type === "compute") ? w >= FRAME_MIN_W && h >= FRAME_MIN_H
+const framesItself = (pane: Pane, w: number, h: number) => (pane.content.type === "others" || pane.content.type === "ideas" || pane.content.type === "compute") ? w >= FRAME_MIN_W && h >= FRAME_MIN_H
   // the Research library is a few rows of links: it has the room in a lower tile too
   : pane.content.type === "research" && w >= FRAME_MIN_W && h >= 5
 
@@ -52,7 +55,7 @@ const framesItself = (pane: Pane, w: number, h: number) => (pane.content.type ==
  * A conversation that is alone on the screen keeps the whole of it and has no frame.
  */
 const tileFrames = (pane: Pane, w: number, h: number, several: boolean) => w >= FRAME_MIN_W && h >= FRAME_MIN_H
-  && (pane.content.type === "analytics" || (several && (pane.content.type === "session" || pane.content.type === "new" || pane.content.type === "agents" || pane.content.type === "logs")))
+  && (pane.content.type === "analytics" || pane.content.type === "prior" || (several && (pane.content.type === "session" || pane.content.type === "new" || pane.content.type === "agents" || pane.content.type === "logs")))
 
 const at = (r: Rect) => ({ position: "absolute" as const, left: r.x, top: r.y, width: r.w, height: r.h })
 
@@ -104,6 +107,10 @@ function describe(app: ReturnType<typeof useApp>, pane: Pane, tab: Tab): { title
       const lead = pane.content.type === "others" ? pane.content.sessionId : "", n = app.lab.activeSessions().filter(s => s.record.parentId === lead && (s.record.status === "working" || s.record.status === "waiting")).length
       return { title: "Sub agents", meta: n ? `${n} at work side by side` : "none at work", glyph: "◌", tone: n ? "agent" : "faint", busy: false, named: true }
     }
+    case "ideas": {
+      const rows = ideasOfConversation(app, content.sessionId)
+      return { title: "Ideas", meta: ideasHead(rows), glyph: "✦", tone: rows.length ? "warn" : "faint", busy: false, named: true }
+    }
     case "agents": {
       const live = app.lab.activeSessions(), work = atWork(live)
       const moving = live.some(s => s.record.status === "working" || s.record.status === "waiting") || work.subagents + work.jobs > 0
@@ -113,6 +120,10 @@ function describe(app: ReturnType<typeof useApp>, pane: Pane, tab: Tab): { title
     case "analytics": {
       const s = app.lab.session(content.sessionId)
       return { title: "Analytics", meta: s?.record.title ?? "", glyph: "▥", tone: s?.record.status === "working" ? "agent" : "faint", busy: false, named: true }
+    }
+    case "prior": {
+      const s = app.lab.session(content.sessionId)
+      return { title: "Prior work", meta: s?.record.title ?? "", glyph: "▤", tone: s?.record.status === "working" ? "agent" : "faint", busy: false, named: true }
     }
     case "compute": {
       // the pane keeps this up to date and says so on the bus (compute-pane.tsx)
@@ -137,10 +148,12 @@ function PaneBody({ pane, tab, w, h, boxed }: { pane: Pane; tab: Tab; w: number;
     case "activity": return <ActivityPane paneId={pane.id} runId={content.runId} width={w} height={h} />
     case "board": return <BoardPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} />
     case "others": return <OthersPane key={content.sessionId} paneId={pane.id} sessionId={content.sessionId} width={w} height={h} boxed={boxed} />
+    case "ideas": return <IdeasPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} boxed={boxed} />
     case "agents": return <AgentsPane width={w} height={h} />
     case "research": return <ResearchPane key={tab.cwd} cwd={tab.cwd} width={w} boxed={boxed} />
     case "compute": return <ComputePane cwd={tab.cwd} width={w} height={h} boxed={boxed} />
     case "analytics": return <AnalyticsPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} />
+    case "prior": return <PriorPane key={content.sessionId} sessionId={content.sessionId} width={w} height={h} />
   }
 }
 
@@ -157,7 +170,7 @@ function TitleBar({ pane, tab, focused, mark, width, floating, edge, onClose, on
   const app = useApp()
   const c = useTheme()
   // a subagent that ends between turns changes only its conversation's transcript, and the mark here says it works
-  useTopic(pane.content.type === "session" ? `session:${pane.content.sessionId}` : pane.content.type === "compute" ? "compute" : pane.content.type === "others" ? "sessions" : "workspace")
+  useTopic(pane.content.type === "session" ? `session:${pane.content.sessionId}` : pane.content.type === "compute" ? "compute" : pane.content.type === "others" || pane.content.type === "ideas" ? "sessions" : "workspace")
   const d = describe(app, pane, tab)
   const budget = width >= 44 ? Math.floor(width * 0.42) : width >= 30 ? Math.floor(width * 0.5) : 0
   const meta = [d.meta, ...(d.short ?? [])].find(m => m.length <= budget) ?? (width >= 44 ? d.meta : "")
@@ -360,6 +373,9 @@ export function TabBar({ width }: { width: number }) {
     </box> : null}
     {showCompute && (ws.focused?.content.type === "analytics" || leadHere(app)) ? <box flexShrink={0} paddingX={1} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); openAnalytics(app) } }}>
       <text fg={c.agent} attributes={ws.focused?.content.type === "analytics" ? BOLD : 0} selectable={false}>Analytics</text>
+    </box> : null}
+    {showCompute && (ws.focused?.content.type === "prior" || leadHere(app)) ? <box flexShrink={0} paddingX={1} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); openPrior(app) } }}>
+      <text fg={c.agent} attributes={ws.focused?.content.type === "prior" ? BOLD : 0} selectable={false}>Prior work</text>
     </box> : null}
     <box flexGrow={1} />
     {right.length ? <box flexShrink={0} paddingX={1} onMouseDown={e => { if (e.button === 0) { e.preventDefault(); app.open("inbox") } }}>

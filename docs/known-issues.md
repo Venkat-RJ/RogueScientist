@@ -7,6 +7,41 @@ by GPT via Codex.
 
 **Not good enough yet**
 
+- **Nine lines of work landed on one score, and nothing said so.** Read
+  from the record of a run on Santa 2026 (11 December 13:36 to 22:00, led
+  by Claude): 30 research paths in 9 lines of work, the attempts spread as
+  if over 5.2 of the 9 lines, and the own bests of the eight lines with a
+  score within 1.5% of each other (154,053 to 156,389), while the best
+  result known of others was 122,168. Every search in the run took only a
+  shorter program: none took a longer one in order to leave a low point.
+
+  What the record shows of why. The lead never asked for its lines
+  (`roguescientist lines` was not called once in 8.5 hours). Of 22 answers
+  of minds from outside none named such a search: four of the minds named
+  simulated annealing in their thinking, nine times, and left it out of
+  the answer. The thinking of a mind is not read for directions. The lead
+  asked minds three times itself (`roguescientist think`), each time for
+  one construction and one line, and answers of 3,500 to 20,800 characters
+  came back as one row each at most. The sentence of a plateau was never
+  said: as late as 21:24 the best made a gain of more than a hundredth of
+  the way to the best known of others (from 154,553 to 154,176), so by
+  that measure it had not stood, and no minds were asked after the first
+  round before the paths.
+
+  What is built: where the lines have landed is now said as one sentence,
+  with the result of every request for paths, with the sentence of a
+  plateau and at the head of `roguescientist lines` (`landedSaid` in
+  `src/board/lines.ts`). Every mind is asked to end its answer with a line
+  for what it thought of and left out, and those are rows; the lead adds
+  rows of its own; its own questions to minds end with the same request;
+  and the rows that wait are on the screen, in the Ideas pane. All of it
+  has tests and none of it has been seen in a real run.
+
+  What is open: a run that gains a little every hour is never said to
+  stand, so the one question that asks minds for an assumption all the
+  work shares is never asked of it. And whether a model, asked for what it
+  left out, writes it down is not known.
+
 - **A run spent a day and almost none of its gain came from its
   experiments.** Both cost and time were spent for little. Read from the record of
   the run on Squares in Squares (8 December 20:48 to 9 December 18:45), its
@@ -690,6 +725,61 @@ by GPT via Codex.
 - **No images or attachments** in prompts.
 
 ## Partly implemented
+
+- **Prior work.** Every agent can search the web, open a page and note what
+  a work holds, every search, page and note is kept in the project's
+  record, a literature survey is written before the first research paths,
+  and the Prior work page shows it by lines of work. What is not there yet:
+  - One service carries searches, the Claude subscription. Where it is not
+    signed in or is at its limit, no agent can search, and no survey is
+    started. Which other services have a search of their own has not been
+    checked.
+  - The survey runs once, at the start. Nothing reads a source again later
+    to see what is new, and nothing surveys again when the work has stood
+    still.
+  - The survey holds the first research paths for as long as it works, an
+    hour at most. In two real runs it took 9 and 13 minutes. The lead
+    cannot end it early, and a person can only stop it from its own
+    conversation.
+  - The survey runs on the lead's agent and model, and that one model
+    reads every page itself. On a strong model that is a cost: in one real
+    survey of 13 minutes its 125 tool calls returned 778,354 characters to
+    the model. The search itself is already carried by the lightest model.
+    Giving the reading to lighter sub agents, with the strong model only
+    coordinating and writing, was talked about and left for later.
+  - The survey's sentences and the notes are what an agent wrote. Nothing
+    checks a note against its page or a sentence against its work, and the
+    best claimed is not drawn on the Board or across the chart.
+  - A line of work is joined between the survey's text and the notes by its
+    name. Where the survey names a line in other words than its notes, the
+    line stands twice: once with the survey's words and no works, once
+    with the works and no words.
+  - The page reads the survey by the five headings the skill asks for. A
+    survey that kept none of them is shown whole, as one text.
+  - `J` and `K` open the next work and do not scroll the page to it.
+  - A source that only a search found is listed with the title the search
+    service gave it, which can be a word like "html 1".
+  - A page that a browser draws with scripts reads as empty (Kaggle's pages
+    are such; `roguescientist research kaggle` reads those). A PDF is kept
+    as a file and not read as text.
+  - One paper has many addresses (its versions, its abstract, its PDF, an
+    address with a query a redirect added) and each counts as a source of
+    its own. In a real literature survey two works stood twice in their
+    line of work for that reason.
+  - The year of a note is the agent's reading. A page about a packing of
+    1979 was noted with the year the page was last changed.
+  - An agent that only thinks has no tools, so it cannot search.
+  - Which services carry a search is set by `ROGUESCIENTIST_SEARCH` only,
+    and the survey is switched off by `ROGUESCIENTIST_SURVEY=off` only:
+    there is no row for either in Settings.
+  - A research path is not asked to search. In the first real run with the
+    tools, no path searched on its own.
+
+- **Jobs after the window is quit.** Jobs a run started on this computer
+  keep running when its window is quit with `Ctrl+Q`. Nothing says so at
+  the quit. `roguescientist compute jobs` lists them and `roguescientist
+  compute stop` ends one (seen in a real run, 2026-12-12: six jobs were
+  still at work after the window was gone).
 
 - **Boards.** A board has seven kinds of panel: figures, a row for each run,
   lines, the score of an experiment, a layout of squares, a heat map of two

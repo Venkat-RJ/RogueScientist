@@ -13,8 +13,18 @@
  * one direction when the names they gave share half their words.
  */
 
-/** What every mind from outside is asked to end its answer with, so that each direction can be kept as a row. */
-export const DIRECTION_FORM = "End your answer with one line for each direction you named, in exactly this form, the name in two to five words and the field it comes from in brackets: Direction: NAME (FIELD): one sentence on what would be tried."
+/**
+ * What every mind from outside is asked to end its answer with, so that each direction can be kept as a row: what
+ * it named, and what it thought of and left out.
+ *
+ * The second half is there since a live run (Santa 2026, 2026-12-11): four minds named simulated annealing in their
+ * thinking, nine times, and none of their answers had it. The thinking of a mind is read by nobody, so the search
+ * that later moved the best was on no row, and every path went on taking only what was shorter. A mind is asked for
+ * one direction or a few, and what it weighed against them is lost unless it is asked for that too.
+ */
+export const DIRECTION_FORM = "End your answer with one line for each direction you named, in exactly this form, the name in two to five words and the field it comes from in brackets: Direction: NAME (FIELD): one sentence on what would be tried. After those, one line for each other thing you thought of and did not name above, a method or an approach, in the same form with Left out in the place of Direction, as in: Left out: NAME (FIELD): one sentence on what it is."
+/** Who a row is by where the one that leads added it itself (roguescientist directions add). */
+export const BY_LEAD = "the one that leads"
 
 export interface Named {
   name: string
@@ -25,6 +35,10 @@ export interface Named {
   /** The mind that named it, and when its answer came. */
   by: string
   at: number
+  /** The mind thought of it and left it out of what it named. */
+  left?: true
+  /** The service the mind was asked on and its model, where the record says. */
+  provider?: string; model?: string
 }
 export interface Direction {
   /** A direction is known by the name it was first given. */
@@ -36,6 +50,10 @@ export interface Direction {
   first: number
   /** The research paths that took it up, by their names. */
   taken: string[]
+  /** Every mind that had it left it out of what it named: it is a row all the same. */
+  left?: true
+  /** The services and models of the minds that had it, each once, where the record says. */
+  from?: Array<{ provider: string; model?: string }>
   /**
    * Answered by the one that leads: set aside with its reason, or, with `done`, looked at by itself, with what that
    * showed. A lead ran five of 24 directions itself (a bootstrap over whole users, a count of requests with no
@@ -60,15 +78,23 @@ export function sameDirection(a: string, b: string): boolean {
   return both / (x.length + y.size - both) >= 0.5
 }
 
-const LINE = /^[ \t>*#-]*\**\s*Direction\s*\**\s*:\s*\**\s*(.+?)\s*\**\s*\(([^()\n]{2,80})\)\s*\**\s*:\s*(.+?)\s*$/gim
-/** The directions an answer ends with, in the form the mind was asked for. An answer without the form has none. */
-export function directionsIn(text: string): Array<{ name: string; field: string; said: string }> {
-  const out: Array<{ name: string; field: string; said: string }> = []
+const LINE = /^[ \t>*#-]*\**\s*(Direction|Left[ -]out)\s*\**\s*:\s*\**\s*(.+?)\s*\**\s*\(([^()\n]{2,80})\)\s*\**\s*:\s*(.+?)\s*$/gim
+/**
+ * The directions an answer ends with, in the form the mind was asked for: those it named, and those it thought of
+ * and left out. An answer without the form has none. Nothing of a line is cut: a row is read whole where it is opened.
+ */
+export function directionsIn(text: string): Array<{ name: string; field: string; said: string; left?: true }> {
+  const out: Array<{ name: string; field: string; said: string; left?: true }> = []
   for (const m of text.matchAll(LINE)) {
-    const name = m[1]!.replace(/[*_`]/g, "").trim(), field = m[2]!.replace(/[*_`]/g, "").trim(), said = m[3]!.replace(/[*_`]/g, "").trim()
+    // The words said twice are said once: asked for a line "beginning with the words Left out: Left out: NAME", a
+    // model wrote seven rows named "Left out: ..." (a live run, 2026-12-12).
+    const left = !/^d/i.test(m[1]!), name = m[2]!.replace(/[*_`]/g, "").trim().replace(/^(?:(?:left[ -]out|direction)\s*:\s*)+/i, ""), field = m[3]!.replace(/[*_`]/g, "").trim(), said = m[4]!.replace(/[*_`]/g, "").trim()
     // the form itself, said back, is no direction
     if (!name || !nameWords(name).length || /^NAME$/i.test(name)) continue
-    if (!out.some(o => directionKey(o.name) === directionKey(name))) out.push({ name: name.slice(0, 80), field: field.slice(0, 60), said: said.slice(0, 300) })
+    const had = out.find(o => directionKey(o.name) === directionKey(name))
+    // named and left out in one answer: it was named
+    if (had) { if (!left) delete had.left; continue }
+    out.push({ name, field, said, ...(left ? { left: true as const } : {}) })
   }
   return out
 }
@@ -81,8 +107,14 @@ export function directionsOf(named: Named[], took: Array<{ path: string; from: s
   const rows: Direction[] = []
   for (const n of [...named].sort((a, b) => a.at - b.at)) {
     const had = rows.find(r => sameDirection(r.name, n.name))
-    if (had) { if (!had.by.includes(n.by)) had.by.push(n.by); continue }
-    rows.push({ name: n.name, field: n.field, said: n.said, by: [n.by], first: n.at, taken: [] })
+    const from = n.provider ? { provider: n.provider, ...(n.model ? { model: n.model } : {}) } : undefined
+    if (had) {
+      if (!had.by.includes(n.by)) had.by.push(n.by)
+      if (!n.left) delete had.left
+      if (from && !had.from?.some(f => f.provider === from.provider && f.model === from.model)) had.from = [...(had.from ?? []), from]
+      continue
+    }
+    rows.push({ name: n.name, field: n.field, said: n.said, by: [n.by], first: n.at, taken: [], ...(n.left ? { left: true as const } : {}), ...(from ? { from: [from] } : {}) })
   }
   for (const t of took) { const row = findDirection(rows, t.from); if (row && !row.taken.includes(t.path)) row.taken.push(t.path) }
   for (const row of rows) { const aside = asides[directionKey(row.name)]; if (aside) row.aside = aside }
@@ -110,11 +142,19 @@ export function directionState(r: Direction): string {
 /** The first sentence of the rows and of the command. */
 export function directionsHead(rows: Direction[]): string {
   if (!rows.length) return "No mind from outside has named a direction yet."
+  const own = rows.some(r => r.by.includes(BY_LEAD)), left = rows.filter(r => r.left).length
   const taken = rows.filter(r => r.taken.length).length, done = rows.filter(r => !r.taken.length && r.aside?.done).length, aside = rows.filter(r => !r.taken.length && r.aside && !r.aside.done).length, open = rows.length - taken - done - aside
-  return `${count(rows.length, "direction")} named by minds from outside: ${taken} taken by a path, ${done ? `${done} looked at by the one that leads, ` : ""}${aside} set aside, ${open} with no answer yet.`
+  return `${count(rows.length, "direction")} named by minds from outside${own ? " and by the one that leads" : ""}: ${taken} taken by a path, ${done ? `${done} looked at by the one that leads, ` : ""}${aside} set aside, ${open} with no answer yet.${left ? ` ${left === 1 ? "1 of them is one a mind" : `${left} of them are ones a mind`} thought of and left out of what it named.` : ""}`
+}
+/** Who a row is by, in words: how many minds, the one that leads, and whether it was left out of what they named. */
+export function directionBy(r: Direction): string {
+  // two models asked under one name (think-huggingface) are two minds: counted by their models where the record has them
+  const minds = Math.max(r.by.filter(b => b !== BY_LEAD).length, r.from?.length ?? 0), lead = r.by.includes(BY_LEAD)
+  const who = [minds ? count(minds, "mind") : "", lead ? BY_LEAD : ""].filter(Boolean).join(" and ")
+  return r.left ? `thought of and left out by ${who}` : `${lead && !minds ? "added" : "named"} by ${who}`
 }
 /** One row as a sentence: its name and field, how many named it, and how it stands. */
-export const directionRow = (r: Direction) => `${r.name} (${r.field}): named by ${count(r.by.length, "mind")} · ${directionState(r)}`
+export const directionRow = (r: Direction) => `${r.name}${r.field ? ` (${r.field})` : ""}: ${directionBy(r)} · ${directionState(r)}`
 /** The whole of it as text, for the command: those with no answer first. */
 export function directionsText(rows: Direction[]): string[] {
   if (!rows.length) return [directionsHead(rows)]
@@ -122,7 +162,7 @@ export function directionsText(rows: Direction[]): string[] {
   return [
     directionsHead(rows), "",
     ...order.flatMap(r => [`- ${directionRow(r)}`, `    ${r.said} (${r.by.join(", ")})`]), "",
-    'A research path takes one up with from="NAME" on its request. roguescientist directions done NAME "what it showed" says you looked at one yourself. roguescientist directions aside NAME "why" sets one aside.',
+    'A research path takes one up with from="NAME" on its request. roguescientist directions done NAME "what it showed" says you looked at one yourself. roguescientist directions aside NAME "why" sets one aside. roguescientist directions add NAME "what would be tried" adds one of your own.',
   ]
 }
 /**

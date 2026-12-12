@@ -1906,3 +1906,28 @@ describe("the pane Rogue Scientist opens for a board", () => {
     core.store.close()
   })
 })
+
+describe("the brief's share of the Board", () => {
+  test("a third of the pane, and never fewer than six rows", async () => {
+    const { briefShare } = await import("../src/ui/kit/board")
+    expect(briefShare(55)).toBe(18)
+    expect(briefShare(38)).toBe(12)
+    expect(briefShare(14)).toBe(6)
+    // it had half: with a long brief the chart under it was out of sight
+    for (const h of [20, 30, 40, 55, 80]) expect(briefShare(h)).toBeLessThan(h / 2)
+  })
+  test("a press: a brief that is cut opens whole, then shuts, then is as it was", async () => {
+    const { briefNext } = await import("../src/ui/kit/board")
+    // longer than its share, beside a list of attempts
+    expect(briefNext("part", true, true)).toBe("whole")
+    expect(briefNext("whole", true, true)).toBe("shut")
+    expect(briefNext("shut", true, true)).toBe("part")
+    // one that fits has nothing more to open: it shuts and opens
+    expect(briefNext("part", false, true)).toBe("shut")
+    expect(briefNext("shut", false, true)).toBe("part")
+    // with no list beside it there is nothing to make room for: it is never shut
+    expect(briefNext("part", true, false)).toBe("whole")
+    expect(briefNext("whole", true, false)).toBe("part")
+    expect(briefNext("part", false, false)).toBe("part")
+  })
+})
