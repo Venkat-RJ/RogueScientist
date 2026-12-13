@@ -24,7 +24,7 @@ Install Bun and `uv`. Run `bun install --frozen-lockfile`, then
 full suite as described in [AGENTS.md](../AGENTS.md#how-to-check-a-change).
 The research tests use `uv` to run Python 3.11 or newer.
 
-Run the [README's local job](../README.md#run-a-local-job) from a temporary
+Run the [local job with no model account](compute.md#try-a-job-with-no-model-account) from a temporary
 project with the linked launcher. It should complete and retrieve `sum.txt`
 containing `5050`. This checks the install, the launcher and the local
 compute path without model or cloud accounts.

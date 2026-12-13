@@ -34,4 +34,4 @@ to do.
 
 ## The rest
 
-[Security](../SECURITY.md) · [Licence](../LICENSE) · [Notices](../NOTICE.md) · [How to cite](../README.md#cite)
+[Security](../SECURITY.md) · [Licence](../LICENSE) · [Notices](../NOTICE.md) · [How to cite](../CITATION.cff)

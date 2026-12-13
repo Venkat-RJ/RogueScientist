@@ -10,7 +10,7 @@ On this page:
 [What a job reads and writes](#what-a-job-reads-and-writes) ·
 [Google Colab](#google-colab)
 
-[Try a local job](../README.md#run-a-local-job) · [Research and compute shares](research.md#who-decides-where-a-job-runs)
+[Try a job with no model account](#try-a-job-with-no-model-account) · [Research and compute shares](research.md#who-decides-where-a-job-runs)
 
 ## The Compute pane
 
@@ -50,6 +50,28 @@ credit are reviewed through the Compute pane.
 > [Observed timeout behavior](known-issues.md#behaviour-to-know-about)
 
 [Connect Kaggle](research.md#kaggle) · [Run a Hugging Face job](research.md#run-on-hugging-face-compute)
+
+## Try a job with no model account
+
+This runs one job on your Mac, in a throwaway home and project, with no model
+account and no Ghostty window. Paste it into a new terminal window:
+
+```sh
+# A throwaway home and project, with no model and no remote machines
+export ROGUESCIENTIST_HOME="$(mktemp -d)" ROGUESCIENTIST_PROVIDERS=sim
+export ROGUESCIENTIST_DISCOVERY=off ROGUESCIENTIST_LOCAL_CPU_ONLY=1
+cd "$(mktemp -d)"
+
+# Start a job on this Mac, and keep its ID
+id=$(roguescientist compute submit --runtime local --name "Sum 1 to 100" -- \
+  sh -c 'echo $((100 * 101 / 2)) > "$ROGUESCIENTIST_ARTIFACT_DIR/sum.txt"' | cut -f1)
+
+# Wait for it, then read the file it wrote
+roguescientist compute wait "$id"
+cat ".roguescientist-compute/$id/sum.txt"
+```
+
+It prints `5050`.
 
 ## Train a model locally
 
