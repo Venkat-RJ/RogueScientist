@@ -105,6 +105,8 @@ Agents act without asking by default. To change that, see
   `0.83678` ROC-AUC. [Notebook](https://www.kaggle.com/code/venkateshwarjambula/sharechat-row-only-model-follows-the-rule)
 - **Top 10% of 3,000 teams** in Kaggle's Squares in Squares, score
   `22.0771`. [Notebook](https://www.kaggle.com/code/venkateshwarjambula/squares-in-squares-22-0771188)
+- **1,019th of 5,695 teams** in Kaggle's Santa 2026, score `124,523`, with
+  the competition still open. [Competition](https://www.kaggle.com/competitions/santa-2026)
 
 ## Learn more
 
