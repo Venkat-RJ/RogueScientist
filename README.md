@@ -68,8 +68,9 @@ curl -fsSL https://venkat-rj.github.io/RogueScientist/install.sh | bash
 ```
 
 The script installs [Bun](https://bun.sh) if it is missing, puts a copy in
-`~/.local/share/roguescientist` and links `roguescientist` into
-`~/.local/bin`. Run it again to update.
+`~/.local/share/roguescientist`, links `roguescientist` into `~/.local/bin`
+and adds that folder to your `PATH`. Open a new terminal and run
+`roguescientist`. Run the script again to update.
 
 By hand, with Bun installed:
 

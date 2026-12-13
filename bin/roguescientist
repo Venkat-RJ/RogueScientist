@@ -8,9 +8,15 @@ while [ -L "$SELF" ]; do
   case "$TARGET" in /*) SELF="$TARGET" ;; *) SELF="$(dirname "$SELF")/$TARGET" ;; esac
 done
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+# Bun just installed is not on the PATH of a terminal opened before: it is looked for where its installer puts it
 if ! command -v bun >/dev/null 2>&1; then
-  echo "$ME needs Bun (https://bun.sh). Install it, then run $ME again." >&2
-  exit 127
+  BUN_DIR="${BUN_INSTALL:-$HOME/.bun}/bin"
+  if [ -x "$BUN_DIR/bun" ]; then
+    PATH="$BUN_DIR:$PATH"; export PATH
+  else
+    echo "$ME needs Bun (https://bun.sh). Install it, then run $ME again." >&2
+    exit 127
+  fi
 fi
 # Bun configures itself from the directory it is started in: the .env files, bunfig.toml (with its preload
 # scripts) and tsconfig.json found there all apply to the program it runs. That directory must be Rogue Scientist's

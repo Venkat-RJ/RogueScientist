@@ -14,7 +14,7 @@ main() {
   local repo="https://github.com/Venkat-RJ/RogueScientist.git"
   local dir="${ROGUESCIENTIST_DIR:-$HOME/.local/share/roguescientist}"
   local bin="${ROGUESCIENTIST_BIN:-$HOME/.local/bin}"
-  local link="$bin/roguescientist" bun new_bun=""
+  local link="$bin/roguescientist" bun new_bun="" new_path=""
   # Bun's own installer puts it under BUN_INSTALL when that is set, else under ~/.bun
   local bun_home="${BUN_INSTALL:-$HOME/.bun}"
 
@@ -57,11 +57,25 @@ main() {
 
   say ""
   say "Rogue Scientist is installed."
+  # the folder of the command is added to the PATH of new terminals, once, as Bun's own installer does for Bun
   case ":$PATH:" in
     *":$bin:"*) ;;
-    *) say "$bin is not on your PATH. Add it with: echo 'export PATH=\"$bin:\$PATH\"' >> ~/.zshrc" ;;
+    *)
+      local rc line="export PATH=\"$bin:\$PATH\""
+      case "${SHELL##*/}" in
+        bash) rc="$HOME/.bash_profile" ;;
+        *) rc="$HOME/.zshrc" ;;
+      esac
+      if [ -f "$rc" ] && grep -qF "$line" "$rc"; then
+        say "$bin is on the PATH of new terminals (set in $rc)."
+      else
+        printf '\n# Rogue Scientist\n%s\n' "$line" >> "$rc"
+        say "Added $bin to the PATH in $rc."
+      fi
+      new_path=1
+      ;;
   esac
-  [ -n "$new_bun" ] && say "Bun was installed just now: open a new terminal so your shell finds it."
+  [ -n "$new_path" ] && say "Open a new terminal so it finds roguescientist."
   [ -d /Applications/Ghostty.app ] || say "Rogue Scientist opens in the Ghostty terminal: https://ghostty.org/download"
   say "Start it with: roguescientist"
 }
