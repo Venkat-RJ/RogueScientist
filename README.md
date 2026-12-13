@@ -11,7 +11,11 @@ each a research path and a share of compute, and combines what they find.
 You watch all of it on one screen: the conversation, the machines, the sub
 agents and the score.
 
-![Rogue Scientist welcome screen with simulated sessions](docs/images/welcome.png)
+![A real run in Laboratory mode: the lead's conversation on the left, the machines and four research paths at work in the middle, and on the right the Board with the brief, the score by attempt and the attempts](docs/images/laboratory.png)
+
+*A real run on a Kaggle competition, ten hours in: Claude leads, four
+research paths are at work, and models of eight services have been brought
+in.*
 
 This is an early macOS prototype.
 [Known issues](docs/known-issues.md) · [Licence and notices](NOTICE.md)
@@ -54,6 +58,8 @@ You can also run the launcher by absolute path from any project.
 2. Press **F3** to choose your model.
 3. Send a message.
 
+![Rogue Scientist welcome screen with simulated sessions](docs/images/welcome.png)
+
 Rogue Scientist can use an existing Codex or Claude Code sign-in. Other
 connections and what each needs are in the
 [provider guide](docs/providers.md).
@@ -70,8 +76,6 @@ connections and what each needs are in the
 2. Give the lead a task and tell it how success is measured.
 3. Watch. Rogue Scientist checks that the lead wrote a brief, measured a
    baseline and looked at the available compute before it starts paths.
-
-![A lead waiting for a research path: the path with its hour as a bar, its experiments in the Sub agents tree, and the Board with the first score](docs/images/laboratory.png)
 
 What to know while it runs:
 
