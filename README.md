@@ -60,11 +60,11 @@ lands on the Board with its evidence, and the lead builds on what works.
 
 ## Install
 
-You need a Mac, the [Ghostty](https://ghostty.org/download) terminal, and a
-Codex or Claude Code sign-in (or [another provider](docs/providers.md)).
+You need a Mac, [Bun](https://bun.sh), the [Ghostty](https://ghostty.org/download)
+terminal, and a Codex or Claude Code sign-in (or
+[another provider](docs/providers.md)).
 
 ```bash
-curl -fsSL https://bun.sh/install | bash        # Bun, if you do not have it
 git clone https://github.com/Venkat-RJ/RogueScientist.git
 cd RogueScientist
 bun install --frozen-lockfile
