@@ -17,15 +17,15 @@ path of its own, and runs their experiments side by side on this Mac,
 Kaggle, Google Colab and Hugging Face. It keeps what works and combines what
 the paths find. You watch all of it on one screen.
 
-![A real run in Laboratory mode: the lead's conversation on the left, the machines and four research paths at work in the middle, and on the right the Board with the brief, the score by attempt and the attempts](docs/images/laboratory.png)
+![A real run in Laboratory mode, sped up: the lead's conversation on the left, the machines and the research paths at work in the middle, and on the right the Board with the brief, the score by attempt and the attempts](docs/images/run.gif)
 
-*A real run on a Kaggle competition, ten hours in: Claude leads, four
-research paths are at work, and models of eight services have been brought
-in.*
+*Ninety minutes of a real run on a Kaggle competition, ten hours in, shown
+in fourteen seconds: Claude leads, research paths start and end side by
+side, and models of eight services are brought in.*
 
 | Worked | Experiments | Services brought in | Paid for compute |
 | :---: | :---: | :---: | :---: |
-| **10 h 15 m** | **826** | **8** | **$4.34** |
+| **11 h 57 m** | **955** | **8** | **$4.49** |
 
 This is an early macOS prototype.
 [Known issues](docs/known-issues.md) · [Licence and notices](NOTICE.md)
@@ -37,6 +37,11 @@ This is an early macOS prototype.
 - **A Board beside the conversation.** The brief, every scored attempt, the charts and the evidence behind each result.
 - **Prior work first.** A literature survey is written before the first research paths start, and every agent can search the web.
 - **Nothing hidden.** What each agent does, what a run has spent, and one Inbox for anything that needs you.
+
+<p align="center"><img src="docs/images/paths.gif" width="640" alt="The sub agents of a real run, sped up: the services brought in, and three research paths at work side by side with their experiments and their share of compute"></p>
+
+*The sub agents of the same run: the services brought in, and research paths
+at work side by side, each with its experiments and its share of compute.*
 
 ## What it has done
 
