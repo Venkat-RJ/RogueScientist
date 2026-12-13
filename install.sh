@@ -15,18 +15,20 @@ main() {
   local dir="${ROGUESCIENTIST_DIR:-$HOME/.local/share/roguescientist}"
   local bin="${ROGUESCIENTIST_BIN:-$HOME/.local/bin}"
   local link="$bin/roguescientist" bun new_bun=""
+  # Bun's own installer puts it under BUN_INSTALL when that is set, else under ~/.bun
+  local bun_home="${BUN_INSTALL:-$HOME/.bun}"
 
   [ "$(uname -s)" = Darwin ] || fail "Rogue Scientist runs on macOS."
   command -v git >/dev/null 2>&1 || fail "git is needed. Install Apple's command line tools with: xcode-select --install"
 
   if command -v bun >/dev/null 2>&1; then
     bun="$(command -v bun)"
-  elif [ -x "$HOME/.bun/bin/bun" ]; then
-    bun="$HOME/.bun/bin/bun"
+  elif [ -x "$bun_home/bin/bun" ]; then
+    bun="$bun_home/bin/bun"
   else
     say "Installing Bun from bun.sh"
     curl -fsSL https://bun.sh/install | bash >/dev/null
-    bun="$HOME/.bun/bin/bun"
+    bun="$bun_home/bin/bun"
     [ -x "$bun" ] || fail "Bun did not install. See https://bun.sh"
     new_bun=1
   fi
