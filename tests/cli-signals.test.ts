@@ -160,7 +160,7 @@ describe("the interface", () => {
     await sleep(800) // before, the screen was given back within this time while the program ran on without one
     expect(t.raw().slice(mark)).not.toContain("\x1b[?1049l"); expect(t.proc.exitCode).toBeNull()
     await t.type("still here after the signal")
-    expect(await until(() => t.screen().includes("still here after the signal"))).toBe(true); expect(t.screen()).toContain("A laboratory for AI agents")
+    expect(await until(() => t.screen().includes("still here after the signal"))).toBe(true); expect(t.screen()).toContain("An AI research lab running LLMs")
     t.write("\x11") // Ctrl+Q: there is typed text now, so quitting asks first
     expect(await t.shows("Quit Rogue Scientist?")).toBe(true); expect(t.screen()).toContain("1 unsent message will be lost")
     t.write("\x11") // and the same key again means yes

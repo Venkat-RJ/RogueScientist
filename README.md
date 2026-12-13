@@ -1,21 +1,34 @@
 # Rogue Scientist
 
-**A laboratory for AI agents, in your terminal.**
+**An AI research lab running LLMs, CPUs, and GPUs across providers at once.**
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 [![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](#install)
 
+Most research with AI runs one model on one computer: Codex runs only GPT,
+Claude Code runs only Claude, and the machine sits mostly idle. Rogue
+Scientist puts every model and every computer you have on one problem at
+once.
+
 Open a project, choose a model, and say what you want in one sentence. That
-model leads the research. It brings in other models as sub agents, gives
-each a research path and a share of compute, and combines what they find.
-You watch all of it on one screen: the conversation, the machines, the sub
-agents and the score.
+model leads the research. It brings in models of other providers as sub
+agents (GPT, Claude, Gemini, Grok and free models), gives each a research
+path of its own, and runs their experiments side by side on this Mac,
+Kaggle, Google Colab and Hugging Face. It keeps what works and combines what
+the paths find. You watch all of it on one screen.
 
 ![A real run in Laboratory mode: the lead's conversation on the left, the machines and four research paths at work in the middle, and on the right the Board with the brief, the score by attempt and the attempts](docs/images/laboratory.png)
 
 *A real run on a Kaggle competition, ten hours in: Claude leads, four
 research paths are at work, and models of eight services have been brought
 in.*
+
+| One night on a live Kaggle competition | |
+| --- | --- |
+| Worked | 10 h 30 m |
+| Experiments | 836 |
+| Services whose models were brought in | 8 |
+| Paid for compute | $4.38 |
 
 This is an early macOS prototype.
 [Known issues](docs/known-issues.md) · [Licence and notices](NOTICE.md)
@@ -24,8 +37,8 @@ This is an early macOS prototype.
 
 | | |
 | --- | --- |
-| **One lead, many models** | The model you choose leads. It brings in other models as sub agents, each on a research path of its own |
-| **Compute put to use** | This Mac, Kaggle, Google Colab and Hugging Face side by side. The lead allots each path its share |
+| **Every provider at once** | The model you choose leads. It brings in models of other providers as sub agents, each on a research path of its own |
+| **Every computer at once** | This Mac, Kaggle, Google Colab and Hugging Face side by side. The lead allots each path its share |
 | **A Board beside the conversation** | The brief, every scored attempt, the charts and the evidence behind each result |
 | **Prior work first** | A literature survey is written before the first research paths start, and every agent can search the web |
 | **Nothing hidden** | What each agent does, what a run has spent, and one Inbox for anything that needs you |
@@ -150,7 +163,7 @@ repository" button gives the same entry in other formats.
 ```bibtex
 @software{roguescientist,
   author  = {Jambula, Venkateshwar Reddy},
-  title   = {Rogue Scientist: a laboratory for AI agents},
+  title   = {Rogue Scientist: an AI research lab running LLMs, CPUs, and GPUs across providers at once},
   year    = {2026},
   version = {0.1.0},
   url     = {https://github.com/Venkat-RJ/RogueScientist}

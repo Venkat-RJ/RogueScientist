@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use Rogue Scientist in your work, please cite it as below."
-title: "Rogue Scientist: a laboratory for AI agents"
+title: "Rogue Scientist: an AI research lab running LLMs, CPUs, and GPUs across providers at once"
 type: software
 authors:
   - given-names: Venkateshwar Reddy

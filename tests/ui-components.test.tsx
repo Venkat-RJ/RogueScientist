@@ -15,7 +15,7 @@ const { testRender } = await import("@opentui/react/test-utils")
 const { Boundary, Crashed, PaneError } = await import("../src/ui/boundary")
 const { ActiveContext, AppContext } = await import("../src/ui/context")
 const { Composer, composerFoot, draftPaging, draftPlace, historyStep, newlineBinding } = await import("../src/ui/composer")
-const { ART, NAME_BLOCK, conversationStatus, detectedCount, detectedShown, doingNow, gitFacts, messageRows, modeEscape, recentPlan, span, stageColumns, agentRows, standingOf, statusHints, statusInfo, foldRepeats, welcomeShape, welcomeStage, welcomeTop, STAGE_MIN, STAGE_NAME } = await import("../src/ui/status-text")
+const { ART, NAME_BLOCK, conversationStatus, detectedCount, detectedShown, doingNow, gitFacts, messageRows, modeEscape, recentPlan, span, stageColumns, agentRows, standingOf, statusHints, statusInfo, foldRepeats, welcomeShape, welcomeStage, welcomeTop, STAGE_MIN, STAGE_NAME, taglineRows, TAGLINE } = await import("../src/ui/status-text")
 const { nameRows, nameWidth, scientistSize } = await import("../src/ui/kit/welcome-art")
 const { diffKinds, diffStat } = await import("../src/ui/diff-text")
 
@@ -2161,6 +2161,11 @@ describe("the welcome screen's layout", () => {
     expect(welcomeShape(110, 29, true)).toMatchObject({ mainW: 104, block: false, art: "small", headH: 12, roomy: false, here: true })
     expect(welcomeShape(110, 33, true)).toMatchObject({ mainW: 104, block: true, art: "small", headH: 12 })
     expect(welcomeShape(110, 33, false)).toMatchObject({ block: true, headH: 7 })
+    expect(welcomeShape(80, 33, false)).toMatchObject({ block: true, headH: 8 }) // the line under the name, where it does not fit beside it
+    expect(welcomeShape(72, 33, false)).toMatchObject({ block: true, headH: 9 }) // and in two rows, where it does not fit whole
+    expect(taglineRows(102)).toEqual({ beside: true, lines: [TAGLINE] })
+    expect(taglineRows(80)).toEqual({ beside: false, lines: [TAGLINE] })
+    expect(taglineRows(50).lines).toEqual(["An AI research lab running LLMs, CPUs, and GPUs", "across providers at once."])
     expect(welcomeShape(80, 21, true)).toMatchObject({ mainW: 76, block: false, headH: 2, roomy: false, here: false })
     expect(welcomeShape(80, 21, true).art).toBeUndefined() // a small terminal keeps its rows for the message box and the list
     expect(welcomeShape(200, 57, true, true)).toMatchObject({ mainW: 88, block: false, headH: 2, roomy: false })

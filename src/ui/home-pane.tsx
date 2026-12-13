@@ -17,7 +17,7 @@ import { ServiceIcon } from "./service-icon"
 import { targetLabel } from "./session-pane"
 import { forget, paneKey, remember } from "./memory"
 import { useAccounts } from "./accounts"
-import { detectedCount, detectedShown, foldRepeats, gitFacts, recentPlan, agentRows, stageColumns, stageWidth, standingOf, STAGE_NAME, welcomeShape, welcomeStage, welcomeTop } from "./status-text"
+import { detectedCount, detectedShown, foldRepeats, gitFacts, recentPlan, agentRows, ART, stageColumns, stageWidth, standingOf, STAGE_NAME, taglineRows, TAGLINE, welcomeShape, welcomeStage, welcomeTop } from "./status-text"
 
 /** The scientist and the name are drawn in the halves of characters: the pixels every terminal has. */
 const HALVES: ImageMode = { protocol: "blocks" }
@@ -309,7 +309,7 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
           <RenderedPicture mode={HALVES} id={`welcome-name-${stage.size}-${c.bg}`} width={Math.round(nameWidth(STAGE_NAME) * stage.size)} height={nameRows(stage.size)}
             draw={w => drawName(STAGE_NAME, w, paper, nameInk(paper), stage.size)} />
           {air()}
-          <text fg={c.muted} selectable={false} wrapMode="none">A laboratory for AI agents</text>
+          <text fg={c.muted} selectable={false} wrapMode="none">{TAGLINE}</text>
         </box>
       </box>
       {air()}
@@ -330,6 +330,8 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   }
 
   // ── the smaller screen ──────────────────────────────────────────────────────────────────────────────────────
+  // the column the name stands in: the pane less the character and the space beside it
+  const tagline = taglineRows(mainW - (shape.block ? 2 : 0) - (shape.art ? ART[shape.art].cols + (shape.art === "medium" ? 4 : 3) : 0))
   const naming = detectedShown(found.map(f => Bun.stringWidth(f.name) + (f.version ? 1 + Bun.stringWidth(f.version) : 0)), mainW - 2)
   const head = <box flexDirection="row" alignItems="center" justifyContent={shape.block ? "flex-start" : "center"} paddingLeft={shape.block ? 2 : 0}
     gap={shape.art === "medium" ? 4 : 3} height={headH} flexShrink={0}>
@@ -340,14 +342,15 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
           <text selectable={false}>{" "}</text>
           <text selectable={false} wrapMode="none">
             <span fg={c.text} attributes={BOLD}>{"S C I E N T I S T"}</span>
-            <span fg={c.muted}>{"     A laboratory for AI agents"}</span>
+            {tagline.beside ? <span fg={c.muted}>{"     " + TAGLINE}</span> : null}
           </text>
+          {tagline.beside ? null : tagline.lines.map((l, i) => <text key={i} fg={c.muted} selectable={false} wrapMode="none">{l}</text>)}
         </>
         : <>
           <text fg={c.accent} attributes={BOLD} selectable={false}>{narrow ? "Rogue" : height < 14 ? "Rogue Scientist" : "R O G U E"}</text>
           {narrow ? <text fg={c.text} attributes={BOLD} selectable={false}>Scientist</text>
             : height >= 14 ? <text fg={c.text} attributes={BOLD} selectable={false}>S C I E N T I S T</text> : null}
-          {shape.art ? <text fg={c.muted} selectable={false}>{"\nA laboratory for AI agents"}</text> : null}
+          {shape.art ? <text fg={c.muted} selectable={false}>{"\n" + tagline.lines.join("\n")}</text> : null}
         </>}
     </box>
   </box>

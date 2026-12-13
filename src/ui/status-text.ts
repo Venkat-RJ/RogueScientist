@@ -264,6 +264,22 @@ export const welcomeTop = (height: number, used: number) => Math.max(0, Math.flo
 
 /** The name in solid block letters: its columns and rows. */
 export const NAME_BLOCK = { cols: 66, rows: 5 }
+
+/** What Rogue Scientist is, in one line under its name. */
+export const TAGLINE = "An AI research lab running LLMs, CPUs, and GPUs across providers at once."
+/** "S C I E N T I S T" and the space before the line beside it, where the name is in block letters. */
+const BESIDE = "S C I E N T I S T".length + 5
+
+/**
+ * The line of what Rogue Scientist is, in a column `room` wide: whole where it fits, otherwise in two rows broken
+ * before "across". `beside` is true where it fits on the row of "S C I E N T I S T" under the block letters.
+ */
+export function taglineRows(room: number): { beside: boolean; lines: string[] } {
+  if (room >= BESIDE + TAGLINE.length) return { beside: true, lines: [TAGLINE] }
+  if (room >= TAGLINE.length) return { beside: false, lines: [TAGLINE] }
+  const at = TAGLINE.indexOf(" across")
+  return { beside: false, lines: [TAGLINE.slice(0, at), TAGLINE.slice(at + 1)] }
+}
 /** The character at the two sizes the welcome screen uses, in columns and rows of text. Each of its pixels is two columns wide. */
 export const ART = { medium: { cols: 24, rows: 16 }, small: { cols: 18, rows: 12 } }
 
@@ -294,7 +310,9 @@ export function welcomeShape(width: number, height: number, art: boolean, review
   if (art && height >= 44 && room >= ART.medium.cols + 4 + NAME_BLOCK.cols) return { mainW, block: true, art: "medium", headH: ART.medium.rows, roomy, here }
   if (height >= 30 && room >= NAME_BLOCK.cols) {
     const small = art && room >= ART.small.cols + 3 + NAME_BLOCK.cols
-    return { mainW, block: true, art: small ? "small" : undefined, headH: small ? ART.small.rows : NAME_BLOCK.rows + 2, roomy, here }
+    // without the character, the rows of the line under the name, where it does not fit beside "S C I E N T I S T"
+    const tag = taglineRows(room), under = tag.beside ? 0 : tag.lines.length
+    return { mainW, block: true, art: small ? "small" : undefined, headH: small ? ART.small.rows : NAME_BLOCK.rows + 2 + under, roomy, here }
   }
   // a pane too small for the big letters: the name is ordinary text, and the character is there only when the rows can be spared
   const small = art && height >= 27 && width >= 64
