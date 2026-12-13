@@ -78,7 +78,7 @@ Who spoke is read at the left edge.
 | --- | --- |
 | What you wrote | "You" and the hour |
 | A reply | The icon of the company whose model wrote it, the agent's short name and the hour, with a thin rule to the edge. Its first sentence is bold |
-| What Rogue Scientist says by itself | Its own icon, the scientist's head |
+| What Rogue Scientist says by itself | Its own icon, the character's face |
 | A new best | How far it moved, with the last few bests as a small chart |
 | A day that ends | A rule that names the day that begins |
 
@@ -137,20 +137,26 @@ Settings holds the accounts for research, Kaggle and Hugging Face, under
 Rogue Scientist opens a new conversation on launch. Its pane is the
 welcome screen.
 
-From 116 columns by 30 rows it is a stage:
+From 110 columns by 30 rows it is a board across the whole width:
 
-- the scientist beside the name in large letters;
-- one wide message box in a frame;
-- under it four columns, each with a heading and an icon: Mode, Agents
-  ready (each agent with the icon of the company whose model it runs on,
-  and "+N" for those that have no room), Folder (the directory, its branch
-  and what has changed) and Compute;
-- under them the conversations of this directory and of the others, side
-  by side.
+- the character beside the name, "ROGUE" in amber and "SCIENTIST" in the
+  colour of the text, the line of what Rogue Scientist is under it, and a
+  pill that says how it stands: ready to research, checking agents, or no
+  agent yet;
+- the message box, with an example of a task while nothing is written,
+  the agent and its model under it, and "Press Enter" at the right;
+- four cards, each with an icon: Mode, Agents ready (each agent's logo on a
+  tile, and "+N" for those that have no room), Folder (the directory, its
+  branch and what has changed) and Compute (this computer, Kaggle, Colab
+  and Hugging Face on tiles, the cores here and the Kaggle GPU hours left).
+  A click on the Colab tile sets up Colab, on the Kaggle tile it opens
+  Kaggle's row of Settings. A low pane gives the cards one row each;
+- the conversations, of this directory first and then of the others with
+  their folder, beside the keys;
+- a tip in a frame at the foot.
 
-`Tab` goes to the conversations, the arrows move in them (left and right
-go from one group to the other) and `Enter` opens one. A thing asked
-several times is one row with `×` and how many.
+`Tab` goes to the conversations, the arrows move in them and `Enter` opens
+one. A thing asked several times is one row with `×` and how many.
 
 A smaller pane has the same in rows: the name, the message box, the facts
 with a word before each, the conversations in one list.

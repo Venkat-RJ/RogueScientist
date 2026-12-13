@@ -1,28 +1,32 @@
+import { availableParallelism } from "node:os"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { NativeSessionRef, SessionRecord, Space, Target } from "../core/types"
 import { judgeFor, readScoreFile } from "../board/judge"
 import { SCORE_FILE, preciseAll } from "./kit/board"
 import { RenderedPicture, type ImageMode } from "./kit/chart"
 import { hexRgb } from "./kit/raster"
-import { drawName, nameInk, nameRows, nameWidth, onPaper, scientist, scientistSize } from "./kit/welcome-art"
+import { drawName, nameInk, nameRows } from "./kit/welcome-art"
+import { agentMark } from "./kit/marks"
 import { capture } from "../providers/emitter"
 import { tildify } from "../store/paths"
 import { ActiveContext, chordLabel, plain, useActive, useApp, useKeys, useTheme, useTopic } from "./context"
 import { Composer, MAX_ROWS } from "./composer"
-import { ago, BlockName, BOLD, crop, cropStart, listKeys, pad, Spinner } from "./primitives"
+import { ago, BlockName, BOLD, crop, cropStart, listKeys, pad, Spinner, UNDERLINE } from "./primitives"
 import { openColabSetup } from "./actions"
 import { AgentIcon } from "./agent-icon"
 import { MascotPicture } from "./mascot-picture"
-import { ServiceIcon } from "./service-icon"
+import { CardIcon, MarkTile, type IconKind } from "./welcome-icons"
 import { targetLabel } from "./session-pane"
 import { forget, paneKey, remember } from "./memory"
 import { useAccounts } from "./accounts"
-import { detectedCount, detectedShown, foldRepeats, gitFacts, recentPlan, agentRows, ART, stageColumns, stageWidth, standingOf, STAGE_NAME, taglineRows, TAGLINE, welcomeShape, welcomeStage, welcomeTop } from "./status-text"
+import { BOARD_MARGIN, detectedCount, detectedShown, foldRepeats, gitFacts, nameCols, PILL_W, recentPlan, ART, standingOf, STAGE_NAME, taglineRows, TAGLINE, welcomeBoard, welcomeShape, welcomeTop } from "./status-text"
 
-/** The scientist and the name are drawn in the halves of characters: the pixels every terminal has. */
+/** The name is drawn in the halves of characters: the pixels every terminal has. */
 const HALVES: ImageMode = { protocol: "blocks" }
 const KAGGLE_ONLY = ["kaggle"] as const
 const CHECKING = "Checking model providers…", COLAB = "Set up Google Colab"
+/** What the board's message box gives as a task of the kind it takes, while nothing is written. */
+const EXAMPLE = "e.g. Pack 1000 squares into the smallest square, or improve this Kaggle solution"
 
 type Recent = { key: string; /** How many more there are of it, where one thing asked several times is one row. */ more?: number; title: string; provider: string; cwd: string; updatedAt: number; status?: SessionRecord["status"]; roguescientist?: SessionRecord; native?: NativeSessionRef }
 
@@ -113,13 +117,15 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   const here = fold(all.filter(r => sameDir(r.cwd, cwd))), elsewhere = fold(all.filter(r => !sameDir(r.cwd, cwd)))
   const both = here.length > 0 && elsewhere.length > 0
 
-  // ── the stage, where the pane has the room for it ───────────────────────────────────────────────────────────
-  const boxW = stageWidth(width)
+  // ── the board, where the pane has the room for it ───────────────────────────────────────────────────────────
   const dirSaid = tildify(cwd)
-  // its facts stand in columns of three rows; under them a row each for what is said only sometimes
+  // under its cards a row each for what is said only sometimes
   const noAgent = !natives.length && !checking
-  const stageSaid = 3 + Number(noAgent) + Number(!!before) + Number(!!judge) + (wantedMissing ? 2 : 0)
-  const stage = reviewing ? undefined : welcomeStage(width, height, app.lab.config.mascot, stageSaid, all.length ? Math.min(both ? 6 : 8, Math.max(here.length, elsewhere.length)) : 1)
+  const boardSaid = Number(noAgent) + Number(!!before) + Number(!!judge) + (wantedMissing ? 2 : 0)
+  const stage = reviewing ? undefined : welcomeBoard(width, height, app.lab.config.mascot, boardSaid)
+  const boxW = Math.max(1, Math.floor(width) - 2 * BOARD_MARGIN)
+  // the machines as they were last found: the Compute pane looks every half minute while it is open, and a command an agent runs looks too
+  const machines = useMemo(() => { try { return app.compute?.lastDiscovered(Number.POSITIVE_INFINITY) ?? [] } catch { return [] } }, [app.lab.bus.version("compute")])
 
   // ── the smaller screen: the name, the message box and the facts, and the conversations under them ───────────
   const composerH = 3 + (shape.roomy ? 2 : 0)
@@ -130,8 +136,8 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   const budget = reviewing ? 0 : Math.max(0, Math.min(10, height - mainH - 2))
   const draftRows = reviewing ? Math.max(MAX_ROWS, height - mainH - 3) : MAX_ROWS
   const plan = recentPlan(here.length, elsewhere.length, budget)
-  const hereN = stage ? Math.min(here.length, stage.rows) : plan.here
-  const shown = [...here.slice(0, hereN), ...elsewhere.slice(0, stage ? stage.rows : plan.elsewhere)]
+  const hereN = stage ? Math.min(here.length, stage.list) : plan.here
+  const shown = [...here.slice(0, hereN), ...elsewhere.slice(0, stage ? stage.list - hereN : plan.elsewhere)]
   const listH = !budget ? 0 : shown.length ? plan.heads + shown.length : 2
 
   // one thing worth knowing, a different one as the conversations add up
@@ -146,8 +152,8 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   const tip = tips[all.length % tips.length]!
   const tipFits = (room: number) => 5 + tip[0].length + 1 + tip[1].length <= room
   const underH = listH ? 1 + listH : 0
-  const tipShown = stage ? stage.tip && tipFits(boxW) : !reviewing && height >= 30 && tipFits(mainW - 4) && height - mainH - underH >= 4
-  const topPad = stage ? stage.top : reviewing ? (height - mainH - 2 > MAX_ROWS ? 1 : 0) : welcomeTop(height, mainH + underH + (tipShown ? 2 : 0))
+  const tipShown = stage ? stage.tip && tipFits(boxW - 20) : !reviewing && height >= 30 && tipFits(mainW - 4) && height - mainH - underH >= 4
+  const topPad = stage ? stage.gaps[0] : reviewing ? (height - mainH - 2 > MAX_ROWS ? 1 : 0) : welcomeTop(height, mainH + underH + (tipShown ? 2 : 0))
 
   const openIt = (r: Recent | undefined, where: "current" | "split" | "tab" = "current") => {
     if (!r) return
@@ -159,13 +165,7 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
     if (plain(e, "tab")) { if (shown.length) { e.preventDefault(); setArea(area === "composer" ? "recent" : "composer") } return }
     if (area !== "recent") return
     if (listKeys(e, index, shown.length, setIndex)) return
-    // on the stage the two groups stand side by side: left and right go across, to the same row or the last one there
-    if (stage && both && (plain(e, "left") || plain(e, "right"))) {
-      e.preventDefault()
-      if (plain(e, "right") && index < hereN) setIndex(Math.min(shown.length - 1, hereN + index))
-      else if (plain(e, "left") && index >= hereN) setIndex(Math.min(hereN - 1, index - hereN))
-    }
-    else if (plain(e, "return")) { e.preventDefault(); openIt(shown[index]) }
+    if (plain(e, "return")) { e.preventDefault(); openIt(shown[index]) }
     else if (plain(e, "escape")) { e.preventDefault(); setArea("composer") }
   })
 
@@ -185,10 +185,11 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   const emptySaid = app.discovery.state.running ? "Reading your Claude Code and Codex history…" : `${effective ? "Type above to start. " : ""}Earlier Claude Code and Codex conversations will appear here.`
   const tipSaid = <text wrapMode="none" selectable={false}><span fg={c.accent} attributes={BOLD}>{"Tip  "}</span><span fg={c.text}>{tip[0]}</span><span fg={c.muted}>{" " + tip[1]}</span></text>
   const composing = active && area === "composer"
-  const composerOf = (w: number, bare: boolean, airy: boolean) => <ActiveContext.Provider value={composing}>
+  const composerOf = (w: number, bare: boolean, airy: boolean, board?: { example: boolean }) => <ActiveContext.Provider value={composing}>
     <Composer width={w} bare={bare} placeholder={effective ? (inLab ? "What should we investigate?" : "What should we work on?") : "No agent available yet. See below."}
       targetLabel={effective ? targetLabel(app, effective.provider, effective.model) : app.lab.discovering ? "Looking for agents…" : "No agent selected"}
       targetTone={effective ? "agent" : "muted"} onTarget={() => app.open("models")} roomy={airy}
+      {...(board ? { hints: [], placeholderTone: effective ? "text" as const : "faint" as const, ...(board.example && effective ? { example: EXAMPLE } : {}) } : {})}
       draft={mem.draft || draft} draftAt={draft && (mem.draft || draft) === draft ? "start" : "end"} pageKeys maxRows={draftRows} onDraft={text => { mem.draft = text }} disabled={!effective}
       whyDisabled={app.lab.discovering ? "Still checking model providers. Try again in a moment." : connectHint ?? `Choose a model provider with ${chordLabel(app.keys.models)}, or press ${chordLabel(app.keys.leader)} then e to add a model endpoint in settings.`}
       onSubmit={text => { forget(paneKey(paneId)); app.startConversation(paneId, text, effective) }} />
@@ -231,101 +232,202 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   </box>
   const allKey = `${chordLabel(app.keys.sessions)} all conversations`
 
-  // ── the stage ───────────────────────────────────────────────────────────────────────────────────────────────
+  // ── the board ───────────────────────────────────────────────────────────────────────────────────────────────
   if (stage) {
-    const paper = hexRgb(c.bg), who = stage.who ? scientistSize(stage.who) : undefined
-    const air = (n = 1) => <box height={n} flexShrink={0} />
-    const centred = (what: ReactNode) => <box height={1} width={boxW} flexShrink={0} flexDirection="row" justifyContent="center">{what}</box>
-    // the facts: a heading with an icon of its own colour, what it is, and one more row of it
-    const colsW = stageColumns(boxW, offerColab)
-    const heading = (glyph: string, tone: string, title: string, count = "") => <text wrapMode="none" selectable={false}>
-      <span fg={tone}>{glyph + " "}</span><span fg={c.muted} attributes={BOLD}>{title}</span>{count ? <span fg={c.faint}>{"  " + count}</span> : null}
-    </text>
-    const column = (w: number, head: ReactNode, value: ReactNode, more: ReactNode) => <box width={w} flexShrink={0}>
-      <box height={1} flexShrink={0}>{head}</box>
-      <box height={1} flexShrink={0} flexDirection="row">{value}</box>
-      <box height={1} flexShrink={0} flexDirection="row">{more}</box>
+    const paper = hexRgb(c.bg), who = stage.who
+    const air = (n = 1) => (n > 0 ? <box height={n} flexShrink={0} /> : null)
+    const say = (text: string, fg: string, w: number, attributes = 0) => <text fg={fg} attributes={attributes} wrapMode="none" selectable={false}>{crop(text, Math.max(1, w))}</text>
+    const L = chordLabel(app.keys.leader)
+
+    // how Rogue Scientist stands, in a pill: ready, still looking for agents, or with none
+    const [pillTone, pillSaid] = effective ? [c.good, "Ready to research"] : checking ? [c.warn, "Checking agents"] : noAgent ? [c.warn, "No agent yet"] : [c.warn, "No agent selected"]
+    const pill = <box width={PILL_W} height={3} border borderStyle="rounded" borderColor={pillTone} flexShrink={0} alignItems="center">
+      <text wrapMode="none" selectable={false}><span fg={pillTone}>{"● "}</span><span fg={pillTone}>{pillSaid}</span></text>
     </box>
-    const faint = (text: string, w: number) => <text fg={c.faint} wrapMode="none" selectable={false}>{crop(text, w)}</text>
-    // each agent with the icon of the company whose model it runs on, over two rows; "+N" for those not named
-    const named = agentRows(found.map(f => Bun.stringWidth(f.name)), colsW.agents)
-    const namedN = named.reduce((a, b) => a + b, 0)
-    const agentsRow = (r: number) => {
-      const from = named.slice(0, r).reduce((a, b) => a + b, 0)
-      return <>
-        {found.slice(from, from + (named[r] ?? 0)).map((p, i) => <box key={p.id} flexDirection="row" flexShrink={0}>
-          {i ? <text selectable={false}>{"   "}</text> : null}
-          <box width={2} height={1} flexShrink={0}><AgentIcon name={p.name} /></box>
-          <text fg={c.text} wrapMode="none" selectable={false}>{" " + p.name}</text>
-        </box>)}
-        {r === named.length - 1 && found.length > namedN ? <text fg={c.faint} wrapMode="none" selectable={false}>{`   +${found.length - namedN}`}</text> : null}
-      </>
+    const tagline = <text fg={c.text} attributes={UNDERLINE} selectable={false} wrapMode="none">{TAGLINE}</text>
+    const name = stage.size
+      ? <RenderedPicture mode={HALVES} id={`welcome-name-${stage.size}-${c.bg}-${c.text}`} width={nameCols(stage.size)} height={nameRows(stage.size)}
+          draw={w => drawName(STAGE_NAME, w, paper, nameInk(paper), stage.size, hexRgb(c.text))} />
+      : <><BlockName color={c.accent} />{air()}<text fg={c.text} attributes={BOLD} selectable={false} wrapMode="none">S C I E N T I S T</text></>
+    // the pill beside the name stands over the top right corner, so that the line under the name keeps the whole width
+    const head = <box flexDirection="row" width={boxW} height={stage.headH} flexShrink={0} position="relative">
+      {who ? <><MascotPicture cols={who.cols} rows={who.rows} /><box width={3} flexShrink={0} /></> : null}
+      <box flexGrow={1} flexShrink={1} justifyContent="center">
+        {name}
+        {air()}
+        {stage.pill === "under"
+          ? <box flexDirection="row" height={3} flexShrink={0}><box flexGrow={1} justifyContent="center">{tagline}</box>{pill}</box>
+          : tagline}
+      </box>
+      {stage.pill === "beside" ? <box position="absolute" top={0} right={0}>{pill}</box> : null}
+    </box>
+
+    // the message box across the whole width: a large chevron, the box, and at the right the key that sends
+    const enterW = 17
+    const box = <box width={boxW} flexDirection="row" border borderStyle="rounded" borderColor={composing ? c.accent : c.border} flexShrink={0}>
+      <box width={7} flexShrink={0} alignItems="center" justifyContent="center"><CardIcon kind="chevron" color={composing ? c.accent : c.faint} cols={3} rows={3} /></box>
+      <box width={boxW - 2 - 7 - enterW} flexShrink={0}>{composerOf(boxW - 2 - 7 - enterW, true, false, { example: stage.example })}</box>
+      <box width={enterW} flexShrink={0} justifyContent="center" paddingRight={1}>
+        <box border borderStyle="rounded" borderColor={c.border} height={3} alignItems="center"><text fg={c.text} selectable={false} wrapMode="none">↵ Press Enter</text></box>
+      </box>
+    </box>
+
+    // ── the cards: what this tab is, who is ready, where it is, where work can run ──
+    const GAP = 2, cardW = Math.floor((boxW - 3 * GAP) / 4), lastW = boxW - 3 * (cardW + GAP), innerOf = (w: number) => w - 4
+    const card = (w: number, icon: IconKind, tone: string, title: string, count: string, body: ReactNode) => <box width={w} height={stage.tall ? 8 : 4} border borderStyle="rounded" borderColor={c.border} paddingLeft={1} paddingRight={1} flexShrink={0}>
+      <box height={1} flexDirection="row" flexShrink={0}>
+        <CardIcon kind={icon} color={tone} />
+        <text wrapMode="none" selectable={false}><span fg={c.text} attributes={BOLD}>{" " + title}</span>{count ? <span fg={c.good} attributes={BOLD}>{"  " + count}</span> : null}</text>
+      </box>
+      {body}
+    </box>
+    const row = (children: ReactNode, h = 1) => <box height={h} flexShrink={0} flexDirection="row">{children}</box>
+    // a mark on its tile with its name under it, in a place eight columns wide; a click does what the place needs
+    const slot = (key: string, mark: ReactNode, label: string, tone: string, onClick?: () => void) => <box key={key} width={8} height={3} flexShrink={0} alignItems="center"
+      onMouseDown={onClick ? e => { if (e.button === 0) { e.stopPropagation(); onClick() } } : undefined}>
+      {mark}
+      <text fg={tone} selectable={false} wrapMode="none">{crop(label, 7)}</text>
+    </box>
+
+    const chip = (which: Space, label: string) => {
+      const on = space === which
+      return <box border borderStyle="rounded" borderColor={on ? c.accent : c.border} height={3} flexShrink={0} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); app.setSpace(which) } }}>
+        <text wrapMode="none" selectable={false} fg={on ? c.bg : c.muted} bg={on ? c.accent : undefined} attributes={on ? BOLD : 0}>{` ${label} `}</text>
+      </box>
     }
-    // a row the names leave free says through which sign-ins the agents are reached
-    const signedIn = showLogins ? faint("signed in: " + localLogins.join(" · "), colsW.agents) : null
-    // the branch and what has changed, the changes in fewer words where the column is short, the branch alone where it is shorter still
-    const changed = !git ? "" : ["  ·  " + changes, git.changed ? ` · ${git.changed} changed` : " · clean"].find(t => Bun.stringWidth(git.branch) + t.length <= colsW.folder) ?? ""
-    const facts = <box width={boxW} height={3} flexShrink={0} flexDirection="row" gap={2} paddingLeft={2} paddingRight={2}>
-      {column(colsW.mode, heading("◆", c.accent, "Mode"), <>{modeWord("general", "General")}{modeWord("laboratory", "Laboratory")}</>, faint(`${chordLabel(app.keys.leader)} o changes it`, colsW.mode))}
-      {checking ? column(colsW.agents, heading("●", c.good, "Agents"), <><Spinner /><text fg={c.muted} wrapMode="none" selectable={false}>{" " + crop(CHECKING, colsW.agents - 2)}</text></>, null)
-        : noAgent ? column(colsW.agents, heading("●", c.faint, "Agents ready", "0"), <text fg={c.warn} wrapMode="none" selectable={false}>none yet</text>, null)
-        : named.length ? column(colsW.agents, heading("●", c.good, "Agents ready", String(found.length)), agentsRow(0), named.length > 1 ? agentsRow(1) : signedIn)
-        : column(colsW.agents, heading("●", c.good, "Agents ready", String(found.length)), faint(detectedCount(found.length, colsW.agents), colsW.agents), signedIn)}
-      {column(colsW.folder, heading("⌂", c.warn, "Folder"), <text fg={c.text} wrapMode="none" selectable={false}>{cropStart(dirSaid, colsW.folder)}</text>,
-        !git ? null : <text wrapMode="none" selectable={false}>
-          <span fg={c.text}>{crop(git.branch, colsW.folder)}</span>
-          {changed ? <><span fg={c.faint}>{changed.slice(0, changed.lastIndexOf("·") + 1)}</span><span fg={git.changed ? c.warn : c.faint}>{changed.slice(changed.lastIndexOf("·") + 1)}</span></> : null}
-        </text>)}
-      {colsW.compute ? column(colsW.compute, heading("▦", c.agent, "Compute"), <><box width={2} height={1} flexShrink={0}><ServiceIcon id="colab" /></box><text selectable={false}>{" "}</text>{colab}</>, kaggle ?? faint("optional", colsW.compute)) : null}
-    </box>
-    const under = (label: string, text: string) => <box height={1} width={boxW} flexShrink={0} paddingLeft={2}>
-      <text wrapMode="none" selectable={false}><span fg={c.faint}>{pad(label, 8)}</span><span fg={c.text}>{crop(text, Math.max(1, boxW - 12))}</span></text>
-    </box>
-    const colW = Math.floor((boxW - 4) / 2)
-    const list = !stage.rows ? null
-      : !shown.length ? <>
-          {centred(<text fg={c.muted} attributes={BOLD} selectable={false} wrapMode="none">No conversations yet</text>)}
-          {centred(<text fg={c.faint} selectable={false} wrapMode="none">{crop(emptySaid, boxW)}</text>)}
-        </>
-      : both ? <box flexDirection="row" gap={4} width={boxW} flexShrink={0}>
-          <box width={colW} flexShrink={0}>
-            {groupHead("Recent here", "Tab to pick")}
-            {shown.slice(0, hereN).map((r, i) => row(r, i, "here", colW))}
-          </box>
-          <box width={boxW - 4 - colW} flexShrink={0}>
-            {groupHead("Elsewhere", allKey)}
-            {shown.slice(hereN).map((r, i) => row(r, hereN + i, "elsewhere", boxW - 4 - colW))}
-          </box>
-        </box>
-      : <box width={boxW} flexShrink={0}>
-          {groupHead(hereN ? "Recent here" : "Recent", `${allKey} · Tab to pick`)}
-          {shown.map((r, i) => row(r, i, hereN ? "here" : "elsewhere", boxW))}
-        </box>
-    return <box flexGrow={1} alignItems="center" paddingTop={topPad} overflow="hidden">
-      <box flexDirection="row" alignItems="flex-end" gap={3} height={stage.headH} flexShrink={0}>
-        {who ? <RenderedPicture mode={HALVES} id={`welcome-who-${stage.who}-${c.bg}`} width={who.cols} height={who.rows}
-          draw={() => onPaper(scientist(stage.who), who.cols, who.rows, paper)} /> : null}
-        <box flexShrink={0} paddingBottom={stage.lift}>
-          <RenderedPicture mode={HALVES} id={`welcome-name-${stage.size}-${c.bg}`} width={Math.round(nameWidth(STAGE_NAME) * stage.size)} height={nameRows(stage.size)}
-            draw={w => drawName(STAGE_NAME, w, paper, nameInk(paper), stage.size)} />
+    const modeIn = innerOf(cardW)
+    const modeSaid = inLab ? "an experiment or a study you follow as it runs" : "talk to agents, write code, use tools"
+    const modeCard = card(cardW, "gear", c.muted, "Mode", "", stage.tall
+      ? <>{row(<>{chip("general", "General")}<box width={2} flexShrink={0} />{chip("laboratory", "Laboratory")}</>, 3)}{row(say(modeSaid, c.text, modeIn))}{row(say(`${L} o changes it`, c.faint, modeIn))}</>
+      : row(<>{modeWord("general", "General")}<text selectable={false}>{" "}</text>{modeWord("laboratory", "Laboratory")}</>))
+
+    const agentsIn = innerOf(cardW)
+    const tiles = stage.tall ? Math.max(0, Math.floor((agentsIn - (found.length > 1 ? 4 : 0)) / 8)) : Math.max(0, Math.floor((agentsIn - 4) / 3))
+    const named = found.slice(0, found.length > tiles ? tiles : found.length), rest = found.length - named.length
+    // in one row: each mark with its name where all the names fit, the marks alone where they do not
+    const withNames = found.reduce((n, p) => n + 2 + 1 + Bun.stringWidth(agentMark(p.name).short) + 2, 0)
+    const compactNames = withNames <= agentsIn, compactNamed = compactNames ? found : named
+    const agentsCard = checking ? card(cardW, "sparkles", c.agent, "Agents", "", row(<><Spinner /><text fg={c.muted} wrapMode="none" selectable={false}>{" " + crop(CHECKING, agentsIn - 2)}</text></>))
+      : noAgent ? card(cardW, "sparkles", c.agent, "Agents ready", "0", row(say("none yet", c.warn, agentsIn)))
+      : card(cardW, "sparkles", c.agent, "Agents ready", String(found.length), stage.tall
+        ? <>{row(<>{named.map(p => slot(p.id, <MarkTile agent={p.name} />, agentMark(p.name).short, c.muted))}{rest ? <box height={3} justifyContent="flex-start" paddingTop={1}><text fg={c.faint} selectable={false} wrapMode="none">{` +${rest}`}</text></box> : null}</>, 3)}
+            {air()}
+            {row(rest ? say(`and ${rest} more signed in`, c.faint, agentsIn) : showLogins ? say("signed in: " + localLogins.join(" · "), c.faint, agentsIn) : null)}</>
+        : row(<>{compactNamed.map(p => <box key={p.id} flexDirection="row" flexShrink={0}><MarkTile agent={p.name} big={false} /><text fg={c.muted} selectable={false} wrapMode="none">{compactNames ? " " + agentMark(p.name).short + "  " : " "}</text></box>)}{found.length > compactNamed.length ? <text fg={c.faint} selectable={false} wrapMode="none">{`+${found.length - compactNamed.length}`}</text> : null}</>))
+
+    const folderIn = innerOf(cardW)
+    const branch = !git ? null : <text wrapMode="none" selectable={false}>
+      <span fg={c.text}>{crop(git.branch, Math.max(4, folderIn - changes.length - 3))}</span><span fg={c.faint}>{" · "}</span><span fg={git.changed ? c.warn : c.faint}>{changes}</span>
+    </text>
+    const folderCard = card(cardW, "folder", c.warn, "Folder", "", stage.tall
+      ? <>{air()}{row(say(cropStart(dirSaid, folderIn), c.agent, folderIn))}{air()}{row(branch)}{row(say(git ? "git repository" : "", c.faint, folderIn))}</>
+      : row(say(cropStart(dirSaid, folderIn), c.agent, folderIn)))
+
+    // where work can run: this computer always, the services where compute is on; what each needs is said in its colour
+    const computeIn = innerOf(lastW)
+    const found2 = (id: string) => machines.find(m => m.id === id)
+    const cores = found2("local")?.cpuCount ?? availableParallelism()
+    const kaggleOff = accounts.kaggle?.state === "not connected", colabOff = found2("colab")?.status === "connect"
+    const places: Array<{ id: string; label: string; tone: string; onClick?: () => void }> = [
+      { id: "local", label: process.platform === "darwin" ? "Mac" : "Here", tone: c.muted },
+      ...(app.compute ? [
+        { id: "kaggle", label: "Kaggle", tone: kaggleOff ? c.warn : c.muted, onClick: () => app.open("settings", { goTo: "Kaggle" }) },
+        { id: "colab", label: "Colab", tone: colabOff ? c.warn : c.muted, onClick: () => openColabSetup(app) },
+        { id: "hf", label: "HF", tone: found2("hf")?.status === "available" ? c.muted : c.faint },
+      ] : []),
+    ]
+    const kaggleHours = found2("kaggle")?.gpuHoursLeft
+    const computeSaid = `${cores} cores here` + (kaggleOff ? "" : kaggleHours !== undefined ? ` · Kaggle GPU ${Math.round(kaggleHours)} h left` : "")
+    const computeCard = card(lastW, "chip", c.agent, "Compute", "", stage.tall
+      ? <>{row(places.slice(0, Math.max(1, Math.floor(computeIn / 8))).map(p => slot(p.id, <MarkTile place={p.id} />, p.label, p.tone, p.onClick)), 3)}
           {air()}
-          <text fg={c.muted} selectable={false} wrapMode="none">{TAGLINE}</text>
-        </box>
+          {row(<text wrapMode="none" selectable={false}><span fg={c.text}>{crop(computeSaid, computeIn)}</span>{kaggleOff && computeSaid.length + 26 <= computeIn ? <span fg={c.warn}>{" · Kaggle: not connected"}</span> : null}</text>)}</>
+      : row(<>{places.slice(0, Math.max(1, Math.floor((computeIn - 10) / 3))).map(p => <box key={p.id} flexDirection="row" flexShrink={0} onMouseDown={p.onClick ? e => { if (e.button === 0) { e.stopPropagation(); p.onClick!() } } : undefined}><MarkTile place={p.id} big={false} /><text selectable={false}>{" "}</text></box>)}{say(`${cores} cores`, c.text, 10)}</>))
+
+    const cards = <box flexDirection="row" gap={GAP} width={boxW} height={stage.tall ? 8 : 4} flexShrink={0}>{modeCard}{agentsCard}{folderCard}{computeCard}</box>
+    const under = (label: string, text: string) => <box height={1} width={boxW} flexShrink={0} paddingLeft={1}>
+      <text wrapMode="none" selectable={false}><span fg={c.faint}>{pad(label, 8)}</span><span fg={c.text}>{crop(text, Math.max(1, boxW - 10))}</span></text>
+    </box>
+
+    // ── the conversations beside the keys ──
+    const recentW = Math.round(boxW * 0.47), keysW = boxW - recentW - 3, listH = stage.list + 3
+    const recentIn = recentW - 4
+    const recentRow = (r: Recent, i: number) => {
+      const sel = active && area === "recent" && i === index
+      const marked = standing(r)
+      const elsewhereRow = i >= hereN
+      const said = marked ? marked.short : elsewhereRow ? tildify(r.cwd) : ""
+      const times = r.more ? ` ×${r.more + 1}` : ""
+      const lab = r.roguescientist?.space === "laboratory" ? " LAB" : ""
+      const age = ago(r.updatedAt), ageSaid = age ? (age === "now" ? "now" : age + " ago") : ""
+      const room = recentIn - 3 - 8
+      // the title first: what is said after it has what the title leaves, and a third of the row at most when the title is long
+      const full = Bun.stringWidth(r.title) + times.length + lab.length
+      const titleW = Math.min(full, Math.max(8, room - (said ? Math.min(Bun.stringWidth(said) + 2, Math.max(0, room - full), Math.floor(room / 3)) : 0)))
+      const saidW = Math.max(0, room - titleW - 2)
+      return <box key={r.key} height={1} flexDirection="row" flexShrink={0} backgroundColor={sel ? c.raised : undefined} onMouseDown={e => { if (e.button === 0) { e.stopPropagation(); openIt(r) } }}>
+        <MarkTile agent={providerName(r.provider)} big={false} />
+        <text wrapMode="none" selectable={false} flexGrow={1}>
+          <span fg={sel ? c.accent : c.text}>{" " + crop(r.title, Math.max(4, titleW - times.length - lab.length))}</span>
+          {times ? <span fg={c.muted}>{times}</span> : null}
+          {lab ? <span fg={c.accent}>{lab}</span> : null}
+          {said && saidW >= 6 ? <span fg={marked ? c[marked.tone] : c.faint}>{"  " + (marked ? crop(said, saidW) : cropStart(said, saidW))}</span> : null}
+        </text>
+        <text fg={c.good} wrapMode="none" selectable={false}>{ageSaid.padStart(8)}</text>
       </box>
-      {air()}
-      <box flexShrink={0} width={boxW} flexDirection="row" border borderStyle="rounded" borderColor={composing ? c.accent : c.border}>
-        <box width={2} flexShrink={0} paddingTop={stage.airy ? 1 : 0}><text fg={composing ? c.accent : c.faint} attributes={BOLD} selectable={false} wrapMode="none">{" >"}</text></box>
-        <box width={boxW - 4} flexShrink={0}>{composerOf(boxW - 4, true, stage.airy)}</box>
+    }
+    const recentCard = <box width={recentW} height={listH} border borderStyle="rounded" borderColor={area === "recent" && active ? c.accent : c.border} paddingLeft={1} paddingRight={1} flexShrink={0}>
+      <box height={1} flexDirection="row" justifyContent="space-between" flexShrink={0}>
+        <box flexDirection="row"><CardIcon kind="clock" color={c.accent} /><text fg={c.text} attributes={BOLD} selectable={false} wrapMode="none">{" Recent"}</text></box>
+        {shown.length ? say(`Tab to pick · ${chordLabel(app.keys.sessions)} all`, c.faint, recentIn - 10) : null}
       </box>
-      {air()}
-      {facts}
-      {noAgent ? <box height={1} width={boxW} flexShrink={0} paddingLeft={2}><text fg={c.warn} wrapMode="none" selectable={false}>{crop(connectSaid, boxW - 4)}</text></box> : null}
+      {shown.length ? shown.map(recentRow)
+        : <>{row(say("No conversations yet", c.muted, recentIn, BOLD))}<text fg={c.faint} wrapMode="word">{emptySaid}</text></>}
+    </box>
+    const keyList: Array<[string, string]> = [
+      [L, "menu: modes, panes, settings"],
+      [chordLabel(app.keys.palette), "commands: everything it can do"],
+      [chordLabel(app.keys.sessions), "all conversations"],
+      [chordLabel(app.keys.models), "pick the model"],
+      [chordLabel(app.keys.inbox), "inbox: what waits for you"],
+      [`${L} n`, "a second agent beside this one"],
+      [`${L} c`, "agents together: one builds, one reviews"],
+      [`${L} z`, "one pane the whole screen, and back"],
+      [chordLabel(app.keys.help), "help"],
+      [chordLabel(app.keys.quit), "quit"],
+    ]
+    const keyW = Math.max(...keyList.map(k => Bun.stringWidth(k[0]))) + 4
+    const keysCard = <box width={keysW} height={listH} border borderStyle="rounded" borderColor={c.border} paddingLeft={1} paddingRight={1} flexShrink={0}>
+      <box height={1} flexDirection="row" flexShrink={0}><CardIcon kind="key" color={c.accent} /><text fg={c.text} attributes={BOLD} selectable={false} wrapMode="none">{" Keys"}</text></box>
+      {keyList.slice(0, stage.list).map(([k, what]) => <text key={k} wrapMode="none" selectable={false}><span fg={c.accent} attributes={BOLD}>{pad(k, keyW)}</span><span fg={c.text}>{crop(what, Math.max(1, keysW - 4 - keyW))}</span></text>)}
+    </box>
+    const lists = stage.list ? <box flexDirection="row" gap={3} width={boxW} height={listH} flexShrink={0}>{recentCard}{keysCard}</box> : null
+
+    // one thing worth knowing, in a frame of its own at the foot
+    const tipBar = tipShown ? <box width={boxW} height={3} flexShrink={0} alignItems="center">
+      <box border borderStyle="rounded" borderColor={c.accent} height={3} flexDirection="row" paddingLeft={1} paddingRight={1}>
+        <CardIcon kind="bulb" color={c.accent} />
+        <text wrapMode="none" selectable={false}>
+          <span fg={c.accent} attributes={BOLD}>{" Tip: "}</span><span fg={c.text}>{tip[0] + " " + tip[1]}</span>
+          <span fg={c.faint}>{"  │  "}</span><span fg={c.text}>{chordLabel(app.keys.help) + " help"}</span>
+        </text>
+      </box>
+    </box> : null
+
+    return <box flexGrow={1} paddingLeft={BOARD_MARGIN} paddingRight={BOARD_MARGIN} paddingTop={topPad} overflow="hidden">
+      {head}
+      {air(stage.gaps[1])}
+      {box}
+      {air(stage.gaps[2])}
+      {cards}
+      {noAgent ? <box height={1} width={boxW} flexShrink={0} paddingLeft={1}><text fg={c.warn} wrapMode="none" selectable={false}>{crop(connectSaid, boxW - 2)}</text></box> : null}
       {before ? under("Before", before) : null}
       {judge ? under("Judge", tildify(judge)) : null}
-      {wantedMissing ? <box width={boxW} height={2} flexShrink={0} paddingLeft={2} paddingRight={2}><text fg={c.warn} wrapMode="word">{warnSaid}</text></box> : null}
-      {list ? air(stage.gap) : null}
-      {list}
-      {tipShown ? <>{air()}{centred(tipSaid)}</> : null}
+      {wantedMissing ? <box width={boxW} height={2} flexShrink={0} paddingLeft={1} paddingRight={1}><text fg={c.warn} wrapMode="word">{warnSaid}</text></box> : null}
+      {lists ? air(stage.gaps[3]) : null}
+      {lists}
+      {tipBar ? air(stage.gaps[4]) : null}
+      {tipBar}
     </box>
   }
 
@@ -335,7 +437,7 @@ export function HomePane({ paneId, target, draft, width, height }: { paneId: str
   const naming = detectedShown(found.map(f => Bun.stringWidth(f.name) + (f.version ? 1 + Bun.stringWidth(f.version) : 0)), mainW - 2)
   const head = <box flexDirection="row" alignItems="center" justifyContent={shape.block ? "flex-start" : "center"} paddingLeft={shape.block ? 2 : 0}
     gap={shape.art === "medium" ? 4 : 3} height={headH} flexShrink={0}>
-    {shape.art ? <MascotPicture size={shape.art} /> : null}
+    {shape.art ? <MascotPicture {...ART[shape.art]} /> : null}
     <box flexShrink={0}>
       {shape.block ? <>
           <BlockName color={c.accent} />

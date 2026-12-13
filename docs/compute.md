@@ -110,8 +110,9 @@ Install the CLI version Rogue Scientist supports:
 uv tool install --python 3.12 google-colab-cli==0.8.1
 ```
 
-1. Choose **Set up Google Colab** on the welcome screen or in the command
-   palette (`Ctrl+P`). **Compute → Resources → Connect Colab** opens the same setup.
+1. Click the Colab tile in the Compute card of the welcome screen (in a
+   smaller pane, **Set up Google Colab**), or choose **Set up Google Colab**
+   in commands (`Ctrl+P`). **Compute → Resources → Connect Colab** opens the same setup.
 2. Approve access in the Google tab Rogue Scientist opens. Copy the authorization code
    Google displays and paste it into Rogue Scientist. Press **Enter** to connect.
    If the browser stays closed, choose **Open Google sign-in** or **Copy link**.

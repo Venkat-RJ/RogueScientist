@@ -3,92 +3,82 @@ import { useActive, useTheme } from "./context"
 import { RenderedPicture, useImageMode, type ImageMode } from "./kit/chart"
 import { fitPicture, openPicture, type Opened } from "./kit/pictures"
 import { hexRgb } from "./kit/raster"
-import { Mascot, mascotCols, mascotRows, type MascotSize } from "./primitives"
 import { insideGhostty } from "../ghostty"
 
-const path = new URL("../../assets/roguescientist-portrait.png", import.meta.url)
-const portrait = Bun.file(path)
+/**
+ * The Rogue Scientist character: the scientist in a framed card, wired to LLM, CPU and GPU. One picture, drawn in
+ * the terminal's own pixels where it has them (Ghostty) and in the halves of characters everywhere else. Outside
+ * its frame the picture is clear, so it stands on the paper of any theme.
+ */
+const file = Bun.file(new URL("../../assets/roguescientist-mascot.png", import.meta.url))
 
-type Frame = { kind: "still" | "glint" | "blink"; amount: number }
-const STILL: Frame = { kind: "still", amount: 0 }
-const GLINT: Frame[] = [0, 0.18, 0.38, 0.58, 0.78, 1].map(amount => ({ kind: "glint", amount }))
-const BLINK: Frame[] = [0.55, 1, 0.55].map(amount => ({ kind: "blink", amount }))
+/** Where the glint goes: how far across it is, 0 to 1, or nothing while the picture is still. */
+type Glint = number | undefined
+const SWEEP = [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1]
 
-function usePortraitMotion(active: boolean): Frame {
-  const [frame, setFrame] = useState<Frame>(STILL)
+/** A glint across the visor half a second after the picture appears, then every nine seconds. */
+function useGlint(active: boolean, moving: boolean): Glint {
+  const [at, setAt] = useState<Glint>()
   useEffect(() => {
-    setFrame(STILL)
-    if (!active || process.env.ROGUESCIENTIST_REDUCE_MOTION === "1") return
+    setAt(undefined)
+    if (!active || !moving || process.env.ROGUESCIENTIST_REDUCE_MOTION === "1") return
     let timer: ReturnType<typeof setTimeout>
-    function play(sequence: Frame[], stepMs: number, index = 0) {
-      const next = sequence[index]
-      setFrame(next ?? STILL)
-      timer = next
-        ? setTimeout(() => play(sequence, stepMs, index + 1), stepMs)
-        : setTimeout(() => play(BLINK, 65), 9000)
+    const play = (i: number) => {
+      setAt(SWEEP[i])
+      timer = setTimeout(() => i + 1 < SWEEP.length ? play(i + 1) : (setAt(undefined), timer = setTimeout(() => play(0), 9000)), 70)
     }
-    timer = setTimeout(() => play(GLINT, 80), 500)
+    timer = setTimeout(() => play(0), 500)
     return () => clearTimeout(timer)
-  }, [active])
-  return frame
+  }, [active, moving])
+  return at
 }
 
-// Keep the artwork still. Change only colored reflections and highlights inside the goggles.
-function drawPortrait(art: Opened, width: number, height: number, background: ReturnType<typeof hexRgb>, frame: Frame) {
-  const rgba = fitPicture(art, width, height, background, background)
-  if (frame.kind === "still") return rgba
+/** The visor, as parts of the picture's width and height: only its orange is lit by the glint. */
+const VISOR = { left: 0.29, right: 0.67, top: 0.49, bottom: 0.65 }
 
+/** The picture fitted to `width` by `height` pixels on `paper`, with a band of light across the visor at `glint`. */
+export function drawMascot(art: Opened, width: number, height: number, paper: readonly [number, number, number], glint: Glint): Uint8Array {
+  const rgba = fitPicture(art, width, height, paper, paper)
+  if (glint === undefined) return rgba
   const scale = Math.min(width / art.width, height / art.height)
   const w = Math.round(art.width * scale), h = Math.round(art.height * scale)
   const x0 = Math.floor((width - w) / 2), y0 = Math.floor((height - h) / 2)
-  for (let y = Math.floor(h * 0.36); y < Math.ceil(h * 0.56); y++) {
-    for (let x = Math.floor(w * 0.27); x < Math.ceil(w * 0.74); x++) {
+  const travel = VISOR.left - 0.06 + glint * (VISOR.right - VISOR.left + 0.12)
+  for (let y = Math.floor(h * VISOR.top); y < Math.ceil(h * VISOR.bottom); y++) {
+    for (let x = Math.floor(w * VISOR.left); x < Math.ceil(w * VISOR.right); x++) {
       const i = ((y + y0) * width + x + x0) * 4
       const r = rgba[i]!, g = rgba[i + 1]!, b = rgba[i + 2]!
-      const u = x / w, v = y / h
-      if (frame.kind === "glint") {
-        if (g < 150 || g < r + 60 || g < b + 40) continue // only the green of the lenses
-        const travel = 0.27 + frame.amount * 0.50
-        const strength = Math.max(0, 1 - Math.abs(u + (v - 0.46) * 0.6 - travel) / 0.027) * 0.72
-        rgba[i] = Math.round(r + (225 - r) * strength)
-        rgba[i + 1] = Math.round(g + (255 - g) * strength)
-        rgba[i + 2] = Math.round(b + (235 - b) * strength)
-      } else {
-        const left = u > 0.31 && u < 0.385 && v > 0.38 && v < 0.47
-        const right = u > 0.555 && u < 0.63 && v > 0.38 && v < 0.47
-        if ((!left && !right) || r < 175 || g < 185 || b < 165) continue
-        if (Math.abs(v - 0.425) <= 0.034 * (1 - frame.amount)) continue
-        rgba[i] = 88
-        rgba[i + 1] = 228
-        rgba[i + 2] = 132
-      }
+      if (r < 200 || g < 100 || g > 215 || b > 120) continue // only the orange of the visor
+      const u = x / w, v = (y / h - VISOR.top) / (VISOR.bottom - VISOR.top)
+      const strength = Math.max(0, 1 - Math.abs(u + (v - 0.5) * 0.08 - travel) / 0.03) * 0.75
+      rgba[i] = Math.round(r + (255 - r) * strength)
+      rgba[i + 1] = Math.round(g + (248 - g) * strength)
+      rgba[i + 2] = Math.round(b + (225 - b) * strength)
     }
   }
   return rgba
 }
 
-export function MascotPicture({ size }: { size: MascotSize }) {
+/** The character in a place `cols` wide and `rows` tall. */
+export function MascotPicture({ cols, rows }: { cols: number; rows: number }) {
   const mode = useImageMode()
-  if (mode.protocol === "blocks") {
-    // Ghostty reports its pixel dimensions after startup. Keep the picture's space while we wait.
-    if (insideGhostty() && process.env.ROGUESCIENTIST_CHARTS !== "blocks") return <box width={mascotCols(size)} height={mascotRows(size)} flexShrink={0} />
-    return <Mascot size={size} />
-  }
-  const art = openPicture(portrait.name!, 0, portrait.size)
-  if ("error" in art) return <Mascot size={size} />
-  return <Portrait art={art} mode={mode} size={size} />
+  const art = openPicture(file.name!, 0, file.size)
+  // Ghostty says how large its pixels are a moment after the start: the place is kept while it is asked
+  const waiting = mode.protocol === "blocks" && insideGhostty() && process.env.ROGUESCIENTIST_CHARTS !== "blocks"
+  if ("error" in art || waiting) return <box width={cols} height={rows} flexShrink={0} />
+  return <Portrait art={art} mode={mode} cols={cols} rows={rows} />
 }
 
-function Portrait({ size, art, mode }: { size: MascotSize; art: Opened; mode: ImageMode }) {
+function Portrait({ art, mode, cols, rows }: { art: Opened; mode: ImageMode; cols: number; rows: number }) {
   const { bg } = useTheme()
-  const active = useActive()
-  const frame = usePortraitMotion(active)
-  const background = hexRgb(bg)
+  // in the halves of characters the visor is a few cells: a glint there would only flicker
+  const glint = useGlint(useActive(), mode.protocol !== "blocks")
+  const paper = hexRgb(bg)
   return <RenderedPicture
     mode={mode}
-    draw={(width, height) => drawPortrait(art, width, height, background, frame)}
-    id={`roguescientist-mascot-${size}-${bg}-${frame.kind}-${frame.amount}`}
-    width={mascotCols(size)}
-    height={mascotRows(size)}
+    draw={(width, height) => drawMascot(art, width, height, paper, glint)}
+    id={`roguescientist-mascot-${cols}x${rows}-${bg}-${glint ?? "still"}`}
+    width={cols}
+    height={rows}
   />
 }

@@ -589,7 +589,7 @@ intends.
 | `ROGUESCIENTIST_CHARTS=blocks` | Draw a board's charts as coloured half blocks also in a terminal that could show them as real pixels |
 | `ROGUESCIENTIST_BOARD_FEEDBACK=off` | Do not tell an agent what of its board could not be drawn |
 | `ROGUESCIENTIST_AGENT_ICONS=off` | Draw no company icons beside agents and services |
-| `ROGUESCIENTIST_REDUCE_MOTION=1` | The portrait on the welcome screen of a small pane does not move |
+| `ROGUESCIENTIST_REDUCE_MOTION=1` | The glint across the goggles of the character on the welcome screen does not move |
 
 ### Keys of model services
 

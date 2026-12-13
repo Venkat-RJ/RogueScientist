@@ -15,8 +15,8 @@ const { testRender } = await import("@opentui/react/test-utils")
 const { Boundary, Crashed, PaneError } = await import("../src/ui/boundary")
 const { ActiveContext, AppContext } = await import("../src/ui/context")
 const { Composer, composerFoot, draftPaging, draftPlace, historyStep, newlineBinding } = await import("../src/ui/composer")
-const { ART, NAME_BLOCK, conversationStatus, detectedCount, detectedShown, doingNow, gitFacts, messageRows, modeEscape, recentPlan, span, stageColumns, agentRows, standingOf, statusHints, statusInfo, foldRepeats, welcomeShape, welcomeStage, welcomeTop, STAGE_MIN, STAGE_NAME, taglineRows, TAGLINE } = await import("../src/ui/status-text")
-const { nameRows, nameWidth, scientistSize } = await import("../src/ui/kit/welcome-art")
+const { ART, NAME_BLOCK, conversationStatus, detectedCount, detectedShown, doingNow, gitFacts, messageRows, modeEscape, recentPlan, span, standingOf, statusHints, statusInfo, foldRepeats, welcomeShape, welcomeBoard, welcomeTop, BOARD_MIN, BOARD_MARGIN, KEY_ROWS, PILL_W, mascotCols, nameCols, STAGE_NAME, taglineRows, TAGLINE } = await import("../src/ui/status-text")
+const { nameRows, nameWidth } = await import("../src/ui/kit/welcome-art")
 const { diffKinds, diffStat } = await import("../src/ui/diff-text")
 
 const { act } = await import("react")
@@ -2171,58 +2171,31 @@ describe("the welcome screen's layout", () => {
     expect(welcomeShape(200, 57, true, true)).toMatchObject({ mainW: 88, block: false, headH: 2, roomy: false })
     expect(welcomeShape(200, 57, true, true).art).toBeUndefined()
   })
-  test("the stage is there from 122 by 30, and what it holds never takes more rows or columns than the pane has", () => {
-    for (let width = 100; width <= 260; width += 3) for (let height = 24; height <= 80; height++) for (const art of [true, false]) for (let said = 1; said <= 6; said++) for (let want = 0; want <= 8; want += 2) {
-      const s = welcomeStage(width, height, art, said, want)
-      if (width < STAGE_MIN.cols || height < STAGE_MIN.rows) { expect(s).toBeUndefined(); continue }
-      const rows = s!.top + s!.headH + 1 + (s!.airy ? 7 : 5) + 1 + said + (s!.rows ? s!.gap + 1 + s!.rows : 0) + (s!.tip ? 2 : 0)
+  test("the board is there from 110 by 30, and what it holds never takes more rows or columns than the pane has", () => {
+    for (let width = 100; width <= 260; width += 3) for (let height = 24; height <= 80; height++) for (const art of [true, false]) for (let said = 0; said <= 4; said++) {
+      const b = welcomeBoard(width, height, art, said)
+      if (width < BOARD_MIN.cols || height < BOARD_MIN.rows) { expect(b).toBeUndefined(); continue }
+      const rows = b!.gaps.reduce((x, y) => x + y, 0) + b!.headH + (b!.example ? 6 : 5) + (b!.tall ? 8 : 4) + said + (b!.list ? b!.list + 3 : 0) + (b!.tip ? 3 : 0)
       expect(rows).toBeLessThanOrEqual(height)
-      expect(s!.rows).toBeLessThanOrEqual(want)
-      expect(s!.boxW).toBeLessThanOrEqual(width - 12); expect(s!.boxW).toBeGreaterThanOrEqual(104)
-      // the scientist, three columns and the name, with two columns to spare at each side
-      expect((s!.who ? scientistSize(s!.who).cols + 3 : 0) + Math.round(nameWidth(STAGE_NAME) * s!.size)).toBeLessThanOrEqual(width - 4)
-      expect(nameRows(s!.size) + 2 + s!.lift).toBeLessThanOrEqual(s!.headH)
-      if (s!.who) expect(scientistSize(s!.who).rows).toBeLessThanOrEqual(s!.headH); else expect(art).toBe(false)
+      expect(b!.list).toBeLessThanOrEqual(KEY_ROWS)
+      // the character, three columns, the name, and the pill beside it where it stands there, inside the margins
+      const inner = width - 2 * BOARD_MARGIN, left = b!.who ? b!.who.cols + 3 : 0
+      expect(left + nameCols(b!.size) + (b!.pill === "beside" ? 2 + PILL_W : 0)).toBeLessThanOrEqual(inner)
+      if (b!.pill === "under") expect(left + TAGLINE.length + 2 + PILL_W).toBeLessThanOrEqual(inner)
+      if (b!.who) { expect(b!.who.rows).toBeLessThanOrEqual(b!.headH); expect(b!.who.cols).toBe(mascotCols(b!.who.rows)) } else expect(art).toBe(false)
+      expect((b!.size ? nameRows(b!.size) : NAME_BLOCK.rows + 2) + 2).toBeLessThanOrEqual(b!.headH)
+      // a card with tiles needs thirty columns inside the frame: four tiles of eight
+      if (b!.tall) expect((inner - 6) / 4).toBeGreaterThanOrEqual(30)
     }
   })
-  test("a large pane has a larger scientist and name, and a low one gives up the tip and then conversations", () => {
-    expect(welcomeStage(200, 53, true, 1, 6)).toEqual({ who: 0.62, size: 1.5, headH: 15, lift: 2, boxW: 126, airy: true, rows: 6, gap: 2, tip: true, top: 5 })
-    expect(welcomeStage(150, 53, true, 1, 6)).toMatchObject({ who: 0.62, size: 1, headH: 15, boxW: 126 }) // the large name needs 175 columns
-    expect(welcomeStage(122, 33, true, 2, 6)).toEqual({ who: 0.5, size: 1, headH: 12, lift: 2, boxW: 110, airy: false, rows: 6, gap: 1, tip: true, top: 0 })
-    expect(welcomeStage(122, 30, true, 2, 8)).toMatchObject({ rows: 7, tip: false, gap: 1, top: 0 })
-    expect(welcomeStage(122, 33, false, 1, 0)).toMatchObject({ who: 0, headH: 7, lift: 0, rows: 0 }) // the character turned off: the name alone
-    expect(welcomeStage(121, 60, true, 1, 6)).toBeUndefined(); expect(welcomeStage(200, 29, true, 1, 6)).toBeUndefined()
-  })
-  test("the facts of the stage stand in columns that fill the box, and the agents have what the others leave", () => {
-    expect(stageColumns(126, true)).toEqual({ mode: 22, agents: 44, folder: 28, compute: 22 })
-    expect(stageColumns(126, false)).toEqual({ mode: 22, agents: 68, folder: 28, compute: 0 })
-    expect(stageColumns(104, true)).toEqual({ mode: 22, agents: 26, folder: 24, compute: 22 })
-    for (let boxW = 104; boxW <= 126; boxW++) for (const compute of [true, false]) {
-      const w = stageColumns(boxW, compute), cols = [w.mode, w.agents, w.folder, w.compute].filter(Boolean)
-      expect(cols.reduce((a, b) => a + b, 0) + 2 * (cols.length - 1) + 4).toBe(boxW)
-      expect(w.agents).toBeGreaterThanOrEqual(22)
-    }
-  })
-  test("the agents are named over two rows, and those that are not named are a number after the last name", () => {
-    // GPT via Codex, Claude subscription, Grok via Grok Build, Antigravity, OpenRouter, NVIDIA, and four more
-    const ten = [13, 19, 19, 11, 10, 6, 16, 4, 4, 12]
-    expect(agentRows(ten, 44)).toEqual([2, 2]) // "+6" after the fourth
-    expect(agentRows(ten, 68)).toEqual([3, 3]) // never more than six names
-    expect(agentRows(ten, 26)).toEqual([1]) // the second row had a name and gave it up for "+9"
-    expect(agentRows([10, 9], 44)).toEqual([2]) // all in one row: the second is free for something else
-    expect(agentRows([10, 9], 22)).toEqual([1, 1])
-    expect(agentRows([40, 9], 22)).toEqual([]); expect(agentRows([], 44)).toEqual([])
-    for (let room = 10; room <= 70; room += 3) for (let n = 0; n <= 12; n++) for (const rows of [1, 2, 3]) {
-      const widths = Array.from({ length: n }, (_, i) => 4 + (i * 7) % 17), named = agentRows(widths, room, rows)
-      expect(named.length).toBeLessThanOrEqual(rows); expect(named.every(k => k > 0)).toBe(true)
-      const sum = named.reduce((a, b) => a + b, 0), rest = n - sum
-      expect(sum).toBeLessThanOrEqual(Math.min(n, 6))
-      let at = 0
-      named.forEach((k, r) => {
-        const used = widths.slice(at, at + k).reduce((u, w, i) => u + (i ? 3 : 0) + 3 + w, 0) + (r === named.length - 1 && rest ? 4 + String(rest).length : 0)
-        expect(used).toBeLessThanOrEqual(room); at += k
-      })
-    }
+  test("a large pane has a larger character and name, and a low one gives up the tip, the example, and then the tiles", () => {
+    expect(welcomeBoard(200, 58, true)).toMatchObject({ who: { cols: 35, rows: 19 }, size: 1.5, headH: 19, pill: "under", example: true, tall: true, list: 10, tip: true })
+    expect(welcomeBoard(160, 46, true)).toMatchObject({ who: { cols: 24, rows: 13 }, size: 1, pill: "beside", example: true, tall: true, tip: true }) // the large name needs 146 columns
+    expect(welcomeBoard(120, 34, true)).toMatchObject({ who: { cols: 19, rows: 10 }, size: 0, pill: "beside", example: true, tall: false, list: 7, tip: false }) // cards too narrow for tiles: the rows go to the example and the list
+    expect(welcomeBoard(200, 58, false)).toMatchObject({ size: 1.5, headH: 10, pill: "beside" }) // the character turned off: the name alone
+    expect(welcomeBoard(200, 58, false)!.who).toBeUndefined()
+    expect(welcomeBoard(112, 40, true)!.pill).toBe("none") // no room beside the name or the line under it
+    expect(welcomeBoard(109, 60, true)).toBeUndefined(); expect(welcomeBoard(200, 29, true)).toBeUndefined()
   })
   test("one thing asked several times is one row with how many more, and a row that stands alone is never folded", () => {
     const rows = [{ id: 1, title: "fix the test" }, { id: 2, title: "explain" }, { id: 3, title: "fix the test" }, { id: 4, title: "fix the test", waiting: true }, { id: 5, title: "fix the test" }]

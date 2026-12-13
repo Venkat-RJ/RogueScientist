@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react"
 import type { TextareaRenderable } from "@opentui/core"
 import { chordLabel, keyboard, PaneFramedContext, useActive, useApp, useKeys, useTheme } from "./context"
-import { BOLD, crop } from "./primitives"
+import { BOLD, crop, ITALIC } from "./primitives"
 
 export interface ComposerProps {
   placeholder: string
@@ -36,6 +36,12 @@ export interface ComposerProps {
    * front of what is being written, which stays: neither the one nor the other is lost.
    */
   handBack?: { n: number; text: string }
+  /** A row under the question while nothing is written: a task of the kind the box takes. The row stays while writing, so the box keeps its height. */
+  example?: string
+  /** The colour of the question, where it is the one thing the screen asks. */
+  placeholderTone?: "faint" | "muted" | "text"
+  /** The keys said at the right of the row under the message, in place of sending and a new line. */
+  hints?: string[]
 }
 
 /** Rows of a message shown at once. A longer one scrolls inside the box, and the footer says which of its rows are shown. */
@@ -76,6 +82,7 @@ export function composerFoot(room: number, o: { label: string; chord?: string; h
   if (where) return { label: o.label, chord: "", hint: where, place: true }
   const chord = o.place ? "" : o.chord ?? ""
   const fits = (hint: string, key: string) => name + (key ? GAP + cols(key) : 0) + (hint ? GAP + cols(hint) : 0) <= room
+  if (!o.hints.length) return { label: o.label, chord: fits("", chord) ? chord : "", hint: "", place: false }
   for (let n = o.hints.length; n > 0; n--) {
     const hint = o.hints.slice(0, n).join(" · ")
     if (fits(hint, chord)) return { label: o.label, chord, hint, place: false }
@@ -121,6 +128,7 @@ export function Composer(p: ComposerProps) {
   const active = useActive()
   const ref = useRef<TextareaRenderable>(null)
   const [lines, setLines] = useState(1)
+  const [empty, setEmpty] = useState(!p.draft)
   // set while the message has more rows than the box shows: the first row shown and how many there are
   const [place, setPlace] = useState<{ from: number; total: number } | undefined>()
   const history = useRef<PromptHistory>({ list: [], index: -1, stash: "" })
@@ -145,6 +153,7 @@ export function Composer(p: ComposerProps) {
     try { if (t.width > 0) rows = t.editorView.getTotalVirtualLineCount() } catch { /* not laid out yet */ }
     if (!rows) { const cols = Math.max(8, p.width - 4); rows = t.plainText.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(Bun.stringWidth(line) / cols)), 0) }
     setLines(Math.max(1, Math.min(maxRows, rows)))
+    setEmpty(!t.plainText)
     let from = 0
     try { from = Math.max(0, Math.min(t.scrollY, rows - maxRows)) } catch { /* not laid out yet */ }
     setPlace(prev => (rows <= maxRows ? undefined : prev && prev.from === from && prev.total === rows ? prev : { from, total: rows }))
@@ -179,7 +188,7 @@ export function Composer(p: ComposerProps) {
     if (!text.trim()) return
     history.current = { list: [], index: -1, stash: "" }
     ref.current?.clear()
-    setLines(1)
+    setLines(1); setEmpty(true)
     p.onDraft?.("")
     p.onSubmit(text)
   }
@@ -204,7 +213,7 @@ export function Composer(p: ComposerProps) {
   // Which rows of a long message these are takes the place of the key hints: it is what cannot be seen any other way.
   // The key for the agent picker gives way to it too; that key is also in the list of keys.
   const foot = composerFoot(p.width - 3, {
-    label: p.targetLabel, chord: p.onTarget ? chordLabel(app.keys.models) : "", hints: p.hint ? [p.hint] : ["⏎ send", `${chordLabel(newline)} newline`],
+    label: p.targetLabel, chord: p.onTarget ? chordLabel(app.keys.models) : "", hints: p.hints ?? (p.hint ? [p.hint] : ["⏎ send", `${chordLabel(newline)} newline`]),
     place: place ? { at: room => draftPlace(place.from, place.total, room, !!p.pageKeys, lines), keyed: p.pageKeys ? draftPaging(place.from, place.total, lines) : undefined } : undefined,
   })
   // In a frame the bar at the left of the field stood right beside the frame's edge and read as a second edge. There
@@ -215,10 +224,10 @@ export function Composer(p: ComposerProps) {
   const bar = framed || p.bare ? {} : { border: ["left"] as any, borderColor: active ? c.accent : c.border,
     customBorderChars: { topLeft: "", topRight: "", bottomLeft: "", bottomRight: "", horizontal: "", vertical: active ? "▌" : "▏", topT: "", bottomT: "", leftT: "", rightT: "", cross: "" } as any }
   const field = <box flexShrink={0} backgroundColor={ground} {...bar}
-    paddingLeft={framed ? 2 : 1} paddingRight={1} paddingTop={air} paddingBottom={air} height={lines + (compact ? 0 : 2) + air * 2} onMouseDown={e => { if (e.button === 0) p.onFocus?.() }}
+    paddingLeft={framed ? 2 : 1} paddingRight={1} paddingTop={air} paddingBottom={air} height={lines + (compact ? 0 : 2) + air * 2 + (p.example && !compact ? 1 : 0)} onMouseDown={e => { if (e.button === 0) p.onFocus?.() }}
     onMouseScroll={() => { setTimeout(measure, 0); setTimeout(measure, 60) }}>
     <textarea ref={ref} focused={active} height={lines} flexShrink={0} minWidth={1} placeholder={p.placeholder}
-      placeholderColor={c.faint} backgroundColor={ground} focusedBackgroundColor={ground} textColor={c.text} focusedTextColor={c.text}
+      placeholderColor={c[p.placeholderTone ?? "faint"]} backgroundColor={ground} focusedBackgroundColor={ground} textColor={c.text} focusedTextColor={c.text}
       cursorColor={c.accent} wrapMode="word"
       keyBindings={[
         { name: "return", action: "submit" }, { name: "kpenter", action: "submit" },
@@ -227,6 +236,7 @@ export function Composer(p: ComposerProps) {
       ] as any}
       onContentChange={() => { measure(); setTimeout(measure, 0); setTimeout(measure, 60); p.onDraft?.(ref.current?.plainText ?? "") }}
       onCursorChange={() => { if (place) measure() }} onSubmit={submit} />
+    {p.example && !compact ? <text height={1} flexShrink={0} fg={c.faint} attributes={ITALIC} selectable={false} wrapMode="none">{empty ? crop(p.example, Math.max(1, p.width - 4)) : ""}</text> : null}
     {compact ? null : <box height={1} flexShrink={0} />}
     {compact ? null : <box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
       <box flexDirection="row" onMouseDown={e => { if (e.button === 0 && p.onTarget) { e.stopPropagation(); e.preventDefault(); p.onTarget() } }}>

@@ -57,7 +57,8 @@ src/
     app.tsx             shell, command modes, dialogs, global keys
     workspace-view.tsx  tiles, dividers, floating panes, tab bar
     session-pane.tsx    transcript, permission bar, composer
-    home-pane.tsx       the welcome screen: a stage from 116 columns by 30 rows, rows in a smaller pane; status-text.ts decides which and what fits
+    home-pane.tsx       the welcome screen: a board from 110 columns by 30 rows, rows in a smaller pane; status-text.ts decides which and what fits
+    welcome-icons.tsx   the welcome board's card icons and the logos on tiles; their pixels in kit/tiles.ts
     transcript.tsx      the rows of a conversation: entries, runs of steps, and what passed between two of the person's messages as one row
     board-pane.tsx      the Board of a conversation: brief, charts from files, attempts
     packing-comparison.tsx  the Layouts card of the Board: every layout of the best checked experiment, played
@@ -66,7 +67,7 @@ src/
     compute-glance.tsx  the Compute pane: machines, bars, running jobs, how the last jobs ended
     kit/chart.tsx       a chart as a picture: real pixels where the terminal shows them, half blocks where not
     kit/raster.ts       lines into pixels, smoothing, and the round numbers of a scale
-    kit/welcome-art.ts  the scientist and the name of the welcome screen, drawn by code at any size in half blocks
+    kit/welcome-art.ts  the name of the welcome screen, drawn by code at any size in half blocks, in one colour or two
     overlays/           palette, models, sessions, inbox, settings, collaboration, help, themes
 bin/roguescientist            the launcher: starts Bun in Rogue Scientist's own directory
 bench/                Terminal-Bench through Harbor: the adapter, a pinned runner, a viewer

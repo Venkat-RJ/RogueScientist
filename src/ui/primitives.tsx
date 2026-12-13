@@ -3,7 +3,6 @@ import type { ReactNode } from "react"
 import { SyntaxStyle, TextAttributes } from "@opentui/core"
 import type { KeyEvent, InputRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/react"
-import cells from "../../assets/roguescientist.cells.json"
 import { plain, useActive, useTheme } from "./context"
 import type { Theme } from "./theme"
 import { wrapSpans } from "./request-text"
@@ -141,11 +140,6 @@ export function Spinner({ tone = "agent" }: { tone?: Tone }) {
   return <text fg={c[tone]} selectable={false} flexShrink={0}>{SPIN[frame]}</text>
 }
 
-export type MascotSize = "medium" | "small"
-const MASCOT = cells as Record<MascotSize, (string | null)[][]>
-export const mascotRows = (size: MascotSize) => MASCOT[size].length
-export const mascotCols = (size: MascotSize) => MASCOT[size][0]!.length
-
 /** Runs of cells of one colour, so a row is a few spans and not one for each cell. */
 function runs<T>(cells: T[]): Array<{ value: T; n: number }> {
   const out: Array<{ value: T; n: number }> = []
@@ -153,20 +147,7 @@ function runs<T>(cells: T[]): Array<{ value: T; n: number }> {
   return out
 }
 
-/**
- * The Rogue Scientist character in square pixels: two text cells of one colour for each, drawn as spaces on a coloured
- * background. A background fills its cell in every terminal. Block glyphs do not: Apple Terminal takes them from
- * the font and draws them short of the cell, and a picture made of half blocks comes out in uneven stripes.
- */
-export function Mascot({ size }: { size: MascotSize }) {
-  const { bg } = useTheme()
-  const rows = useMemo(() => MASCOT[size].map(row => runs(row)), [size])
-  return <box flexShrink={0} width={mascotCols(size)} height={rows.length}>
-    {rows.map((row, y) => <text key={y} wrapMode="none" selectable={false}>{row.map((cell, x) => <span key={x} bg={cell.value ?? bg}>{" ".repeat(cell.n)}</span>)}</text>)}
-  </box>
-}
-
-// The first word of the name in solid letters five rows tall (SCIENTIST is the line under it), drawn as coloured backgrounds for the same reason as the character.
+// The first word of the name in solid letters five rows tall (SCIENTIST is the line under it), drawn as coloured backgrounds: a background fills its cell in every terminal, and block glyphs do not.
 const NAME = [
   "██████    █████    ██████  ██   ██  ███████",
   "██   ██  ██   ██  ██       ██   ██  ██     ",

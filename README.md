@@ -71,7 +71,7 @@ You can also run the launcher by absolute path from any project.
 2. Press **F3** to choose your model.
 3. Send a message.
 
-![Rogue Scientist welcome screen with simulated sessions](docs/images/welcome.png)
+![Rogue Scientist welcome screen: the character and the name, the message box, the cards of mode, agents, folder and compute, the recent conversations and the keys](docs/images/welcome.png)
 
 Rogue Scientist can use an existing Codex or Claude Code sign-in. Other
 connections and what each needs are in the

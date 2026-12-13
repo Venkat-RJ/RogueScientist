@@ -78,7 +78,8 @@ Open a project and switch to **Laboratory**.
 - **Accounts.** Kaggle and Hugging Face are connected in **Settings**, under
   "Accounts for research". Each row says how the account stands, and Enter
   opens the provider's own sign-in in a pane. The welcome screen says "Kaggle:
-  not connected" until it is, and a click on that opens the row.
+  not connected" until it is, and a click on that, or on the Kaggle tile of
+  its Compute card, opens the row.
 - **No account.** Public Hugging Face repositories also work anonymously.
 - **Install.** Install `uv` for the hosted compute and research adapters.
   [Compute setup](compute.md)

@@ -1,4 +1,4 @@
-import { nameRows, nameWidth, scientistSize } from "./kit/welcome-art"
+import { nameRows, nameWidth } from "./kit/welcome-art"
 import type { Item, PermissionMode } from "../core/types"
 import { chordLabel } from "./context"
 import { crop, fitParts } from "./primitives"
@@ -321,96 +321,76 @@ export function welcomeShape(width: number, height: number, art: boolean, review
 
 /** The name as the stage writes it: one line of letters drawn in pixels. */
 export const STAGE_NAME = "ROGUE SCIENTIST"
-/** The smallest pane that has the stage: the scientist and the name side by side, and rows for what stands under them. */
-export const STAGE_MIN = { cols: 122, rows: 30 }
-/** How wide the message box of the stage is, and with it everything under the name. */
-export const stageWidth = (width: number) => Math.min(126, Math.floor(width) - 12)
+/** The smallest pane that has the board: the character beside the name, a card for each fact, and the conversations beside the keys. */
+export const BOARD_MIN = { cols: 110, rows: 30 }
+/** Columns at each side of the board. */
+export const BOARD_MARGIN = 2
+/** Columns of the character at so many rows: its picture is 742 by 800, and a cell is twice as tall as it is wide. */
+export const mascotCols = (rows: number) => Math.round((rows * 2 * 742) / 800)
+/** The width of the pill that says how Rogue Scientist stands, with its frame. */
+export const PILL_W = " ● Ready to research ".length + 2
+/** Rows of the keys card under its heading: as many as there are keys to show. */
+export const KEY_ROWS = 10
+/** Columns of the name: in letters of pixels at `size`, or in block letters at 0. */
+export const nameCols = (size: number) => (size ? Math.round(nameWidth(STAGE_NAME) * size) : NAME_BLOCK.cols)
 
-export interface WelcomeStage {
-  /** Pixels to a unit of the scientist. 0 where the character is turned off. */
-  who: number
-  /** The size of the name's letters: at 1 they are nine pixels tall. */
+export interface WelcomeBoard {
+  /** The cells of the character; none where it is turned off. */
+  who?: { cols: number; rows: number }
+  /** The size of the name's letters (1.5 or 1), or 0: block letters, the second word spaced out under them. */
   size: number
-  /** Rows of the scientist and the name. */
+  /** Rows of the character and the name beside it. */
   headH: number
-  /** Empty rows under the name and its line, so that they stand at the scientist's middle and not at the feet. */
-  lift: number
-  boxW: number
-  /** The message box has a row of air above and below what is typed. */
-  airy: boolean
-  /** Rows under the name of a group of conversations. 0: the pane has no rows left for them. */
-  rows: number
-  /** Empty rows between the facts and the conversations. */
-  gap: number
+  /** Where the pill stands: at the top right beside the name, at the right of the line under the name where the name leaves no room beside it, or nowhere where neither has the room (the Agents card says the same). */
+  pill: "beside" | "under" | "none"
+  /** The message box shows an example under its question. */
+  example: boolean
+  /** The cards of facts with tiles and two lines (8 rows), or a heading and one line (4). */
+  tall: boolean
+  /** Rows of the conversations and of the keys under their headings; 0: no room for them. */
+  list: number
   tip: boolean
-  /** Empty rows above it all. */
-  top: number
+  /** Empty rows above it all, and after the head, the message box, the cards and the conversations. */
+  gaps: [number, number, number, number, number]
 }
 
 /**
- * The welcome screen as a stage, in a pane with the room for it: the scientist beside the name in one line of
- * large letters, one wide message box in a frame, the facts on a line in the middle, the conversations in columns
- * and a tip. Nothing where the pane is smaller than `STAGE_MIN`: `welcomeShape` lays that one out.
+ * The welcome screen as a board, in a pane with the room for it: the character and the name at the top, the
+ * message box across the whole width, four cards of facts (the mode, the agents, the folder, compute), the
+ * conversations beside the keys, and a tip. Nothing where the pane is smaller than `BOARD_MIN`: `welcomeShape`
+ * lays that one out. `said` is how many rows stand under the cards for what is said only sometimes (no agent
+ * yet, a warning, what was done in this folder before).
  *
- * `said` is how many rows the facts and any warning take, `want` how many conversations the longest group would
- * show. What the pane cannot hold goes in this order: the second empty row above the conversations, the tip,
- * then conversations from the end.
+ * What a short pane cannot hold goes in this order: the tip, the example in the message box, then the tiles of
+ * the cards. The rows left over are shared out between the gaps.
  */
-export function welcomeStage(width: number, height: number, art: boolean, said: number, want: number): WelcomeStage | undefined {
+export function welcomeBoard(width: number, height: number, art: boolean, said = 0): WelcomeBoard | undefined {
   width = Math.floor(width); height = Math.floor(height)
-  if (width < STAGE_MIN.cols || height < STAGE_MIN.rows) return undefined
-  const tall = height >= 46
-  // the scientist, three columns and the name, with two columns to spare at each side
-  const head = (who: number, size: number) => (who ? scientistSize(who).cols + 3 : 0) + Math.round(nameWidth(STAGE_NAME) * size)
-  let who = !art ? 0 : tall ? 0.62 : 0.5
-  if (who && head(who, 1) > width - 4) who = 0.5
-  const size = tall && head(who, 1.5) <= width - 4 ? 1.5 : 1
-  const name = nameRows(size) + 2 // the letters, an empty row, what Rogue Scientist is
-  const headH = Math.max(who ? scientistSize(who).rows : 0, name)
-  const airy = height >= 38
-  const fixed = headH + 1 + (airy ? 7 : 5) + 1 + said
-  const rows = Math.max(0, Math.min(want, height - fixed - 2))
-  let used = fixed + (rows ? 2 + rows : 0)
-  const tip = height - used >= 3
-  if (tip) used += 2
-  const gap = rows && height - used >= 4 ? 2 : 1
-  if (rows) used += gap - 1
-  return { who, size, headH, lift: Math.min(2, headH - name), boxW: stageWidth(width), airy, rows, gap, tip, top: welcomeTop(height, used) }
-}
-
-/**
- * The facts under the stage's message box stand in columns, each under a heading of its own: the mode, the agents
- * that are ready, the directory, and what there is to set up for compute where that is offered. These are their
- * widths: two columns are free at each side of the box and two between each pair, and the agents have what the
- * others leave.
- */
-export function stageColumns(boxW: number, compute: boolean): { mode: number; agents: number; folder: number; compute: number } {
-  const mode = " General  Laboratory ".length + 1, folder = boxW >= 120 ? 28 : 24, offer = compute ? 22 : 0
-  return { mode, folder, compute: offer, agents: Math.max(1, boxW - 4 - mode - folder - offer - (offer ? 6 : 4)) }
-}
-
-/**
- * The agents that are ready, named over the rows of a column `room` wide: how many each row names. An agent has
- * its icon before it (three columns with the space after it) and three columns between it and the next. Those
- * that are not named are "+N" after the last name, and names give way to it. Nothing where not one name fits:
- * the column then says how many there are.
- */
-export function agentRows(widths: number[], room: number, rows = 2, max = 6): number[] {
-  const out: number[] = [], used: number[] = [], most = Math.min(widths.length, max)
-  let at = 0
-  for (let r = 0; r < rows && at < most; r++) {
-    let n = 0, u = 0
-    while (at + n < most) { const cost = (n ? 3 : 0) + 3 + widths[at + n]!; if (u + cost > room) break; u += cost; n++ }
-    if (!n) break // a name wider than the column: it and those after it are counted, not named
-    out.push(n); used.push(u); at += n
+  if (width < BOARD_MIN.cols || height < BOARD_MIN.rows) return undefined
+  const inner = width - 2 * BOARD_MARGIN
+  const rows = !art ? 0 : height >= 54 ? 19 : height >= 42 ? 13 : 10
+  const who = rows ? { cols: mascotCols(rows), rows } : undefined
+  const left = who ? who.cols + 3 : 0
+  const size = height >= 42 && left + nameCols(1.5) <= inner ? 1.5 : left + nameCols(1) <= inner ? 1 : 0
+  const nameH = size ? nameRows(size) : NAME_BLOCK.rows + 2
+  const pill = left + nameCols(size) + 2 + PILL_W <= inner ? "beside" : left + TAGLINE.length + 2 + PILL_W <= inner ? "under" : "none"
+  const headH = Math.max(who?.rows ?? 0, nameH + 1 + (pill === "under" ? 3 : 1))
+  const wide = (inner - 6) / 4 >= 30
+  const tries: Array<[boolean, boolean, boolean]> = [[true, true, true], [true, true, false], [false, true, false], [false, false, false]]
+  for (let t = 0; t < tries.length; t++) {
+    const [example, tallWanted, tip] = tries[t]!
+    const tall = tallWanted && wide
+    const fixed = headH + (example ? 6 : 5) + (tall ? 8 : 4) + said + (tip ? 3 : 0)
+    const gaps: WelcomeBoard["gaps"] = [1, 1, 1, 1, tip ? 1 : 0]
+    const room = height - fixed - gaps.reduce((a, b) => a + b, 0) - 3
+    if (room < Math.min(6, KEY_ROWS) && t < tries.length - 1) continue
+    const list = Math.max(0, Math.min(KEY_ROWS, room))
+    let spare = height - fixed - gaps.reduce((a, b) => a + b, 0) - (list ? list + 3 : 0)
+    // the rows left over: after the head, the message box and the cards first, then above it all and before the tip
+    for (const i of [1, 2, 3, 0, 4, 1, 2, 3, 0, 4] as const) { if (spare <= 0) break; if (i === 4 && !tip) continue; gaps[i]++; spare-- }
+    return { who, size, headH, pill, example, tall, list, tip, gaps }
   }
-  while (out.length) {
-    const rest = widths.length - at, i = out.length - 1
-    if (!rest || used[i]! + 4 + String(rest).length <= room) break
-    at--; out[i]!--; used[i]! -= 3 + widths[at]! + (out[i] ? 3 : 0)
-    if (!out[i]) { out.pop(); used.pop() }
-  }
-  return out
+  return undefined
 }
 
 /**

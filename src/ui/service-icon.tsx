@@ -21,6 +21,8 @@ const SERVICES: Record<string, Service> = {
 }
 /** The name a person knows a compute provider by. */
 export const serviceName = (id: string, label?: string) => SERVICES[id]?.name ?? label ?? id
+/** The file of a compute provider's icon, under assets/services, where there is one here; and its shape and colour where pictures are not shown. */
+export const serviceMark = (id: string): { file?: string; glyph: string; color: string } => SERVICES[id] ?? { glyph: "▪", color: "#A4A097" }
 
 const files = new Map<string, ReturnType<typeof Bun.file>>()
 const fileOf = (name: string) => { let f = files.get(name); if (!f) { f = Bun.file(new URL(`../../assets/services/${name}`, import.meta.url)); files.set(name, f) } return f }
