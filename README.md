@@ -23,25 +23,20 @@ the paths find. You watch all of it on one screen.
 research paths are at work, and models of eight services have been brought
 in.*
 
-| One night on a live Kaggle competition | |
-| --- | --- |
-| Worked | 10 h 30 m |
-| Experiments | 836 |
-| Services whose models were brought in | 8 |
-| Paid for compute | $4.38 |
+| Worked | Experiments | Services brought in | Paid for compute |
+| :---: | :---: | :---: | :---: |
+| **10 h 15 m** | **826** | **8** | **$4.34** |
 
 This is an early macOS prototype.
 [Known issues](docs/known-issues.md) · [Licence and notices](NOTICE.md)
 
 ## What you get
 
-| | |
-| --- | --- |
-| **Every provider at once** | The model you choose leads. It brings in models of other providers as sub agents, each on a research path of its own |
-| **Every computer at once** | This Mac, Kaggle, Google Colab and Hugging Face side by side. The lead allots each path its share |
-| **A Board beside the conversation** | The brief, every scored attempt, the charts and the evidence behind each result |
-| **Prior work first** | A literature survey is written before the first research paths start, and every agent can search the web |
-| **Nothing hidden** | What each agent does, what a run has spent, and one Inbox for anything that needs you |
+- **Every provider at once.** The model you choose leads. It brings in models of other providers as sub agents, each on a research path of its own.
+- **Every computer at once.** This Mac, Kaggle, Google Colab and Hugging Face side by side. The lead allots each path its share.
+- **A Board beside the conversation.** The brief, every scored attempt, the charts and the evidence behind each result.
+- **Prior work first.** A literature survey is written before the first research paths start, and every agent can search the web.
+- **Nothing hidden.** What each agent does, what a run has spent, and one Inbox for anything that needs you.
 
 ## What it has done
 
@@ -108,7 +103,7 @@ Where to look:
 | **Analytics** | The attempts and gains by line of work |
 | **Prior work** | The literature survey written before the first paths started: what is established, the lines of work with their works, and what is open |
 
-![A conversation with its Board: three training runs, their figures and a loss chart](docs/images/board.png)
+<p align="center"><img src="docs/images/run-board.png" width="560" alt="The Board of a real run on a Kaggle competition: the brief, the best score falling attempt by attempt, and the newest attempts with what each gave"></p>
 
 [Research workflow](docs/research.md)
 
