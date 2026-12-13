@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 import { Bus } from "../src/core/bus"
 import { Store } from "../src/store/db"
-import { MIN_H, MIN_W, equalize, evenOut, weighOut, leaf, minSize, neighbor, panesOf, place, readFloating, readNode, removePane, resizeToward, setRatio, shareBefore, splitPane, swapPanes, type Node, type Pane } from "../src/workspace/layout"
+import { MIN_H, MIN_W, equalize, gripOf, evenOut, weighOut, leaf, minSize, neighbor, panesOf, place, readFloating, readNode, removePane, resizeToward, setRatio, shareBefore, splitPane, swapPanes, type Node, type Pane } from "../src/workspace/layout"
 import { BOARD_ROWS, Workspace } from "../src/workspace/workspace"
 import { tooShort } from "../src/board/seen"
 import { tempDir } from "./helpers"
@@ -805,5 +805,24 @@ describe("a group of panes shares its room by weight", () => {
     const out = weighOut(beside, { b: 1, c: 1, d: 0.3 })
     expect(place(out, { x: 0, y: 0, w: 70, h: 55 }).tiles.find(t => t.panes[0]!.id === "z")!.rect).toEqual(before)
     expect(heights(out).d).toBeLessThan(heights(beside).d!)
+  })
+})
+
+describe("the edges a divider is dragged by", () => {
+  const bounds = { x: 0, y: 0, w: 100, h: 40 }
+  test("between columns, the frame edge at each framed side is taken with the gap", () => {
+    const d = { id: "a", axis: "x" as const, bar: { x: 40, y: 0, w: 1, h: 40 }, bounds, min: 16, max: 83 }
+    expect(gripOf(d, true, true)).toEqual({ x: 39, y: 0, w: 3, h: 40 })
+    expect(gripOf(d, true, false)).toEqual({ x: 39, y: 0, w: 2, h: 40 })
+    expect(gripOf(d, false, false)).toEqual(d.bar)
+  })
+  test("between rows, the bottom edge above is taken, never the title row below", () => {
+    const d = { id: "b", axis: "y" as const, bar: { x: 0, y: 14, w: 100, h: 1 }, bounds, min: 4, max: 35 }
+    expect(gripOf(d, true, true)).toEqual({ x: 0, y: 13, w: 100, h: 2 })
+    expect(gripOf(d, false, true)).toEqual(d.bar)
+  })
+  test("never outside the bounds of the split", () => {
+    const d = { id: "c", axis: "x" as const, bar: { x: 0, y: 0, w: 1, h: 10 }, bounds: { x: 0, y: 0, w: 1, h: 10 }, min: 0, max: 0 }
+    expect(gripOf(d, true, true)).toEqual({ x: 0, y: 0, w: 1, h: 10 })
   })
 })

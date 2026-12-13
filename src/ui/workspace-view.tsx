@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import type { MouseEvent } from "@opentui/core"
-import { place, type Divider, type Pane, type Rect } from "../workspace/layout"
+import { gripOf, place, type Divider, type Pane, type Rect } from "../workspace/layout"
 import type { Tab } from "../workspace/workspace"
 import { tildify } from "../store/paths"
 import { uid } from "../core/types"
@@ -246,10 +246,14 @@ export function WorkspaceView({ width, height, keyboard }: { width: number; heig
   const besideFrame = (d: Divider) => (d.axis === "x" && boards.some(r => (r.x + r.w === d.bar.x || r.x === d.bar.x + d.bar.w) && r.y < d.bar.y + d.bar.h && d.bar.y < r.y + r.h)) || framedTiles.some(r => d.axis === "x"
     ? (r.x + r.w === d.bar.x || r.x === d.bar.x + d.bar.w) && r.y < d.bar.y + d.bar.h && d.bar.y < r.y + r.h
     : (r.y + r.h === d.bar.y || r.y === d.bar.y + d.bar.h) && r.x < d.bar.x + d.bar.w && d.bar.x < r.x + r.w)
+  // the frames on each side of a divider, whose edges are taken with it (gripOf)
+  const framedBefore = (d: Divider) => (d.axis === "x" ? [...framedTiles, ...boards] : framedTiles).some(r => d.axis === "x"
+    ? r.x + r.w === d.bar.x && r.y < d.bar.y + d.bar.h && d.bar.y < r.y + r.h
+    : r.y + r.h === d.bar.y && r.x < d.bar.x + d.bar.w && d.bar.x < r.x + r.w)
+  const framedAfter = (d: Divider) => d.axis === "x" && [...framedTiles, ...boards].some(r => r.x === d.bar.x + d.bar.w && r.y < d.bar.y + d.bar.h && d.bar.y < r.y + r.h)
   const dragDivider = (d: Divider, e: MouseEvent) => {
-    const origin = e.currentTarget
-    if (!origin) return
-    const offset = d.axis === "x" ? d.bar.x - d.bounds.x + (e.x - origin.x) : d.bar.y - d.bounds.y + (e.y - origin.y)
+    // where the pointer is, whichever of the divider and the frame edges beside it was taken
+    const offset = d.axis === "x" ? e.x - d.bounds.x : e.y - d.bounds.y
     const total = (d.axis === "x" ? d.bounds.w : d.bounds.h) - 1
     ws.setRatio(d.id, clamp(offset, d.min, d.max) / total)
   }
@@ -287,6 +291,9 @@ export function WorkspaceView({ width, height, keyboard }: { width: number; heig
       {/* beside the edge of a frame a line of its own would be a second edge: it is drawn only while panes are being resized, and can be dragged all the same */}
       {app.mode !== "resize" && besideFrame(d) ? null : <text selectable={false} fg={app.mode === "resize" ? c.accent : c.border} wrapMode="none">{d.axis === "x" ? Array(d.bar.h).fill("│").join("\n") : "─".repeat(d.bar.w)}</text>}
     </box>)}
+    {/* the frame edges beside a divider are dragged as the divider is: drawn by the frame under them, taken here */}
+    {dividers.filter(d => d.bar.w >= 1 && d.bar.h >= 1 && (framedBefore(d) || framedAfter(d))).map(d => <box key={"grip-" + d.id} {...at(gripOf(d, framedBefore(d), framedAfter(d)))} zIndex={5}
+      onMouseDown={e => { if (e.button === 0) e.preventDefault() }} onMouseDrag={e => dragDivider(d, e)} />)}
     {tab.floatingVisible ? [...tab.floating].sort((a, b) => Number(a.pane.id === tab.focus) - Number(b.pane.id === tab.focus)).map((f, i) => {
       const w = clamp(f.w, 24, width), h = clamp(f.h, 6, height)
       const x = clamp(f.x, 0, Math.max(0, width - w)), y = clamp(f.y, 0, Math.max(0, height - h))

@@ -43,7 +43,7 @@ their agents learn the mode on their next turn.
 | New conversation in a split | `Ctrl+G` `n` |
 | Split right / down, stack, float | `Ctrl+G` `p` then `r` / `d` / `s` / `a` |
 | Move focus | `Ctrl+G` then an arrow, or click |
-| Resize | `Ctrl+G` `r` then arrows, or drag a border |
+| Resize | `Ctrl+G` `r` then arrows, or drag the edge of a pane's frame |
 | Maximize / restore | `Ctrl+G` `z` |
 | Tabs | `Ctrl+G` `t` then `n` new, `r` rename, `x` close, `u` reopen. Use `Ctrl+G` `1` through `9` to switch |
 | Browse and reopen sessions | `F2` |

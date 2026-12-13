@@ -7,7 +7,8 @@
  * job can run out of. This computer's bars are always open, since it is in use with or without a job. Everything that can be done to a machine or a job stays in the pages behind this view.
  */
 import { availableParallelism } from "node:os"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import type { ComputeService } from "../compute/service"
 import type { ComputeJob, ComputeResource, ComputeRuntime } from "../compute/types"
 import { coresOf, coresUsed } from "../compute/now"
@@ -134,6 +135,17 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
     return () => { stopped = true; clearInterval(slow); clearInterval(fast) }
   }, [service, cwd])
   useEffect(() => watchUsage(setUsage), [])
+  // rows below what the pane shows: the scroll box says when its place, its content or its size changes
+  const scroll = useRef<ScrollBoxRenderable>(null)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    const box = scroll.current
+    if (!box) return
+    const read = () => setMore(box.scrollHeight - box.viewport.height - box.scrollTop > 0)
+    const bar = box.verticalScrollBar, sized = [box.content, box.viewport]
+    bar.on("change", read); sized.forEach(p => p.on("resize", read)); read()
+    return () => { bar.off("change", read); sized.forEach(p => p.off("resize", read)) }
+  }, [])
   useKeys(e => {
     for (const [key, page] of [["1", "Resources"], ["2", "Runtimes"], ["3", "Jobs"], ["return", "Jobs"]] as const) {
       if (plain(e, key)) { e.preventDefault(); onOpen(page); return }
@@ -180,7 +192,8 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
       const state = standing(resource, held, resource.id === "hf" ? (() => { try { return service.hfHeld() } catch { return 0 } })() : 0)
       return line(resource, <span fg={c[state.tone]}>{fit(state.says, inner - NAME - 4)}</span>, false)
     }
-    const shown = mine.slice(0, 3), newest = mine.findLast(job => job.status === "running") ?? mine.at(-1)
+    // every job the machine runs has its row: the pane scrolls where they are more than it holds
+    const shown = mine, newest = mine.findLast(job => job.status === "running") ?? mine.at(-1)
     const runtime = runtimes.find(item => item.id === newest?.runtimeId)
     const bars: Bar[] = local
       ? usage ? [{ label: "CPU", value: usage.cpu, says: cpuSays }, { label: "Memory", value: memory, says: memorySays, busy: 0.82, full: 0.92 }] : []
@@ -189,7 +202,7 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
       ? count(newest.usage.computeUnits) + " units used so far" + (resource.balanceUnits === undefined ? "" : " · " + count(resource.balanceUnits) + " left") : ""
     // Kaggle gives nothing while a script runs (it has no network): said as that, not as a reading still to come
     const quiet = !local && !bars.length && !spent ? resource.id === "kaggle" ? "Kaggle reports CPU and memory when the job ends." : "Waiting for its first readings." : ""
-    used += 2 + shown.length + (mine.length > shown.length ? 1 : 0) + bars.length + (spent ? 1 : 0) + (quiet ? 1 : 0)
+    used += 2 + shown.length + bars.length + (spent ? 1 : 0) + (quiet ? 1 : 0)
     const on = !local && runtime?.accelerator && runtime.accelerator.toLowerCase() !== "cpu" ? " on " + runtime.accelerator : ""
     return <box key={resource.id} flexShrink={0}>
       {line(resource, local
@@ -197,7 +210,6 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
         : <span fg={c.text}>{"working" + on}</span>, mine.length > 0)}
       <box flexShrink={0} paddingLeft={3} marginBottom={1}>
         {shown.map(jobLine)}
-        {mine.length > shown.length ? <text wrapMode="none" selectable={false} fg={c.faint}>{`and ${mine.length - shown.length} more`}</text> : null}
         {bars.length ? <Meters bars={bars} width={under} /> : null}
         {spent ? <text wrapMode="none" selectable={false} fg={c.faint}>{spent}</text> : null}
         {quiet ? <text wrapMode="none" selectable={false} fg={c.faint}>{quiet}</text> : null}
@@ -282,6 +294,7 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
   const W = Math.min(width, MAX_WIDTH)
   // the frame and nothing else: what is inside is what the pane showed under its bar
   const inside = <>
+    <scrollbox ref={scroll} focusable={false} flexGrow={1} flexShrink={1} flexBasis={0} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
     {!resources.length ? <text wrapMode="none" selectable={false} fg={error ? c.error : c.faint}>{fit(error ? "Could not look for machines: " + error : looked ? "No machine was found." : "Looking for machines.", inner)}</text> : machines}
     {resources.length && error ? <text wrapMode="none" selectable={false} fg={c.error}>{fit(error, inner)}</text> : null}
     {last.length ? <box flexShrink={0} marginTop={1}>
@@ -291,9 +304,9 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
       </box>
       {last.map(endedLine)}
     </box> : null}
-    <box flexGrow={1} minHeight={0} />
+    </scrollbox>
     <box height={1} flexShrink={0} onMouseDown={press(() => onOpen("Resources"))}>
-      <text wrapMode="none" selectable={false} fg={c.faint}>{fit("Enter or a click opens details and controls", inner)}</text>
+      <text wrapMode="none" selectable={false} fg={c.faint}>{fit((more ? "↓ more below · " : "") + "Enter or a click opens details and controls", inner)}</text>
     </box>
   </>
   if (boxed) return <Section title="Compute" glyph="▦" right={computeHeadline(jobs)} width={W} grow active={focused}>{inside}</Section>

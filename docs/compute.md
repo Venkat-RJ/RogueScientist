@@ -17,6 +17,11 @@ On this page:
 Open **Compute** in a Laboratory tab to see the Mac, Colab, Kaggle and
 Hugging Face.
 
+Under each machine at work is a row for every job it runs, with how long it
+has run. When the rows are more than the pane holds, its last line says
+"↓ more below" and the mouse wheel scrolls to the rest. Drag the edge of its
+frame to make it taller.
+
 | View | What it shows |
 | --- | --- |
 | **Resources** | What each machine can run |

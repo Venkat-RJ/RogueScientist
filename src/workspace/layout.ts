@@ -42,6 +42,22 @@ export interface Floating { pane: Pane; x: number; y: number; w: number; h: numb
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Tile { rect: Rect; panes: Pane[]; active: number }
 export interface Divider { id: string; axis: "x" | "y"; bar: Rect; bounds: Rect; min: number; max: number }
+
+/**
+ * Where a divider is taken by the mouse. Beside a pane that draws its own frame the divider is a blank gap and the
+ * line a person sees and drags is the frame's edge, so that edge is taken too: the column at each framed side of a
+ * divider between columns, and the bottom edge above a divider between rows. Not the row below it: the top edge of a
+ * frame holds its title and the mark that closes it.
+ */
+export function gripOf(d: Divider, before: boolean, after: boolean): Rect {
+  const { bar, bounds } = d
+  if (d.axis === "x") {
+    const x = Math.max(bounds.x, bar.x - (before ? 1 : 0)), end = Math.min(bounds.x + bounds.w, bar.x + bar.w + (after ? 1 : 0))
+    return { x, y: bar.y, w: end - x, h: bar.h }
+  }
+  const y = Math.max(bounds.y, bar.y - (before ? 1 : 0))
+  return { x: bar.x, y, w: bar.w, h: bar.y + bar.h - y }
+}
 export type Dir = "left" | "right" | "up" | "down"
 
 export const MIN_W = 16
