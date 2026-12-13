@@ -9,7 +9,7 @@
  */
 import { useTheme } from "./context"
 import { RenderedPicture, useImageMode } from "./kit/chart"
-import { fitPicture, openPicture } from "./kit/pictures"
+import { fitPicture, openPicture, plateFor } from "./kit/pictures"
 import { agentMark } from "./kit/marks"
 import { hexRgb } from "./kit/raster"
 
@@ -32,5 +32,5 @@ export function AgentIcon({ name, fallback, color }: { name: string; /** What st
   const art = f.name ? openPicture(f.name, 0, f.size) : { error: "no file" }
   if ("error" in art) return glyph
   const background = hexRgb(c.bg)
-  return <RenderedPicture mode={mode} draw={(width, height) => fitPicture(art, width, height, background)} id={`agent-icon-${file}-${c.bg}`} width={2} height={1} />
+  return <RenderedPicture mode={mode} draw={(width, height) => fitPicture(art, width, height, background, plateFor(art))} id={`agent-icon-${file}-${c.bg}`} width={2} height={1} />
 }

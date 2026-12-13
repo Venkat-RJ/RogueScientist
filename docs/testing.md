@@ -631,8 +631,16 @@ rows of a folded stretch said "12 Dec" where the hour stands, and the
 stretch had no day rule. They say the hour now, and a stretch that
 passes midnight has the rule "13 Dec" where it does, as the copy shows.
 
-Not yet seen: the bar of a research path filling, and the card of
-research paths in the conversation of a run at work.
+Found in the window of the same run on December 13 and fixed: the icons
+of Groq, Z.ai, Grok and OpenRouter in the Sub agents pane were blank white
+squares. Each is a white mark on a see-through ground, and every icon was
+laid on white. A white mark now stands on a dark plate. Seen after a
+restart with restore, with no sub agent at work: the four icons as they
+are, Rogue Scientist's own icon before what it says, and the lead taking
+up its goal by itself. Four research paths started three minutes later.
+
+Not yet seen: the bar of a research path filling past its first cells,
+and the card of research paths in the conversation of a run at work.
 
 ### Commands in words in a conversation, December 12
 

@@ -61,3 +61,21 @@ describe("the conversation's own design, as plain functions", () => {
     expect(placedParts("3 directions named")).toEqual(["3 directions named"])
   })
 })
+
+describe("the plate an icon stands on", () => {
+  test("a white mark stands on a dark plate and every other on white: a white mark on white was a blank square", async () => {
+    const { openPicture, plateFor, fitPicture, DARK_PLATE } = await import("../src/ui/kit/pictures")
+    const { statSync } = await import("node:fs")
+    const { join } = await import("node:path")
+    const open = (name: string) => { const abs = join(import.meta.dir, "../assets/agents", name), art = openPicture(abs, 0, statSync(abs).size); if ("error" in art) throw new Error(`${name}: ${art.error}`); return art }
+    for (const name of ["groq.png", "zai.png", "grok.png", "openrouter.png"]) expect([name, plateFor(open(name))]).toEqual([name, DARK_PLATE])
+    for (const name of ["openai.png", "anthropic.png", "gemini.png", "nvidia.png", "roguescientist.png"]) expect([name, plateFor(open(name))]).toEqual([name, [255, 255, 255]])
+    // drawn small, the white mark is no longer one flat colour
+    const art = open("groq.png"), px = fitPicture(art, 32, 32, [0, 0, 0], plateFor(art)), seen = new Set<number>()
+    for (let i = 0; i < px.length; i += 4) seen.add(px[i]!)
+    expect(seen.size).toBeGreaterThan(1)
+    const flat = fitPicture(art, 32, 32, [0, 0, 0]), was = new Set<number>()
+    for (let i = 0; i < flat.length; i += 4) was.add(flat[i]!)
+    expect([...was]).toEqual([255]) // as it was: every pixel white
+  })
+})

@@ -63,6 +63,24 @@ export function openPicture(abs: string, mtime: number, size: number): PictureSt
   return out
 }
 
+/** The plate a light mark stands on: near black, as a dark mark stands on white. */
+export const DARK_PLATE: readonly [number, number, number] = [22, 22, 22]
+/**
+ * What an icon with a see-through ground is laid on. White, as for every dark or coloured mark, unless the mark
+ * itself is white or nearly so: a white mark on white was a blank square (the icons of Groq, Z.ai, Grok and
+ * OpenRouter in the Sub agents pane of a real run, 2026-12-13). Then it is the dark plate.
+ */
+export function plateFor(p: Opened): readonly [number, number, number] {
+  let seen = 0, light = 0
+  for (let i = 0; i < p.rgba.length; i += 4) {
+    if (p.rgba[i + 3]! < 128) continue
+    seen++
+    if (p.rgba[i]! > 235 && p.rgba[i + 1]! > 235 && p.rgba[i + 2]! > 235) light++
+  }
+  const clear = p.rgba.length / 4 - seen
+  return seen > 0 && clear > 0 && light / seen > 0.9 ? DARK_PLATE : [255, 255, 255]
+}
+
 /**
  * A picture in a place `width` by `height` pixels: as large as fits with its proportions kept, in the middle. A
  * small picture (a sample of 28 by 28) is made larger pixel by pixel, so that it stays sharp. Transparent pixels
