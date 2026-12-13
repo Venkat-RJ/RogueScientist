@@ -623,6 +623,9 @@ describe("interface end to end", () => {
       { type: "what is the port" }, { wait: 200 }, { shot: "typing" }, { key: "enter" },
       { waitFor: "reports came back", timeout: 30000 }, { wait: 400 }, { shot: "reported" },
       ...say('delegate @codex "slow second look"'), ...answer("a", "Help requested"),
+      // the helper's pane is read as it opens: a slow task writes a line a step, and on a slower machine its first
+      // lines have scrolled out of sight by the time Ctrl+C comes
+      { waitFor: "helping Claude", timeout: 10000 }, { shot: "opened" },
       { waitFor: "Waiting for 1 agent", timeout: 10000 }, { wait: 200 }, { key: "ctrl+c" }, { waitFor: "You stopped the agents", timeout: 10000 }, { wait: 300 }, { shot: "stopped" },
       { key: "ctrl+c" }, { wait: 300 }, { shot: "after" },
     ], "120x36")
@@ -653,7 +656,8 @@ describe("interface end to end", () => {
     // handed; Ctrl+C in the asking pane stops what it asked for
     expect(s.stopped).toContain("You stopped the agents this conversation asked for"); expect(s.stopped).toContain("Cancelled"); expect(s.stopped).toContain("2 panes")
     // in a frame the bar is four columns narrower, and the way back is then said in one word
-    expect(s.stopped).toMatch(/‹ (Sub agents|Back)\s+■\s+GPT · helping Claude\s+slow /); expect(s.stopped).toMatch(/↳ Task from Sim Claude\s+│\n.*│\s+slow second look/); expect(s.stopped).not.toContain("Waiting for 1 agent"); expect(s.stopped).not.toContain("running")
+    expect(s.opened).toMatch(/‹ (Sub agents|Back)\s+■\s+GPT · helping Claude\s+slow /); expect(s.opened).toMatch(/↳ Task from Sim Claude\s+│\n.*│\s+slow second look/)
+    expect(s.stopped).toMatch(/‹ (Sub agents|Back)\s+■\s+GPT · helping Claude\s+slow /); expect(s.stopped).not.toContain("Waiting for 1 agent"); expect(s.stopped).not.toContain("running")
     // a helper that was stopped is not shown as finished
     expect(s.stopped).toContain("↳ Asked Sim Codex for help"); expect(s.stopped).toContain("└ stopped · open"); expect(s.stopped).not.toContain("Sim Codex · finished")
     expect(s.after).toContain("again to quit") // with nothing left to stop, Ctrl+C is the quit key again
