@@ -1,21 +1,41 @@
 # Rogue Scientist
 
+**A laboratory for AI agents, in your terminal.**
+
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](#install-from-a-checkout)
+[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)](#install)
 
-Rogue Scientist is a terminal workspace for running experiments with AI models. Open a
-project and choose a model to lead. It can bring in sub agents, give each a
-research path and a share of compute, and combine what they find. Rogue Scientist runs
-the tools and keeps the brief, attempts, scores and their evidence on a Board
-beside the conversation.
-
-This is an early macOS prototype. [Licence and notices](NOTICE.md) · [Known issues](docs/known-issues.md)
+Open a project, choose a model, and say what you want in one sentence. That
+model leads the research. It brings in other models as sub agents, gives
+each a research path and a share of compute, and combines what they find.
+You watch all of it on one screen: the conversation, the machines, the sub
+agents and the score.
 
 ![Rogue Scientist welcome screen with simulated sessions](docs/images/welcome.png)
 
-## Install from a checkout
+This is an early macOS prototype.
+[Known issues](docs/known-issues.md) · [Licence and notices](NOTICE.md)
 
-On macOS, install [Bun](https://bun.sh) 1.3.14 or newer and
+## What you get
+
+| | |
+| --- | --- |
+| **One lead, many models** | The model you choose leads. It brings in other models as sub agents, each on a research path of its own |
+| **Compute put to use** | This Mac, Kaggle, Google Colab and Hugging Face side by side. The lead allots each path its share |
+| **A Board beside the conversation** | The brief, every scored attempt, the charts and the evidence behind each result |
+| **Prior work first** | A literature survey is written before the first research paths start, and every agent can search the web |
+| **Nothing hidden** | What each agent does, what a run has spent, and one Inbox for anything that needs you |
+
+## What it has done
+
+| No. | Benchmark | What it is | Rogue Scientist | Notebook |
+| --- | --- | --- | --- | --- |
+| 1 | ShareChat on Kaggle | Predict whether a post is watched | Top 2 among the prize winners, with 0.83678 ROC-AUC | [Open](https://www.kaggle.com/code/venkateshwarjambula/sharechat-row-only-model-follows-the-rule) |
+| 2 | Squares in Squares on Kaggle | Pack squares into the smallest square | Top 10% of 3,000 teams, with 22.0771 | [Open](https://www.kaggle.com/code/venkateshwarjambula/squares-in-squares-22-0771188) |
+
+## Install
+
+You need macOS, [Bun](https://bun.sh) 1.3.14 or newer, and
 [Ghostty](https://ghostty.org/download) for the interactive workspace. From
 the root of your checkout:
 
@@ -28,20 +48,59 @@ ln -s "$PWD/bin/roguescientist" "$HOME/.local/bin/roguescientist"
 Put `$HOME/.local/bin` on your `PATH` if your shell does not include it.
 You can also run the launcher by absolute path from any project.
 
-Open a project with `roguescientist`. Press **F3** to choose your model, then send a
-message. Rogue Scientist can use an existing Codex or Claude Code sign-in. Other
-connections and their requirements are listed in the
+## Start
+
+1. Open a project with `roguescientist`.
+2. Press **F3** to choose your model.
+3. Send a message.
+
+Rogue Scientist can use an existing Codex or Claude Code sign-in. Other
+connections and what each needs are in the
 [provider guide](docs/providers.md).
 
-A new Rogue Scientist home starts in `allow-all`. Agents can edit files, run shell
-commands and start sub agents without asking. Shell commands run with your
-user account's access. [Permission modes and data sharing](docs/configuration.md#permission-modes)
+> **Before you start.** A new Rogue Scientist home starts in `allow-all`.
+> Agents can edit files, run shell commands and start sub agents without
+> asking. Shell commands run with your user account's access.
+> [Permission modes and data sharing](docs/configuration.md#permission-modes)
+
+## Start research
+
+1. In your project, open the menu with `Ctrl+G` and press `o` to switch to
+   Laboratory mode.
+2. Give the lead a task and tell it how success is measured.
+3. Watch. Rogue Scientist checks that the lead wrote a brief, measured a
+   baseline and looked at the available compute before it starts paths.
+
+![A lead waiting for a research path: the path with its hour as a bar, its experiments in the Sub agents tree, and the Board with the first score](docs/images/laboratory.png)
+
+What to know while it runs:
+
+- The lead chooses which paths to start and allots their compute.
+- Each research path has up to one hour.
+- A goal for the lead has a deadline when you give it one.
+- Restarting Rogue Scientist ends the active research paths. Reopen the
+  lead's conversation to take up its saved goal.
+- Timed-out remote jobs can lose artifacts.
+  [Known issues](docs/known-issues.md)
+
+Where to look:
+
+| Place | What it shows |
+| --- | --- |
+| **Board** | Each scored attempt. Open one to see its record |
+| **Analytics** | The attempts and gains by line of work |
+| **Prior work** | The literature survey written before the first paths started: what is established, the lines of work with their works, and what is open |
+
+![A conversation with its Board: three training runs, their figures and a loss chart](docs/images/board.png)
+
+[Research workflow](docs/research.md)
 
 ## Run a local job
 
-With `roguescientist` on your path, paste this into a shell. It uses a temporary
-project and Rogue Scientist home, with model and compute discovery limited to the
-example.
+This runs one job on this computer. It needs no model account and no
+Ghostty window. With `roguescientist` on your path, paste it into a shell.
+It uses a temporary project and Rogue Scientist home, with model and compute
+discovery limited to the example.
 
 ```sh
 (
@@ -61,38 +120,13 @@ example.
 )
 ```
 
-The job should complete and print `5050`. It needs no model account or
-Ghostty window. [Training, remote compute and artifacts](docs/compute.md)
+The job should complete and print `5050`.
+[Training, remote compute and artifacts](docs/compute.md)
 
-## Start research
+## Documentation
 
-In your project, open the menu with `Ctrl+G` and press `o` to switch to
-Laboratory mode. Give the lead a task and tell it how success is measured.
-Rogue Scientist checks that the lead wrote a brief, measured a baseline and looked at
-the available compute before it starts paths.
-
-The lead chooses which paths to start and allots their compute. Each research
-path has up to one hour. A goal for the lead has a deadline when you give it
-one. In the Board you can follow each scored attempt and open its record.
-**Analytics** shows the attempts and gains by line of work. **Prior work**
-shows the literature survey written before the first paths started: what is
-established, the lines of work with their works, and what is open.
-[Research workflow](docs/research.md)
-
-![A conversation with its Board: three training runs, their figures and a loss chart](docs/images/board.png)
-
-Restarting Rogue Scientist ends the active research paths. Reopen the lead's
-conversation to take up its saved goal. Timed-out remote jobs can lose
-artifacts. [Known issues](docs/known-issues.md)
-
-## What it has done
-
-| No. | Benchmark | What it is | Rogue Scientist | Notebook |
-| --- | --- | --- | --- | --- |
-| 1 | ShareChat on Kaggle | Predict whether a post is watched | Top 2 among the prize winners, with 0.83678 ROC-AUC | [Open](https://www.kaggle.com/code/venkateshwarjambula/sharechat-row-only-model-follows-the-rule) |
-| 2 | Squares in Squares on Kaggle | Pack squares into the smallest square | Top 10% of 3,000 teams, with 22.0771 | [Open](https://www.kaggle.com/code/venkateshwarjambula/squares-in-squares-22-0771188) |
-
-## Find your way around
+Everything, by what you want to do, is in the
+[documentation index](docs/README.md).
 
 | I want to | Read |
 | --- | --- |

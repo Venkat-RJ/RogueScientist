@@ -75,6 +75,25 @@ tests/                engine, adapters (scripted peers), discovery, interface pa
                       line and end-to-end tests; fixture home
 ```
 
+On this page:
+[The one stream](#the-one-stream) ·
+[Capabilities instead of assumptions](#capabilities-instead-of-assumptions) ·
+[Sessions, panes and processes are separate things](#sessions-panes-and-processes-are-separate-things) ·
+[More than one Rogue Scientist on one home](#more-than-one-rogue-scientist-on-one-home) ·
+[What is recorded, and how it is labelled](#what-is-recorded-and-how-it-is-labelled) ·
+[Outside the screen](#outside-the-screen) ·
+[A command while it runs](#a-command-while-it-runs) ·
+[What a turn did](#what-a-turn-did) ·
+[The Agents pane](#the-agents-pane) ·
+[Layout](#layout) ·
+[Attention](#attention) ·
+[Sub agents and research paths](#sub-agents-and-research-paths) ·
+[Compute](#compute) ·
+[Rogue Scientist UI: components, not text](#rogue-scientist-ui-components-not-text) ·
+[The board: charts from files, drawn again as they grow](#the-board-charts-from-files-drawn-again-as-they-grow) ·
+[Prior work: the web for every agent](#prior-work-the-web-for-every-agent) ·
+[Security posture](#security-posture)
+
 ## The one stream
 
 Every provider adapter translates its native wire format into `AgentEvent`

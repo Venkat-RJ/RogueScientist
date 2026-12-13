@@ -1,5 +1,23 @@
 # Known issues and remaining work
 
+What is not good enough yet, what is only partly built, what has been checked
+only against mocks, and what has never been seen in a real run. It is a record:
+long, and kept whole. Use the list to go to the part you need.
+
+On this page:
+[Research with several models](#research-with-several-models) ·
+[Gemini API models](#gemini-api-models) ·
+[Z.ai models](#zai-models) ·
+[Groq models](#groq-models) ·
+[NVIDIA models](#nvidia-models) ·
+[Not implemented](#not-implemented) ·
+[Partly implemented](#partly-implemented) ·
+[Verified only against mocks](#verified-only-against-mocks) ·
+[Behaviour to know about](#behaviour-to-know-about) ·
+[Known bugs](#known-bugs) ·
+[Untested](#untested) ·
+[Artwork](#artwork)
+
 ## Research with several models
 
 Observations from the December 7 to 10, 2026 Squares in Squares runs led

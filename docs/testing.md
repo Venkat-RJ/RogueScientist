@@ -1,5 +1,22 @@
 # Testing
 
+How to check a change, what the test files cover, and the record of every
+live check with a real agent. The first section is all a change needs; the
+rest is the record, kept whole.
+
+On this page:
+[Check a clean checkout](#check-a-clean-checkout) ·
+[Package the private Mac app](#package-the-private-mac-app) ·
+[Preparing a future beta](#preparing-a-future-beta) ·
+[Rogue Scientist-owned model execution](#rogue-scientist-owned-model-execution) ·
+[Antigravity lead and helper in the Mac app](#antigravity-lead-and-helper-in-the-mac-app) ·
+[Model choice across subscriptions](#model-choice-across-subscriptions) ·
+[Automated tests](#automated-tests) ·
+[Visual tests](#visual-tests) ·
+[Live checks](#live-checks) ·
+[Benchmarks](#benchmarks) ·
+[Memory](#memory)
+
 ## Check a clean checkout
 
 Install Bun and `uv`. Run `bun install --frozen-lockfile`, then
