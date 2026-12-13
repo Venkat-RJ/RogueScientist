@@ -60,9 +60,18 @@ lands on the Board with its evidence, and the lead builds on what works.
 
 ## Install
 
-You need a Mac, [Bun](https://bun.sh), the [Ghostty](https://ghostty.org/download)
-terminal, and a Codex or Claude Code sign-in (or
-[another provider](docs/providers.md)).
+You need a Mac, git, the [Ghostty](https://ghostty.org/download) terminal, and
+a Codex or Claude Code sign-in (or [another provider](docs/providers.md)).
+
+```bash
+curl -fsSL https://venkat-rj.github.io/RogueScientist/install.sh | bash
+```
+
+The script installs [Bun](https://bun.sh) if it is missing, puts a copy in
+`~/.local/share/roguescientist` and links `roguescientist` into
+`~/.local/bin`. Run it again to update.
+
+By hand, with Bun installed:
 
 ```bash
 git clone https://github.com/Venkat-RJ/RogueScientist.git

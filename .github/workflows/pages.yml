@@ -1,12 +1,13 @@
 name: Page
 
-# The public page: site/ and the one picture it shows, published to GitHub Pages.
+# The public page: site/, the recording of a run it shows and install.sh (the one-line install), published to GitHub Pages.
 on:
   push:
     branches: [main]
     paths:
       - "site/**"
-      - "docs/images/board.png"
+      - "docs/images/run.gif"
+      - "install.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -35,9 +36,10 @@ jobs:
           persist-credentials: false
       - name: Put the page together
         run: |
-          mkdir -p _site/images
-          cp site/index.html _site/
-          cp site/images/*.png docs/images/board.png _site/images/
+          mkdir -p _site
+          cp -R site/. _site/
+          cp install.sh _site/
+          cp docs/images/run.gif _site/images/
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
