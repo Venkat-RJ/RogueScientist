@@ -31,8 +31,10 @@ compute path without model or cloud accounts.
 
 The [macOS checks workflow](../.github/workflows/macos-checks.yml) installs
 the frozen dependencies, checks types and runs the regression suite on
-Apple Silicon. It starts only when dispatched manually. Hosted macOS runs
-use the private repository's GitHub Actions allowance.
+Apple Silicon. It starts for every pull request, and can be started by
+hand. A run takes 13 to 17 minutes once GitHub has a Mac for it, and
+GitHub has few: see "The checks on GitHub, December 14" below for a run
+that was given none.
 
 ## Package the private Mac app
 
@@ -1123,6 +1125,31 @@ not found. The third was "an agent asks for helpers" in
 `tests/e2e.test.ts`, whose picture of a stopped agent's pane did not hold
 the task line; it had passed in the first two runs. Not seen: the workflow
 passing.
+
+### The checks on GitHub, December 14
+
+Two pull requests were opened three minutes apart.
+
+- **The check of one failed in one test of 1,435**: "a path whose turn
+  Rogue Scientist stopped because the model gave nothing is asked once to
+  go on, and is not ended as failed" in `tests/agent-helpers.test.ts`,
+  which waited its 15 seconds for a turn to be stopped. The pull request
+  had changed nothing that the test reads. The test allowed 0.6 seconds
+  without a word and had the simulated search print a line every 0.9
+  seconds, for 7 seconds. Rogue Scientist looks for a quiet turn once a
+  second, so a look found the turn quiet only where it fell in the last 0.3
+  seconds before a line. On a Mac at hand the sixth look did, after the
+  fifth had missed by 29 ms. On the runner none did. The test now slows the
+  search to a line every 3 seconds, so that a look falls in every gap: the
+  turn is stopped 1.3 seconds into the first. The second run of the check
+  passed, with the test as it had been.
+- **The check of the other never ran.** GitHub found no macOS machine for
+  it in 15 minutes and ended the run as failed ("The job was not acquired
+  by Runner of type hosted even after multiple attempts"). Started again,
+  it ended the same way, while both runs of the first pull request were
+  given a machine at once in the same half hour. The pull request was
+  merged on the suite as run on a Mac at hand: 1,447 pass before it was
+  opened, and 1,447 pass on `main` with both merged.
 
 ### The noise of a measure and the computer's sleep, December 11
 
