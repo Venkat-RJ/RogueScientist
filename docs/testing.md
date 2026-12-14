@@ -643,6 +643,14 @@ in the same run and are fixed:
   charts made Node write a warning of a leak over the screen. One listener
   now serves every chart.
 
+The warning was still written after that change, for another listener.
+Each chart and each pane also follows the size of the terminal, and a full
+Laboratory holds more than ten of them: "11 resize listeners added to
+[CliRenderer]", over the last rows of the panes, at every start on a copy
+of a long run the same day, in three of three starts. The renderer is now
+told that more than ten listeners are no leak (`src/main.tsx`). In two
+starts afterwards nothing was written.
+
 A second run that day, on a Hugging Face h200 with a $5 limit, never
 trained: no h200 came free in its 14 minutes and the job was cancelled
 unpaid. Two faults showed and are fixed:

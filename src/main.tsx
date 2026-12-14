@@ -99,6 +99,12 @@ process.on("SIGQUIT", () => void quit(131))
 // autoFocus: a click would hand the keyboard to whatever is under it. Which part has the keyboard is decided by the
 // interface (the focused pane, the open dialog), and a click changes it by changing that.
 renderer = await createCliRenderer({ exitOnCtrlC: false, exitSignals: [], useMouse: true, targetFps: 30, openConsoleOnError: false, autoFocus: false, backgroundColor: themeByName(core.lab.config.theme).bg } as any)
+// Every chart and every pane that follows the size of the terminal listens for a resize, and a full Laboratory holds
+// more than ten of them. The runtime then warns of a leak ("11 resize listeners added"), and its warning was written
+// into the screen, over the last rows of the panes: at every start on a copy of a long run (2026-12-14), after the
+// charts had been given one listener for what the terminal can show (kit/chart.tsx). The count is no limit of
+// anything: this only ends the warning.
+renderer.setMaxListeners(0)
 void extend
 process.on("uncaughtException", err => logError("uncaught", err))
 process.on("unhandledRejection", err => logError("unhandled", err))
