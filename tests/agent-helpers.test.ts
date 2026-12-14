@@ -652,13 +652,17 @@ describe("helpers on request", () => {
     const speed = process.env.ROGUESCIENTIST_SIM_SPEED
     try {
       const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
-      // the simulated search prints a line every 0.9 s: with 0.6 s allowed without a word, Rogue Scientist stops it
-      process.env.ROGUESCIENTIST_SIM_SPEED = "1"; t.lab.config.limits.max_quiet_minutes = 0.01
+      // Rogue Scientist looks for a quiet turn once a second (watchTurn in src/core/lab.ts), so it is sure to find one
+      // only where nothing comes for the 0.6 s allowed and a second more. At a third of its pace the simulated search prints
+      // a line every 3 s, and a look falls in every gap. At a line every 0.9 s a look fell in a gap only by how the
+      // two clocks stood: on the slower computer of the checks none did in the 7 s of the search (2026-12-14).
+      process.env.ROGUESCIENTIST_SIM_SPEED = "0.3"; t.lab.config.limits.max_quiet_minutes = 0.01
       void t.lab.send(lead.record.id, 'delegate @codex#stalls "search"')
       await until(() => t.children(lead).length === 1, 8000)
       const path = t.children(lead)[0]!
       await until(() => t.lab.session(path.id)!.items.some(i => i.kind === "user" && (i as { text: string }).text.startsWith("Your last turn was stopped by Rogue Scientist: nothing came from Sim Codex for 0.01 minutes")), 15_000)
-      t.lab.config.limits.max_quiet_minutes = 20
+      // the turn that goes on has its time again, and the agent its pace: slowed, it would say nothing for half a second
+      t.lab.config.limits.max_quiet_minutes = 20; process.env.ROGUESCIENTIST_SIM_SPEED = "1"
       await until(() => t.helpers.active(lead.record.id)?.helpers[0]?.status !== "running" || !t.helpers.active(lead.record.id), 15_000)
       // asked once, went on, and ended well: nothing was said to the one that leads of a failure
       expect(t.lab.session(path.id)!.items.filter(i => i.kind === "user" && (i as { text: string }).text.startsWith("Your last turn was stopped by Rogue Scientist")).length).toBe(1)
