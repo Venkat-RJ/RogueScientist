@@ -105,6 +105,13 @@ export function stoodSaid(score: ReturnType<typeof bestScore>, goalSince: number
  */
 export type { Gone } from "./pace"
 const worked: Gone = () => 0
+/** What the agent said it needs, at most `most` characters, cut after a whole word and marked as cut: cut at 160 it
+ *  ended "Switching would m" on the card that waits for the person (a live run, 2026-12-14). */
+export function atWord(text: string, most = 160): string {
+  if (text.length <= most) return text
+  const space = text.lastIndexOf(" ", most)
+  return `${text.slice(0, space > most / 2 ? space : most).replace(/[\s,;:]+$/, "")}…`
+}
 /** How long a best written at `at` has stood and how long it took to reach, in time worked. A best that was there before the goal began has stood, for this goal, since the goal began. */
 function stoodFor(at: number, goalSince: number, now: number, gone: Gone): { from: number; stood: number; took: number; out: number } {
   const from = Math.max(at, goalSince), away = (a: number, b: number) => b > a ? Math.max(0, Math.min(b - a, gone(a, b))) : 0
@@ -1019,10 +1026,10 @@ export class Keeper {
       // One that was never told it is kept at work (a goal set while its first turn ran) could not know that nobody
       // is there to answer: it ended that turn offering the person a submission to confirm, and the goal ended with
       // it after five minutes (a live run, 2026-12-07). It is told once, and a need it still has then stands.
-      if (need && /^need from you:/i.test(need) && k.asked > 0) return this.waitsForPerson(id, k, need.replace(/^need from you:\s*/i, "").replace(/\.$/, "").slice(0, 160))
+      if (need && /^need from you:/i.test(need) && k.asked > 0) return this.waitsForPerson(id, k, atWord(need.replace(/^need from you:\s*/i, "").replace(/\.$/, "")))
       // The person told the agent to pause, in a message after the goal: sent on again, it would only say so again
       // (seen 2026-12-07: five turns of "the search remains paused as requested" before the idle count ended it).
-      if (need && /^paused by you:/i.test(need)) return this.stop(id, `you asked the agent to pause (${need.replace(/^paused by you:\s*/i, "").replace(/\.$/, "").slice(0, 160)})`, "completed")
+      if (need && /^paused by you:/i.test(need)) return this.stop(id, `you asked the agent to pause (${atWord(need.replace(/^paused by you:\s*/i, "").replace(/\.$/, ""))})`, "completed")
       // The agent says the goal cannot be reached. Rogue Scientist does not take one model's word for that: another model is
       // asked about it first, and only when the agent says it again after that is it put to the person.
       if (k.objective && need && /^cannot be reached:/i.test(need)) {

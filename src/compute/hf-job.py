@@ -283,10 +283,13 @@ def execute(api, directory, recovering, pause=time.sleep):
     while True:
         info = api.inspect_job(**identity)
         state = info.status.stage
-        if state != last_stage:
+        # with Hugging Face's own reason where it gives one: "SCHEDULING" alone read as a slow start, when the job
+        # waited 14 minutes for an h200 that never came free (a live run, 2026-12-14)
+        said = state + (" (" + info.status.message + ")" if getattr(info.status, "message", None) else "")
+        if said != last_stage:
             with Path(job["logPath"]).open("a") as log:
-                log.write("Hugging Face status: " + state + "\n")
-            last_stage = state
+                log.write("Hugging Face status: " + said + "\n")
+            last_stage = said
         running = getattr(getattr(info, "durations", None), "running_secs", None)
         usage = {}
         if isinstance(running, (int, float)) and running >= 0:

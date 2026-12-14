@@ -643,6 +643,18 @@ in the same run and are fixed:
   charts made Node write a warning of a leak over the screen. One listener
   now serves every chart.
 
+A second run that day, on a Hugging Face h200 with a $5 limit, never
+trained: no h200 came free in its 14 minutes and the job was cancelled
+unpaid. Two faults showed and are fixed:
+
+- The job's log said only "Hugging Face status: SCHEDULING", which the lead
+  and the Compute pane read as a slow start. It now gives Hugging Face's
+  reason with the stage, "(Waiting for requested hardware to become
+  available)", and again whenever that reason changes.
+- What the agent needs from the person was cut at 160 characters in the
+  middle of a word ("Switching would m"). It is now cut after a whole word
+  and ends with "…".
+
 The same run passed midnight. Seen in it: the line "Waiting for 4
 research paths" with its bar and "1m 54s of 60m". Found and fixed: the
 rows of a folded stretch said "12 Dec" where the hour stands, and the
