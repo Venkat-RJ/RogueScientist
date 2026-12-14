@@ -80,13 +80,56 @@ when its tests pass. Say in the pull request which of the two you have.
 
 ## A pull request
 
-- One change, with the test that holds it.
+- One change, with the test that holds it. A fault and its fix, or one
+  ability: two unrelated changes are two pull requests.
 - Say what you saw: the command you ran, and a capture where the screen
   changed.
 - When the change decides something about how the product behaves, say
   the reason in the pull request.
 - When the code and a document disagree after your change, bring the
   document up to date in the same pull request.
+- A fault found in a real run is written in
+  [docs/testing.md](docs/testing.md) beside the run it came from: what was
+  seen, and what changed.
+- Fill in the template GitHub shows you. Its boxes are the checks above
+  and the rules under "What a change has to keep".
+
+## Branches and commits
+
+- Work on a branch of your own from `main`, named for what it does:
+  `fix/brief-length`, `add/colab-gpu`, `docs/compute-guide`.
+- The first line of a commit says what the change does, as a sentence that
+  starts with a verb, in at most 72 characters: "Let a brief hold the
+  person's task", not "brief fix" or "update blocks.ts".
+- The lines under it say why, for someone who was not there: what was
+  seen, in which run or test, and what is different now.
+- Code written with an AI agent says so with a `Co-Authored-By:` line
+  naming the model.
+- A comment in the code says why something is as it is, with the run or
+  measurement that showed it where there is one, as the code around it
+  does.
+
+## Review and merge
+
+- The checks on GitHub run the type check and the whole test suite on
+  macOS for every pull request. A pull request with a failing check is not
+  merged.
+- A maintainer reads every pull request before it is merged, against the
+  rules above. A change to how the product behaves needs a maintainer's yes
+  on its reason, not only on its code.
+- Pull requests are merged by squashing, so `main` has one commit for each
+  change, written as under "Branches and commits".
+- A change from a contributor reaches `main` only through a pull request.
+
+## Keys and personal data
+
+- Never commit a key, a token, a sign-in file or a `.env` file, and never
+  paste one into an issue or a pull request.
+- Nothing of a person goes into the repository: no names, home folders,
+  account names or conversations of the person who ran it. Use a throwaway
+  home and made-up projects in tests, captures and documents.
+- A capture for a pull request is taken on a throwaway home
+  (`ROGUESCIENTIST_HOME=/tmp/...`), never on your real one.
 
 ## Licence
 

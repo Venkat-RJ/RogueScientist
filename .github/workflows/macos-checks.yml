@@ -1,7 +1,13 @@
 name: macOS checks
 
 on:
+  pull_request:
   workflow_dispatch:
+
+# a newer push to the same pull request replaces the run of the one before it
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
