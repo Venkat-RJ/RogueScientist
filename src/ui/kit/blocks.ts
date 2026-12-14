@@ -149,19 +149,19 @@ export function panelNumber(board: Board, index: number): number {
   return n
 }
 
-export const BLOCK_LIMITS = { text: 400, columns: 8, rows: 60, items: 40, nodes: 60, depth: 4, source: 20_000, series: 4, values: 500, trend: 60, panels: 12, path: 200, shown: 8, figures: 8 }
+export const BLOCK_LIMITS = { text: 400, prose: 1_000, columns: 8, rows: 60, items: 40, nodes: 60, depth: 4, source: 20_000, series: 4, values: 500, trend: 60, panels: 12, path: 200, shown: 8, figures: 8 }
 const TONES: Tone[] = ["text", "muted", "faint", "accent", "agent", "good", "warn", "error"]
 
 class Bad extends Error {}
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 /** Text as it may be shown: no control codes, no line breaks, not longer than a cell can sensibly be. */
-function text(v: unknown, what: string, required = true): string | undefined {
+function text(v: unknown, what: string, required = true, most: number = BLOCK_LIMITS.text): string | undefined {
   if (v === undefined || v === null) { if (required) throw new Bad(`${what} is missing`); return undefined }
   if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") throw new Bad(`${what} must be text or a number`)
   // eslint-disable-next-line no-control-regex
   const clean = String(v).replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]|[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim()
   if (!clean && required) throw new Bad(`${what} is empty`)
-  if (clean.length > BLOCK_LIMITS.text) throw new Bad(`${what} is longer than ${BLOCK_LIMITS.text} characters`)
+  if (clean.length > most) throw new Bad(`${what} is longer than ${most} characters`)
   return clean || undefined
 }
 /** The goal of a brief: a sentence alone, or what is to be reached with its time and the score that reaches it. */
@@ -380,7 +380,9 @@ function check(o: Record<string, unknown>): Block {
     case "brief": {
       const many = (v: unknown, what: string) => (v === undefined ? [] : list(v, what, BLOCK_LIMITS.items, 0))
       return {
-        type: "brief", title, problem: text(o.problem, "problem")!, measure: text(o.measure, "measure", false), baseline: text(o.baseline, "baseline", false),
+        // the rows of a brief are sentences, often the person's own: a task said in 470 characters was refused as a
+        // problem of more than 400, and the Board stayed without a brief (a live run, 2026-12-14)
+        type: "brief", title, problem: text(o.problem, "problem", true, BLOCK_LIMITS.prose)!, measure: text(o.measure, "measure", false, BLOCK_LIMITS.prose), baseline: text(o.baseline, "baseline", false, BLOCK_LIMITS.prose),
         budget: text(o.budget, "budget", false), stopped: text(o.stopped, "stopped", false),
         data: many(o.data, "data").map((d, i) => text(d, `data ${i + 1}`)!),
         approaches: many(o.approaches, "approaches").map((raw, i) => (isObj(raw)
@@ -566,7 +568,7 @@ export const LAB_HINT = [
   // What a reply is for, and how it is written. Read in one go, a turn of a long run was thirteen rows of report in
   // which the result, the reason and the next step had to be searched for, beside a board that already showed the numbers.
   "Your reply is what the person reads to understand the work, so write it for someone who did not watch it: about a hundred words of plain sentences, as one or two paragraphs with no line ends inside a paragraph, in this order. First the result, in one sentence: better, the same, worse or failed, and by how much. Then what you tried, in words that someone outside the work can follow, and why it helped or did not. Then what still stands between the work and its goal. Then what you will try next. Rogue Scientist shows the rest beside your reply, so leave it out: the score and the list of attempts, how many commands ran and how long they took, the files they wrote, and anything you already said in an earlier reply and that has not changed. Leave out job numbers, hashes, file names and the names of commands unless the person needs one to act. Round a number to the digits that matter (24.43, not 24.433333546736066): the files keep every digit. No headings, no bold, and a list only for things that are compared. Two things are never shortened. When something failed or blocks you, say in full what failed, where, and what you need. And when the work cannot go on without a decision or an action from the person, say so in the last line of the reply, beginning with \"Need from you:\". Something the person may do whenever they choose, such as sending a submission you prepared, is no such need: say it in a sentence and go on.",
-  'The brief is the first thing you hand over, before the first command that measures or searches: a short message in the middle of your turn that holds it is read as it arrives, and until it is there the person looks at a Board with no account of the work. A few commands to read what is asked may come before it; a baseline may not. Hand it over in a roguescientist block: {"type":"brief","title":"a name for the work, two to four words","problem":"what the problem is and what makes it hard, in a sentence or two, with no score in it","measure":"what is measured, on which data, and whether lower or higher is better","baseline":"where the work stands: the best score now, the first one, and where each comes from","budget":"the time, compute or usage you were given","data":["what there is to work with, one line each"],"approaches":[{"name":"...","why":"one line: the question this way looks into","by":"who runs it, when it is not you","state":"queued|running|done|failed|stopped"}],"rejected":[{"option":"...","why":"why not"}],"findings":[{"text":"...","status":"hypothesis|observed|verified|refuted","evidence":"the file, command or source that shows it"}],"next":["..."],"stopped":"why the work stopped, once it has","goal":{"objective":"what is looked for, in one sentence, with no score of others in it","better":"lower","known":812.4}}. Only "problem" is required: leave out what you do not know, and never fill a field to have it filled.',
+  `The brief is the first thing you hand over, before the first command that measures or searches: a short message in the middle of your turn that holds it is read as it arrives, and until it is there the person looks at a Board with no account of the work. A few commands to read what is asked may come before it; a baseline may not. Hand it over in a roguescientist block: {"type":"brief","title":"a name for the work, two to four words","problem":"what the problem is and what makes it hard, in a sentence or two, with no score in it","measure":"what is measured, on which data, and whether lower or higher is better","baseline":"where the work stands: the best score now, the first one, and where each comes from","budget":"the time, compute or usage you were given","data":["what there is to work with, one line each"],"approaches":[{"name":"...","why":"one line: the question this way looks into","by":"who runs it, when it is not you","state":"queued|running|done|failed|stopped"}],"rejected":[{"option":"...","why":"why not"}],"findings":[{"text":"...","status":"hypothesis|observed|verified|refuted","evidence":"the file, command or source that shows it"}],"next":["..."],"stopped":"why the work stopped, once it has","goal":{"objective":"what is looked for, in one sentence, with no score of others in it","better":"lower","known":812.4}}. Only "problem" is required: leave out what you do not know, and never fill a field to have it filled. "problem", "measure" and "baseline" hold up to ${BLOCK_LIMITS.prose} characters each, every other text ${BLOCK_LIMITS.text}.`,
   // The person's rule: Rogue Scientist is the tool and the lead is the AI (2026-12-07). Until then Rogue Scientist guessed a
   // goal from the person's sentence and told the agent at every turn's end what to do next. Now the agent sets the goal,
   // and Rogue Scientist does what a tool does: it keeps the time, holds the order below, and answers when it is asked.

@@ -715,6 +715,35 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
     expect(parseBlock('{"type":"brief","problem":"p","findings":[{"text":"x","status":"proven"}]}')).toHaveProperty("error")
   })
 
+  test("a brief's problem, measure and baseline hold a sentence of the person's, up to 1,000 characters", async () => {
+    // a task said in 470 characters was refused as a problem, and the Board stayed without a brief (2026-12-14)
+    const said = "improve val_bpb of this project. ".repeat(14)
+    expect(said.length).toBeGreaterThan(BLOCK_LIMITS.text)
+    const ok = parseBlock(JSON.stringify({ type: "brief", problem: said, measure: said, baseline: said }))
+    expect(ok).toHaveProperty("block"); expect((ok as any).block.problem).toBe(said.trim())
+    expect(parseBlock(JSON.stringify({ type: "brief", problem: "p".repeat(BLOCK_LIMITS.prose + 1) }))).toEqual({ error: `problem is longer than ${BLOCK_LIMITS.prose} characters` })
+    // the other rows keep the limit of a text
+    expect(parseBlock(JSON.stringify({ type: "brief", problem: "p", budget: "b".repeat(BLOCK_LIMITS.text + 1) }))).toHaveProperty("error")
+    // the job gate counts only a brief the Board drew
+    const { holdsBrief } = await import("../src/compute/before-job")
+    const reply = (brief: object) => JSON.stringify({ kind: "assistant", text: "Here.\n\n```roguescientist\n" + JSON.stringify(brief) + "\n```" })
+    expect(holdsBrief(reply({ type: "brief", problem: said }))).toBe(true)
+    expect(holdsBrief(reply({ type: "brief", problem: "p".repeat(5000) }))).toBe(false)
+    expect(holdsBrief(JSON.stringify({ kind: "assistant", text: 'the word "type":"brief" in a sentence' }))).toBe(false)
+    expect(holdsBrief("not json")).toBe(false)
+  })
+
+  test("every chart shares one listener on the renderer", async () => {
+    const { EventEmitter } = await import("node:events")
+    const { onCapabilities } = await import("../src/ui/kit/chart")
+    const renderer = new EventEmitter()
+    let heard = 0
+    const stops = Array.from({ length: 30 }, () => onCapabilities(renderer, () => { heard++ }))
+    expect(renderer.listenerCount("capabilities")).toBe(1)
+    renderer.emit("capabilities"); expect(heard).toBe(30)
+    stops.slice(0, 29).forEach(stop => stop()); renderer.emit("capabilities"); expect(heard).toBe(31)
+  })
+
   test("the brief that counts is the last one in a reply that has finished arriving", () => {
     const brief = (problem: string) => "Here.\n\n```roguescientist\n" + JSON.stringify({ type: "brief", problem }) + "\n```"
     const items = [said("m1", brief("first")), said("m2", "no brief here"), said("m3", brief("second")), said("m4", brief("still arriving"), true)]

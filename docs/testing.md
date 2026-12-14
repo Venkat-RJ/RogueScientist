@@ -625,6 +625,24 @@ one row, "A block the agent handed over is not drawn". Only a short
 piece of a kind that does not exist stays as written. Drawn again from a
 copy of that run's conversation, the thirty rows are that one row.
 
+It came back in a run of 14 December on Karpathy's autoresearch, led by
+Claude Opus: the person's task was 470 characters, the lead put it in the
+brief's problem, and the brief was refused again. Three more faults showed
+in the same run and are fixed:
+
+- The rows of a brief that are sentences (problem, measure, baseline) now
+  hold up to 1,000 characters; every other text of a block keeps 400.
+- A brief the checks refused no longer lets a job through: the Board showed
+  no brief, yet the job gate counted the refused one as handed over.
+- The lead's first brief was in a reply Claude sent back unreadable. The
+  retry told Claude only that the reply could not be used, and the lead
+  then wrote "the brief and goal are above" of a brief nobody had received.
+  The retry now says that nothing of that reply reached the person or the
+  Board. The same for Grok.
+- Each chart added its own listener to the terminal, and a board of eleven
+  charts made Node write a warning of a leak over the screen. One listener
+  now serves every chart.
+
 The same run passed midnight. Seen in it: the line "Waiting for 4
 research paths" with its bar and "1m 54s of 60m". Found and fixed: the
 rows of a folded stretch said "12 Dec" where the hour stands, and the

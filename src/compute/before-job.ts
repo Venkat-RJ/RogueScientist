@@ -13,8 +13,17 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { toolEnv } from "../providers/emitter"
 import { dbPath } from "../store/paths"
+import { splitBlocks } from "../ui/kit/blocks"
 
-const BRIEF = /\\"type\\"\s*:\s*\\"brief\\"/
+/**
+ * Whether a saved reply holds a brief the Board drew. A brief the checks refused is not one: the Board showed none,
+ * yet the job it was handed over for was let through (a live run, 2026-12-14).
+ */
+export function holdsBrief(data: string): boolean {
+  let item: { text?: unknown }
+  try { item = JSON.parse(data) } catch { return false }
+  return typeof item.text === "string" && splitBlocks(item.text).some(p => p.kind === "block" && p.block.type === "brief")
+}
 
 /** Why a job may not start yet in this directory, in words for the agent that asked; nothing when it may. */
 export function briefOwed(project: string): string | undefined {
@@ -27,7 +36,7 @@ export function briefOwed(project: string): string | undefined {
       .filter(row => real(row.cwd) === here)
     if (!leads.length) return undefined
     const handed = db.query("SELECT data FROM items WHERE session_id = ? AND kind = 'assistant' AND data LIKE '%brief%'")
-    const briefed = leads.some(lead => (handed.all(lead.id) as Array<{ data: string }>).some(row => BRIEF.test(row.data)))
+    const briefed = leads.some(lead => (handed.all(lead.id) as Array<{ data: string }>).some(row => holdsBrief(row.data)))
     return briefed ? undefined : "No brief is on the Board yet, and the brief with its goal comes before the first job: hand it over in a short message now (it is read as it arrives, in the middle of your turn), then start the job. Nothing was started."
   } catch { return undefined } finally { db.close() }
 }

@@ -29,6 +29,22 @@ export interface ImageMode {
   cell?: { w: number; h: number }
 }
 /**
+ * One listener on the renderer for every chart on the screen. A listener of each chart made eleven on one board, and
+ * Node wrote its warning of a leak over the screen (a live run, 2026-12-14).
+ */
+const watching = new WeakMap<object, Set<() => void>>()
+export function onCapabilities(renderer: { on(event: string, fn: () => void): unknown }, fn: () => void): () => void {
+  let fns = watching.get(renderer)
+  if (!fns) {
+    const all = new Set<() => void>()
+    fns = all
+    watching.set(renderer, all)
+    renderer.on("capabilities", () => { for (const f of [...all]) f() })
+  }
+  fns.add(fn)
+  return () => { fns!.delete(fn) }
+}
+/**
  * What this terminal can show. It is asked when the application starts and answers a moment later, so the first
  * drawing may be in blocks and the next in pixels. ROGUESCIENTIST_CHARTS=blocks keeps to blocks.
  */
@@ -38,10 +54,10 @@ export function useImageMode(): ImageMode {
   const [, again] = useState(0)
   useEffect(() => {
     const look = () => again(n => n + 1)
-    renderer.on("capabilities", look)
+    const stop = onCapabilities(renderer, look)
     // the size of a character in pixels arrives without an announcement
     const timers = [250, 1000, 3000].map(ms => setTimeout(look, ms))
-    return () => { renderer.off("capabilities", look); timers.forEach(clearTimeout) }
+    return () => { stop(); timers.forEach(clearTimeout) }
   }, [renderer])
   const res = renderer.resolution
   const protocol = process.env.ROGUESCIENTIST_CHARTS === "blocks" ? "blocks" : resolveImageRenderProtocol("auto", renderer.capabilities, !!res)
