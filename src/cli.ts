@@ -1150,6 +1150,10 @@ async function turn(o: { prompt: string; json: boolean; cwd: string; resume?: st
   }
   const print = (text: string) => { if (!unread) process.stdout.write(text, e => failed(e, true)) }
   const remark = (text: string) => { process.stderr.write(text, e => failed(e, false)) }
+  // Bun 1.3 also emits the broken pipe as the stream's "error" event, and with no listener prints it with its stack
+  // trace under "cancelling…": the same failure, taken the same way
+  process.stdout.on("error", e => failed(e, true))
+  process.stderr.on("error", e => failed(e, false))
   const stop = (status: number, why = "") => { if (stopped !== undefined) return; stopped = status; remark(`\n  ${why}cancelling…\n`); void lab.cancel(sessionId) }
 
   const printed = new Map<string, number>()
