@@ -92,7 +92,7 @@ export function grokSent(usage: unknown): string {
 
 /** The form of a reply, said at the head of the message: the command takes no system prompt of Rogue Scientist's for this model. */
 const HEAD = `${protocol}\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool.\nYou have no tools of your own here: do not try to run, read or search anything yourself. What follows is the input.`
-const AGAIN = `${protocol}\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object.\nWhat follows is the input.`
+const AGAIN = `${protocol}\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object. Nothing of that reply reached the person or the Board, so anything it held (a message, a brief) has to be given again.\nWhat follows is the input.`
 
 async function complete(request: CompletionRequest, wanted?: Effort) {
   try { return await inference(request, wanted, false) }

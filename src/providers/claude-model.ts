@@ -97,9 +97,12 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
   if (process.env.FORCE_PROMPT_CACHING_5M) env.FORCE_PROMPT_CACHING_5M = process.env.FORCE_PROMPT_CACHING_5M
   else env.ENABLE_PROMPT_CACHING_1H = "1"
   const held = await holdsSchema(cli, env)
+  // A reply that could not be read reached nobody: after one such, the lead wrote "the brief and goal are above" of a
+  // brief that was only in it, and the Board stayed without one (a live run, 2026-12-14)
+  const lost = " Nothing of that reply reached the person or the Board, so anything it held (a message, a brief) has to be given again."
   const system = held
-    ? structuredProtocol + (retry ? "\nYour last reply could not be used. Give either \"calls\" or \"answer\", through the structured output and nothing else." : "")
-    : retry ? protocol + '\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object.' : protocol + "\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool."
+    ? structuredProtocol + (retry ? `\nYour last reply could not be used. Give either "calls" or "answer", through the structured output and nothing else.${lost}` : "")
+    : retry ? protocol + `\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object.${lost}` : protocol + "\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool."
   const parts = route && await takesParts(cli, env) ? claudeParts({ tools, messages }, route) : undefined
   const args = ["-p", "--safe-mode", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--max-turns", "1", ...(parts ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose",
