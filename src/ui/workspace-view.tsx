@@ -4,7 +4,7 @@ import { gripOf, place, type Divider, type Pane, type Rect } from "../workspace/
 import type { Tab } from "../workspace/workspace"
 import { tildify } from "../store/paths"
 import { uid } from "../core/types"
-import { ActiveContext, PaneCloseContext, PaneFramedContext, useApp, useTheme, useTopic } from "./context"
+import { ActiveContext, PaneCloseContext, PaneFramedContext, useApp, useTheme, useTopic, useTopicAtMost } from "./context"
 import { BOLD, clamp, crop, cropStart, Spinner } from "./primitives"
 import { HomePane } from "./home-pane"
 import { SessionPane } from "./session-pane"
@@ -177,8 +177,9 @@ function TitleBar({ pane, tab, focused, mark, width, floating, edge, onClose, on
 }) {
   const app = useApp()
   const c = useTheme()
-  // a subagent that ends between turns changes only its conversation's transcript, and the mark here says it works
-  useTopic(pane.content.type === "session" ? `session:${pane.content.sessionId}` : pane.content.type === "compute" ? "compute" : pane.content.type === "others" || pane.content.type === "ideas" || pane.content.type === "spent" ? "sessions" : "workspace")
+  // a subagent that ends between turns changes only its conversation's transcript, and the mark here says it works.
+  // A bar shows no word of a reply: while one streams it is drawn a few times a second, and not at every piece of it.
+  useTopicAtMost(pane.content.type === "session" ? `session:${pane.content.sessionId}` : pane.content.type === "compute" ? "compute" : pane.content.type === "others" || pane.content.type === "ideas" || pane.content.type === "spent" ? "sessions" : "workspace")
   const d = describe(app, pane, tab)
   const budget = width >= 44 ? Math.floor(width * 0.42) : width >= 30 ? Math.floor(width * 0.5) : 0
   const meta = [d.meta, ...(d.short ?? [])].find(m => m.length <= budget) ?? (width >= 44 ? d.meta : "")

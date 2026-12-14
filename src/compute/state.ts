@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { randomUUID } from "node:crypto"
 
@@ -30,7 +30,24 @@ export function writeState(file: string, value: unknown) {
     writeFileSync(temporary, JSON.stringify(value) + "\n", { mode: 0o600, flag: "wx" })
     renameSync(temporary, file)
   } finally { rmSync(temporary, { force: true }) }
+  // what this process holds of a record it has just written is looked at again at the next list (records)
+  if (file.endsWith("/record.json")) written.add(file)
 }
+/**
+ * Says that something was written under a folder of records that is no record itself: the check of a job, what its
+ * checker found. The folder's own time is set to now, and `folderMark` is another one from then on. A record that
+ * comes or goes changes that time by itself. So one look at the folder says whether anything in it that the charts
+ * are drawn from was written, by this program or by a command an agent ran, with no look at each job.
+ */
+export function touchFolder(folder: string): void {
+  try { const now = new Date(); utimesSync(folder, now, now) } catch { /* a folder that is not there holds nothing to draw */ }
+}
+/** The mark of a folder of records (touchFolder). Undefined where it cannot be trusted yet: a folder that is not there, or one changed in the last two seconds, within which a second change may leave its time as it is. */
+export function folderMark(folder: string): string | undefined {
+  try { const st = statSync(folder); return Date.now() - st.mtimeMs < 2000 ? undefined : `${st.ino}:${st.mtimeMs}` } catch { return undefined }
+}
+/** The records this process wrote since a list last looked at them. */
+const written = new Set<string>()
 
 /**
  * A record as it stands on disk, for the lists that are looked at again and again while Rogue Scientist is open. Every write
@@ -66,19 +83,87 @@ export function forgetSeen(under: string, still: Set<string>) {
  * that counts time in whole seconds a second change could carry the same time as the first.
  */
 const listed = new Map<string, { ino: number; mtimeMs: number; names: string[] }>()
+/** The list as it is kept: the same one, by identity, for as long as the folder stands unchanged. Nothing where there is no folder. */
+function namesIn(directory: string): { ino: number; names: string[] } | undefined {
+  const at = statSync(directory, { throwIfNoEntry: false })
+  if (!at) { listed.delete(directory); return undefined }
+  const held = listed.get(directory)
+  if (held && held.ino === at.ino && held.mtimeMs === at.mtimeMs) return held
+  const asked = Date.now()
+  const now = { ino: at.ino, mtimeMs: at.mtimeMs, names: readdirSync(directory, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name) }
+  if (asked - at.mtimeMs > 2000) listed.set(directory, now)
+  else listed.delete(directory)
+  return now
+}
 export function entries(directory: string): string[] {
-  try {
-    const at = statSync(directory, { throwIfNoEntry: false })
-    if (!at) { listed.delete(directory); return [] }
-    const held = listed.get(directory)
-    if (held && held.ino === at.ino && held.mtimeMs === at.mtimeMs) return [...held.names]
-    const asked = Date.now()
-    const names = readdirSync(directory, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name)
-    if (asked - at.mtimeMs > 2000) listed.set(directory, { ino: at.ino, mtimeMs: at.mtimeMs, names })
-    else listed.delete(directory)
-    return [...names]
-  }
+  try { return [...(namesIn(directory)?.names ?? [])] }
   catch (error) { if (missing(error)) return []; throw error }
+}
+
+/**
+ * Every record of a folder of records (the jobs, the leases), by the name of its folder, for the lists that are
+ * looked at again and again while Rogue Scientist is open.
+ *
+ * Asking the disk about every record at every look was most of what Rogue Scientist did while nothing ran: in a run
+ * of 4,368 jobs each list asked 4,368 times whether a file had changed, and the panes and timers list the jobs
+ * several times a second (measured on a copy of the Santa 2026 run, 2026-12-14). So a look asks only about what can
+ * still be written:
+ *
+ * - the folders that came or went, which the time of the folder says (namesIn);
+ * - the records that are not `settled`: the caller says which records nothing writes any more (a job that has
+ *   ended and cannot be recovered), and every other one is asked about at every look, as before;
+ * - the records this process wrote itself (writeState);
+ * - and `SOME` of the settled ones in turn, so that a record changed by something this did not foresee (a hand, a
+ *   program of another version) is still found, after as many looks as it takes to go round.
+ *
+ * The map is shared between looks and is for reading only, like the values in it. `open` names the records that are
+ * not settled: the ones a look still asks about.
+ */
+const SOME = 64
+interface Held { ino: number; names: string[]; rows: Map<string, unknown>; open: Set<string>; next: number; version: number }
+const held = new Map<string, Held>()
+export function records<T>(folder: string, settled: (stored: T) => boolean): { rows: Map<string, T>; version: number; open: ReadonlySet<string> } {
+  let found: { ino: number; names: string[] } | undefined
+  try { found = namesIn(folder) } catch (error) { if (!missing(error)) throw error }
+  const prefix = folder.endsWith("/") ? folder : folder + "/"
+  if (!found) {
+    if (held.delete(folder)) for (const file of seen.keys()) if (file.startsWith(prefix)) seen.delete(file)
+    return { rows: new Map(), version: 0, open: new Set() }
+  }
+  let h = held.get(folder)
+  // another folder under the same name (a home put back from a copy) is read from its start
+  if (!h || h.ino !== found.ino) { h = { ino: found.ino, names: [], rows: new Map(), open: new Set(), next: 0, version: (h?.version ?? 0) + 1 }; held.set(folder, h) }
+  const here = h
+  const file = (id: string) => prefix + id + "/record.json"
+  const look = (id: string) => {
+    const stored = seenState<T>(file(id))
+    if (here.rows.get(id) !== stored) { here.version++; if (stored === undefined) here.rows.delete(id); else here.rows.set(id, stored) }
+    // a folder whose record is not written yet is looked at until it is
+    if (stored !== undefined && settled(stored)) here.open.delete(id); else here.open.add(id)
+  }
+  const looked = new Set<string>()
+  if (here.names !== found.names) {
+    const now = new Set(found.names), before = new Set(here.names)
+    for (const id of here.names) if (!now.has(id)) { if (here.rows.delete(id)) here.version++; here.open.delete(id); seen.delete(file(id)) }
+    for (const id of found.names) if (!before.has(id)) { look(id); looked.add(id) }
+    here.names = found.names
+    here.next = 0
+  }
+  for (const id of [...here.open]) if (!looked.has(id)) { look(id); looked.add(id) }
+  if (written.size) {
+    for (const path of written) {
+      if (!path.startsWith(prefix)) continue
+      written.delete(path)
+      const id = path.slice(prefix.length, -"/record.json".length)
+      if (path === file(id) && !looked.has(id) && here.names.includes(id)) { look(id); looked.add(id) }
+    }
+  }
+  for (let n = Math.min(SOME, here.names.length); n > 0; n--) {
+    const id = here.names[here.next++ % here.names.length]!
+    if (!looked.has(id)) look(id)
+  }
+  if (here.next >= here.names.length) here.next = 0
+  return { rows: here.rows as Map<string, T>, version: here.version, open: here.open }
 }
 
 /** Serialize short run and lease transitions without holding a lock across a provider request. */

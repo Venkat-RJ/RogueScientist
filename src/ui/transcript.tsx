@@ -6,14 +6,15 @@ import { BOLD, ITALIC, Markdown, Spinner, UNDERLINE, clock, compact, crop, cropS
 import { purposeOf, shownTitle as calmTitle, span, titleOf } from "./status-text"
 import { rowId, segments, type Hit, type ItemFind, type Mark } from "./find-text"
 import type { Theme } from "./theme"
-import { parseBrief, parseReport, presentable, presentHandoff } from "../collab/helpers"
+import { parseBrief, parseReport, presentable, presentHandoff, reportOf } from "../collab/helpers"
+import { keptFold, keptFor, keptSome } from "../core/kept"
 import { wrapLine } from "./request-text"
 import { bestInShort, withinInShort } from "../board/provenance"
 import { diffKinds, diffStat } from "./diff-text"
 import { FoldCue, Mark as StateMark, RichText } from "./kit/components"
 import { asksOf, exitSays, isSteps, localLinks, planSteps, quietRows, stepsSummary, within, type Delegation, type Outcome, type Steps } from "./kit/derive"
 import { FOLD_TASK, flat, wrapText, type State } from "./kit/layout"
-import { cutRows, isStretch, lineOf, newestReply, stretchRows, stretchSays, type Stretch, type Voice } from "./kit/stretch"
+import { bestNote, cutRows, isStretch, lineOf, newestReply, stretchRows, stretchSays, type Stretch, type Voice } from "./kit/stretch"
 import { latestBoard, latestBrief } from "./kit/board"
 import { AgentIcon } from "./agent-icon"
 import { KEEP_OPENING } from "../board/keep"
@@ -168,17 +169,27 @@ export function messageText(item: Extract<Item, { kind: "user" }>): string {
 }
 /** The rows a message takes in a pane of this width: the row's two edges and its mark leave it five columns less. */
 export function messageRows(item: Extract<Item, { kind: "user" }>, width: number): string[] {
+  // kept for the message at this width: whether a message can be opened is asked of every message in sight at each
+  // drawing, and each was folded into rows anew to count them. For reading only.
+  const had = rowsOfMessage.get(item)
+  if (had?.width === width) return had.rows
   const w = Math.max(10, width - 2 - MARK_W - 1)
-  return messageText(item).replace(/\s+$/, "").split("\n").flatMap(line => wrapLine(line, w))
+  const rows = messageText(item).replace(/\s+$/, "").split("\n").flatMap(line => wrapLine(line, w))
+  rowsOfMessage.set(item, { width, rows })
+  return rows
 }
+const rowsOfMessage = new WeakMap<Item, { width: number; rows: string[] }>()
 /** What a message carried between agents by Rogue Scientist is: the task a helper was handed, or the results that came back. */
 export function handoffOf(item: Extract<Item, { kind: "user" }>): { task: string } | { report: NonNullable<ReturnType<typeof parseReport>> } | undefined {
-  if (item.source !== "collab") return undefined
+  return item.source !== "collab" ? undefined : handedOn(item)
+}
+/** Read once for the message as it stands (keptFor): asked of every message each time the conversation is drawn. For reading only. */
+const handedOn = keptFor((item: Extract<Item, { kind: "user" }>): { task: string } | { report: NonNullable<ReturnType<typeof parseReport>> } | undefined => {
   const task = parseBrief(item.text)
   if (task) return { task }
-  const report = parseReport(item.text)
+  const report = reportOf(item)
   return report ? { report } : undefined
-}
+})
 /** A message that says again what an earlier one from the same sender said: the numbers in it that are not the same as last time. */
 export interface Repeat { changed: string[] }
 const NUMBER = /\d+(?:,\d{3})*(?:\.\d+)?/g
@@ -191,16 +202,46 @@ const REPEAT_FROM = 120
  * is one row that says so and names the numbers that are new; opened, it is the message as it was sent.
  */
 export function repeatedRequests(items: Item[]): Map<string, Repeat> {
-  const out = new Map<string, Repeat>(), last = new Map<string, string[]>()
-  for (const it of items) {
-    if (it.kind !== "user" || it.source !== "collab" || it.text.length < REPEAT_FROM || handoffOf(it)) continue
-    const key = (it.from ?? "") + "\u0000" + it.text.replace(NUMBER, "#"), numbers = it.text.match(NUMBER) ?? []
-    const before = last.get(key)
-    if (before) out.set(it.id, { changed: numbers.filter((n, i) => n !== before[i]) })
-    last.set(key, numbers)
-  }
-  return out
+  return repeatsRead(items, undefined)
 }
+/**
+ * Read once and kept up to the entry that changed last (keptFold). The two maps are shared with the state kept
+ * until a message has to be written into them, so the map that is given is the one given last time while no such
+ * message has come: it is for reading only.
+ */
+const repeatsRead = keptFold<Item, { out: Map<string, Repeat>; last: Map<string, string[]>; own: boolean }, Map<string, Repeat>>({
+  start: () => ({ out: new Map(), last: new Map(), own: true }),
+  copy: s => { s.own = false; return { out: s.out, last: s.last, own: false } },
+  step: (s, it) => {
+    if (it.kind !== "user" || it.source !== "collab" || it.text.length < REPEAT_FROM || handoffOf(it)) return
+    const { key, numbers } = apartFromNumbers(it)
+    const before = s.last.get(key)
+    if (!s.own) { s.out = new Map(s.out); s.last = new Map(s.last); s.own = true }
+    if (before) s.out.set(it.id, { changed: numbers.filter((n, i) => n !== before[i]) })
+    s.last.set(key, numbers)
+  },
+  end: s => s.out,
+})
+/** Each note of a new best, with the best before it and the last few with it. Kept like the repeated requests, and for reading only. */
+export interface BestBefore { before?: number; last: number[] }
+const bestsRead = keptFold<Item, { out: Map<string, BestBefore>; seen: number[]; own: boolean }, Map<string, BestBefore>>({
+  start: () => ({ out: new Map(), seen: [], own: true }),
+  copy: s => { s.own = false; return { out: s.out, seen: s.seen, own: false } },
+  step: (s, i) => {
+    if (i.kind !== "notice") return
+    const short = bestNote(i), v = short ? bestValue(short) : undefined
+    if (v === undefined) return
+    if (!s.own) { s.out = new Map(s.out); s.own = true }
+    const best: BestBefore = { ...(s.seen.length ? { before: s.seen[s.seen.length - 1]! } : {}), last: [...s.seen.slice(-7), v] }
+    s.out.set(i.id, best)
+    // the last few are all that the next one is told
+    s.seen = best.last
+  },
+  end: s => s.out,
+})
+export const bestsBefore = (items: Item[]): Map<string, BestBefore> => bestsRead(items, undefined)
+/** A message without its numbers, and its numbers, read once for the message as it stands (keptFor): asked of every message each time the conversation is drawn. */
+const apartFromNumbers = keptFor((it: Extract<Item, { kind: "user" }>) => ({ key: (it.from ?? "") + "\u0000" + it.text.replace(NUMBER, "#"), numbers: it.text.match(NUMBER) ?? [] as string[] }))
 /** What the one row of a repeated message says after who sent it. */
 export const repeatLine = (r: Repeat) => (r.changed.length ? `same request as before, now with ${r.changed.join(", ")}` : "same request as before")
 /** A note of Rogue Scientist's own that is not a warning takes one row; a longer one is opened to be read whole. */
@@ -667,13 +708,13 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
         </box>
       }
       // a new best score is the one note of Rogue Scientist's that is news: it is marked and coloured as that, not as an aside
-      const best = item.level === "info" && bestInShort(item.text) !== undefined
+      const best = item.level === "info" && bestNote(item) !== undefined
       const fg = item.level === "error" ? c.error : item.level === "warn" ? c.warn : best ? c.good : c.faint, glyph = item.level === "error" ? "✗" : item.level === "warn" ? "!" : best ? "★" : "·"
       // A note that is not a warning is one row, and opens to the whole of it. The rows are laid out here, broken at
       // spaces: left to the terminal's own wrapping, "28.07710356" ended one row with "28." and began the next.
       const folds = !find && noticeFolds(item, width), shut = folds && !expanded
       // A new best, shut: the score, how far it moved from the best before it, and the last few bests as a small chart.
-      const short = best && shut ? bestInShort(item.text)! : "", value = short ? bestValue(short) : undefined
+      const short = best && shut ? bestNote(item)! : "", value = short ? bestValue(short) : undefined
       if (short && value !== undefined) {
         // the best before it is the one this conversation saw, or the one the note itself names
         const was = Number(/ · was (-?[\d,]*\.?\d+)/.exec(short)?.[1]?.replace(/,/g, "") ?? NaN)
@@ -735,7 +776,12 @@ export interface Known {
  * like everything else.
  */
 const SAYS_NOTHING = /^Reasoned\b[^\n]*\nThis model did not give the text of its reasoning\.?\s*$/
-export const shownInChat = (items: Item[]) => (items.some(i => i.kind === "reasoning" && SAYS_NOTHING.test(i.text)) ? items.filter(i => !(i.kind === "reasoning" && SAYS_NOTHING.test(i.text))) : items)
+const saysNothing = keptFor((thought: Extract<Item, { kind: "reasoning" }>) => SAYS_NOTHING.test(thought.text))
+const silent = (i: Item) => i.kind === "reasoning" && saysNothing(i)
+const anySilent = keptSome(silent)
+/** The entries without those, kept up to the entry that changed last (keptFold). */
+const withoutSilent = keptFold<Item, { out: Item[] }, Item[]>({ start: () => ({ out: [] }), copy: s => ({ out: [...s.out] }), step: (s, i) => { if (!silent(i)) s.out.push(i) }, end: s => s.out })
+export const shownInChat = (items: Item[]) => (anySilent(items) ? withoutSilent(items, undefined) : items)
 
 /**
  * The rows a conversation is drawn in, newest last: its entries, with runs of quiet steps as one row each, and only
@@ -834,7 +880,7 @@ export const LineRow = memo(function LineRow({ id, voice, who, what, ts, open, s
  * A run of steps as one row: how many, of which kinds, and the last of them, which says where the agent has got to.
  * Opened, every step is under it as the row it always was.
  */
-export function StepsRow({ steps, open, selected, width, onToggle, live = true, outcome, children }: { steps: Steps; open: boolean; selected: boolean; width: number; onToggle: (id: string) => void; /** Nothing has come after these steps yet: the last of them is where the agent has got to. */ live?: boolean; /** What the turn did, when these steps are all the work of a turn that has ended. */ outcome?: Outcome; children?: React.ReactNode }) {
+export const StepsRow = memo(function StepsRow({ steps, open, selected, width, onToggle, live = true, outcome, children }: { steps: Steps; open: boolean; selected: boolean; width: number; onToggle: (id: string) => void; /** Nothing has come after these steps yet: the last of them is where the agent has got to. */ live?: boolean; /** What the turn did, when these steps are all the work of a turn that has ended. */ outcome?: Outcome; children?: React.ReactNode }) {
   const c = useTheme()
   const changed = useMemo(() => (steps.turn && outcome ? toolsChanged(steps.items) : ""), [steps.items, steps.turn, !!outcome])
   const placeW = usePlaceWidth()
@@ -865,7 +911,7 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
     </box>
   }
   if (steps.turn && outcome) {
-    const bests = steps.items.filter(i => i.kind === "notice" && bestInShort(i.text) !== undefined).length
+    const bests = steps.items.filter(i => i.kind === "notice" && bestNote(i) !== undefined).length
     const wrote = outcome.written ? writtenCount(outcome.written.text) : 0
     const head = outcome.elapsedMs >= 1000 ? `Worked ${span(outcome.elapsedMs)}` : "Worked"
     const said = [outcomeLine(outcome), bests ? `${bests} new ${bests === 1 ? "best" : "bests"}` : "", wrote ? `${wrote} ${wrote === 1 ? "file" : "files"} written` : ""].filter(Boolean).join(" · ")
@@ -883,7 +929,7 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
   }
   const sum = stepsSummary(steps)
   const took = sum.ms >= 1000 ? span(sum.ms) : ""
-  const cutBests = steps.cut ? steps.items.filter(i => i.kind === "notice" && bestInShort(i.text) !== undefined).length : 0
+  const cutBests = steps.cut ? steps.items.filter(i => i.kind === "notice" && bestNote(i) !== undefined).length : 0
   const head = steps.cut ? (steps.times ? `${steps.times} turns ended early` : "Ended early") : read ? "Read" : `${sum.count} steps`
   const said = steps.cut ? [`${sum.count} steps`, cutBests ? `${cutBests} new ${cutBests === 1 ? "best" : "bests"}` : ""].filter(Boolean).join(" · ")
     : read ? crop(read, Math.max(0, width - 5 - 6 - (took ? took.length + 1 : 0)))
@@ -909,7 +955,7 @@ export function StepsRow({ steps, open, selected, width, onToggle, live = true, 
     </box>
     {open ? children : null}
   </box>
-}
+})
 
 /** When a row of the conversation was: an entry's own time, the first of a run of steps, the first of a stretch. */
 const partTs = (r: Item | Steps | Stretch): number | undefined => (isStretch(r) ? (r.rows[r.from] ?? r.rows[0]) && partTs((r.rows[r.from] ?? r.rows[0])!) : isSteps(r) ? r.items[0]?.ts : r.ts)
@@ -949,11 +995,7 @@ export function Transcript({ items, expanded, full, selectedId, width, onToggle,
   const boardId = useMemo(() => latestBoard(items)?.itemId, [items])
   const briefId = useMemo(() => latestBrief(items)?.itemId, [items])
   // each note of a new best, with the best before it and the last few with it
-  const bestsOf = useMemo(() => {
-    const out = new Map<string, { before?: number; last: number[] }>(), seen: number[] = []
-    for (const i of items) { if (i.kind !== "notice") continue; const short = bestInShort(i.text), v = short ? bestValue(short) : undefined; if (v === undefined) continue; out.set(i.id, { ...(seen.length ? { before: seen[seen.length - 1]! } : {}), last: [...seen.slice(-7), v] }); seen.push(v) }
-    return out
-  }, [items])
+  const bestsOf = useMemo(() => bestsBefore(items), [items])
   const own = (item: Item) => {
     if (item.kind !== "notice" || item.level !== "info" || finds) return {}
     if (known?.children && isViewsNote(item.text)) { const at = item.ts, kids = known.children, nameOf = known.nameOf ?? ((p: string) => p); return viewsOf(kids, at, Date.now(), nameOf).length ? { views: (now: number) => viewsOf(kids, at, now, nameOf) } : {} }
@@ -963,7 +1005,7 @@ export function Transcript({ items, expanded, full, selectedId, width, onToggle,
   const view = (item: Item, w = width, headless = false) => <ItemView key={item.id} item={item} headless={headless} bests={bestsOf.get(item.id)} {...own(item)} expanded={expanded.has(item.id)} full={full?.has(item.id)} selected={item.id === selectedId} width={w} onToggle={onToggle}
     pendingPermission={pendingIds.has(item.id)} find={finds?.get(item.id)} current={currentHit?.itemId === item.id ? currentHit.n : undefined}
     delegation={known?.delegations.get(item.id)} lead={known?.delegations.has(item.id) ? known.lead : undefined} outcome={known?.outcomes.get(item.id)} folded={grouped.has(item.id)} plan={known?.planId === item.id} cwd={known?.cwd} agent={known?.lead?.name}
-    attached={known?.attached} inCard={carded.has(item.id)} repeat={repeats.get(item.id)} work={workOf.get(item.id)?.id} won={workOf.get(item.id)?.items.some(i => i.kind === "notice" && bestInShort(i.text) !== undefined)} oldBoard={item.kind === "assistant" && boardId !== undefined && item.id !== boardId} oldBrief={item.kind === "assistant" && briefId !== undefined && item.id !== briefId} />
+    attached={known?.attached} inCard={carded.has(item.id)} repeat={repeats.get(item.id)} work={workOf.get(item.id)?.id} won={workOf.get(item.id)?.items.some(i => i.kind === "notice" && bestNote(i) !== undefined)} oldBoard={item.kind === "assistant" && boardId !== undefined && item.id !== boardId} oldBrief={item.kind === "assistant" && briefId !== undefined && item.id !== briefId} />
   return <>
     {hidden > 0 ? <box flexShrink={0} paddingLeft={2} height={1} onMouseDown={e => { if (e.button === 0) onShowEarlier() }}>
       <text fg={c.agent} selectable={false} wrapMode="none">{crop(`↑ ${hidden} earlier ${hidden === 1 ? "item" : "items"} · click or PgUp for more`, Math.max(8, width - 3))}</text>

@@ -483,6 +483,28 @@ describe("the store", () => {
     expect(rows()).toEqual([{ key: "after" }, { key: "kept" }])
     store.close()
   })
+
+  test("the stamp stands while nothing is written, and moves for a write of this program and of another", () => {
+    const path = join(tempDir(), "roguescientist.db")
+    const store = new Store(path)
+    store.set("kept", 1)
+    const first = store.stamp()
+    expect(store.get("kept", 0)).toBe(1) // a read moves nothing
+    expect(store.stamp()).toBe(first)
+    const others = store.stamp("others")
+    store.set("kept", 2)
+    const own = store.stamp()
+    expect(own).not.toBe(first)
+    expect(store.stamp("others")).toBe(others) // what this program wrote itself is no news to it
+    // a command an agent runs opens the same file by itself: what it writes is seen here
+    const other = new Store(path)
+    other.set("from a command", 1)
+    other.close()
+    expect(store.stamp()).not.toBe(own)
+    expect(store.stamp("others")).not.toBe(others)
+    expect(store.get("from a command", 0)).toBe(1)
+    store.close()
+  })
 })
 
 describe("a conversation that allows everything (the mode a new home starts in)", () => {

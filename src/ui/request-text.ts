@@ -21,17 +21,22 @@ export interface RequestLine {
 export function wrapLine(line: string, width: number, contWidth = width): string[] {
   const first = Math.max(4, Math.floor(width)), later = Math.max(4, Math.floor(contWidth))
   let rest = line.replace(/\t/g, "  ")
+  // Text of plain characters is as wide as it is long, and a row of it is its first characters. Measured instead,
+  // every row asked the width of each of its own beginnings and of all that was left of the line, and the paragraph
+  // an agent is writing is broken again at every piece of it that arrives: a fifteenth of what the window did then.
+  const plain = PLAIN.test(rest), wide = plain ? (text: string) => text.length : Bun.stringWidth
   const out: string[] = []
-  while (Bun.stringWidth(rest) > (out.length ? later : first)) {
+  while (wide(rest) > (out.length ? later : first)) {
     const w = out.length ? later : first
     let head = ""
-    for (const ch of rest) { if (Bun.stringWidth(head + ch) > w) break; head += ch }
+    if (plain) head = rest.slice(0, w)
+    else for (const ch of rest) { if (Bun.stringWidth(head + ch) > w) break; head += ch }
     if (!head) head = [...rest][0]! // one character wider than the row still moves forward
     const space = head.lastIndexOf(" ")
     // The word the row ends in goes to the next row whole when it fits there: a file name or a number is cut only
     // when it is longer than a row. A long path still fills the row it starts in, as long as the break keeps most of it.
     const word = head.slice(space + 1) + (/^\S*/.exec(rest.slice(head.length))?.[0] ?? "")
-    const fits = Bun.stringWidth(word) <= later && rest.length > head.length && !/^\s/.test(rest.slice(head.length))
+    const fits = wide(word) <= later && rest.length > head.length && !/^\s/.test(rest.slice(head.length))
     if ((fits || space > head.length * 0.6) && head.slice(0, space).trim()) head = head.slice(0, space + 1)
     out.push(head)
     rest = rest.slice(head.length)
@@ -39,6 +44,8 @@ export function wrapLine(line: string, width: number, contWidth = width): string
   out.push(rest)
   return out
 }
+/** Only characters that take one column each: the letters, digits, signs and the space of plain text. */
+const PLAIN = /^[\x20-\x7e]*$/
 
 /**
  * The pieces of one paragraph with a line break in place of the space each row of a width ends at, so that what

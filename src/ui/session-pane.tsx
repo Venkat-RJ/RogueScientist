@@ -8,8 +8,8 @@ import { Composer } from "./composer"
 import { BOLD, Button, compact, crop, Spinner } from "./primitives"
 import { conversationStatus, doingNow, span } from "./status-text"
 import { conversationRows, expandable, firstRowId, lastOutputLine, openedRowAlign, repeatedRequests, selectableRows, toggleRow, Transcript, type Known, type RowsOpen } from "./transcript"
-import { asksOf, delegations, latestPlan, outcomes } from "./kit/derive"
-import { bar, isSurveyNote, isViewsNote, surveyCard } from "./kit/chat"
+import { asksIn, delegationsOf, hasAsks, latestPlan, outcomes, type Asked, type Delegation } from "./kit/derive"
+import { bar, hasSurveyNote, hasViewsNote, surveyCard } from "./kit/chat"
 import { PRIOR_DIR, readRows } from "../prior/store"
 import { PATH_MINUTES } from "../collab/helpers"
 import { statSync } from "node:fs"
@@ -34,6 +34,8 @@ export function targetLabel(app: ReturnType<typeof useApp>, provider: string, mo
 
 /** How many earlier items one step brings in. All of a long conversation at once makes every later draw slower. */
 const EARLIER_STEP = 200
+/** A conversation that asked for no help: the same empty list and map at each drawing, so nothing made from them is made again. */
+const NO_ASKS: readonly Asked[] = [], NO_DELEGATIONS = new Map<string, Delegation>()
 /** A request that has just appeared ignores answers for this long, so a key already on its way cannot decide it. */
 export const ARM_MS = 650
 /** Someone who pressed a key this recently is typing: a new request waits for Tab instead of taking the keyboard. */
@@ -273,11 +275,11 @@ export function SessionPane({ sessionId, width, height }: { sessionId: string; w
   }
   // What Rogue Scientist knows beyond the entries: the conversations this one started and how they stand, what each
   // finished turn did, and the agent's plan as it is now. All of it is read from what is stored; nothing is asked for.
-  const asking = useMemo(() => items.some(i => asksOf(i).length > 0), [items])
+  const asking = useMemo(() => hasAsks(items), [items])
   const helpersAt = useTopic("helpers"), sessionsAt = useTopic("sessions")
   const second = helping ? Math.floor(Date.now() / 1000) : 0
   // what Rogue Scientist started by itself before the first paths is drawn as cards: the views from outside, the literature survey
-  const viewsAsked = useMemo(() => items.some(i => i.kind === "notice" && isViewsNote(i.text)), [items]), surveyed = useMemo(() => items.some(i => i.kind === "notice" && isSurveyNote(i.text)), [items])
+  const viewsAsked = useMemo(() => hasViewsNote(items), [items]), surveyed = useMemo(() => hasSurveyNote(items), [items])
   const children = useMemo(() => (asking || viewsAsked ? app.lab.recentSessions(400).filter(r => r.parentId === sessionId) : []), [asking, viewsAsked, sessionId, helpersAt, sessionsAt, helping, second])
   // the project's record of prior work, read again when it has grown, and looked at only while the survey still runs
   const [look, setLook] = useState(0)
@@ -286,14 +288,24 @@ export function SessionPane({ sessionId, width, height }: { sessionId: string; w
   const surveyRuns = useMemo(() => (prior ? surveyCard(prior)?.state === "started" : surveyed), [prior, surveyed])
   useEffect(() => { if (!surveyRuns) return; const t = setInterval(() => setLook(n => n + 1), 3000); return () => clearInterval(t) }, [surveyRuns])
   const leadName = s ? app.lab.providers.get(s.record.provider)?.name ?? s.record.provider : "", leadModel = s?.record.model && s.record.model !== "default" ? s.record.model : undefined
+  // Each of these is worked out again only when what it is made from has changed: a reply that streams is a new
+  // list of entries at each part of it, and none of this is made from the words of the reply that is arriving. The
+  // requests for help are the list given last time while none has come (asksIn), the outcomes of the turns the map
+  // given last time (outcomes), so the rows that are given them are not drawn again either.
+  const asks = useMemo(() => (asking ? asksIn(items) : NO_ASKS), [items, asking])
+  // how long a sub agent that still works has taken is read from the clock: once a second, while one works
+  const childWorks = children.some(c => c.status === "working" || c.status === "waiting"), clock = childWorks ? Math.floor(Date.now() / 1000) : 0
+  const delegated = useMemo(() => (asking ? delegationsOf(asks, children, { nameOf: p => app.lab.providers.get(p)?.name ?? p, now: Date.now(), pendingId: batch?.state === "asking" ? batch.requestId ?? "" : undefined,
+    live: (batch ?? app.helpers.ended(sessionId)) ? new Map((batch ?? app.helpers.ended(sessionId))!.helpers.map(h => [h.sessionId, h.status])) : undefined }) : NO_DELEGATIONS),
+  [asks, children, asking, batch?.state, batch?.requestId, batch?.helpers.map(h => h.status).join(), helpersAt, clock])
+  const turnOutcomes = useMemo(() => outcomes(items, working || !!batch, s?.record.cwd), [items, working, !!batch, s?.record.cwd])
+  const planId = useMemo(() => latestPlan(items), [items])
   const known: Known = useMemo(() => ({
-    delegations: asking ? delegations(items, children, { nameOf: p => app.lab.providers.get(p)?.name ?? p, now: Date.now(), pendingId: batch?.state === "asking" ? batch.requestId ?? "" : undefined,
-      live: (batch ?? app.helpers.ended(sessionId)) ? new Map((batch ?? app.helpers.ended(sessionId))!.helpers.map(h => [h.sessionId, h.status])) : undefined }) : new Map(),
-    outcomes: outcomes(items, working || !!batch, s?.record.cwd), planId: latestPlan(items), lead: { name: leadName, detail: leadModel }, cwd: s?.record.cwd,
+    delegations: delegated, outcomes: turnOutcomes, planId, lead: { name: leadName, detail: leadModel }, cwd: s?.record.cwd,
     // what runs in the background is reported on while the agent's process is attached, or another Rogue Scientist runs the turn
     attached: !!s?.conn || !!s?.elsewhere,
     ...(viewsAsked ? { children, nameOf: (p: string) => app.lab.providers.get(p)?.name ?? p } : {}), ...(prior ? { prior } : {}),
-  }), [items, children, asking, viewsAsked, prior, working, batch?.state, batch?.helpers.map(h => h.status).join(), helpersAt, leadName, leadModel, s?.record.cwd, !!s?.conn, !!s?.elsewhere])
+  }), [delegated, turnOutcomes, planId, children, viewsAsked, prior, leadName, leadModel, s?.record.cwd, !!s?.conn, !!s?.elsewhere])
   // what can be opened is what is drawn: a run of steps is one row until it is opened
   const waitingIds = pending.map(p => p.toolId ?? p.id).join()
   const shown = useMemo(() => {

@@ -300,6 +300,8 @@ export class Lab {
   private stopped = false
   /** When the inbox was last compared with what the store says. */
   private watched = 0
+  /** The inbox as the store held it at the last look that read it, with the store's mark of change then. */
+  private inboxRead: { mark: string; items: Map<string, AttentionItem> } | undefined
   private loadNativeItems?: LabOptions["loadNativeItems"]
   isVisible: (sessionId: string) => boolean
   /** Called after every turn ends, once the transcript and status are settled. */
@@ -1794,8 +1796,16 @@ export class Lab {
     this.watched = Date.now()
     const theirs = this.attention.filter(a => a.state === "open" && !this.holds(a))
     if (!theirs.length) return
+    // The inbox as the store holds it is read again only when another program wrote to the store (Store.stamp):
+    // with a notification open that was not this process's own, all of it was read twice a second. What this
+    // program writes itself it holds already, and while an agent replies it writes all the time.
     let stored: Map<string, AttentionItem>
-    try { stored = new Map(this.store.attention().map(a => [a.id, a])) } catch { return }
+    try {
+      let mark: string | undefined
+      try { mark = this.store.stamp("others") } catch { /* with no mark the inbox is read as it always was */ }
+      if (mark === undefined || !this.inboxRead || this.inboxRead.mark !== mark) this.inboxRead = { mark: mark ?? "", items: new Map(this.store.attention().map(a => [a.id, a])) }
+      stored = this.inboxRead.items
+    } catch { this.inboxRead = undefined; return }
     let changed = false
     for (const a of theirs) {
       const there = stored.get(a.id)

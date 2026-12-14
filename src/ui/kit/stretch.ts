@@ -1,6 +1,7 @@
 import type { Item } from "../../core/types"
 import { KEEP_OPENING } from "../../board/keep"
-import { parseReport } from "../../collab/helpers"
+import { reportOf } from "../../collab/helpers"
+import { keptFold, keptFor } from "../../core/kept"
 import { bestInShort } from "../../board/provenance"
 import { asksOf, isSteps, type Steps } from "./derive"
 import { plainWords } from "./attempts"
@@ -46,7 +47,9 @@ type User = Extract<Item, { kind: "user" }>
 const goOn = (it: Item) => it.kind === "user" && it.source === "collab" && it.text.startsWith(KEEP_OPENING)
 /** What the person wrote: typed here, or the goal they set, which Rogue Scientist carries to the agent and the conversation draws as theirs. */
 export const ofPerson = (it: Item): boolean => it.kind === "user" && (it.source !== "collab" || (goOn(it) && it.text.includes("the person set a goal") && it.text.includes("The goal the person set: ")))
-const isResults = (it: Item) => it.kind === "user" && it.source === "collab" && !!parseReport(it.text)
+const isResults = (it: Item) => it.kind === "user" && it.source === "collab" && !!reportOf(it)
+/** A note of a new best in a row (bestInShort), read once for the note as it stands (keptFor). */
+export const bestNote = keptFor((note: Extract<Item, { kind: "notice" }>) => bestInShort(note.text))
 
 export type Voice = "agent" | "path" | "roguescientist" | "other"
 /** Whose a message that was carried to the agent is: a research path's (also where Rogue Scientist passes its report on), Rogue Scientist's own, or another agent's. */
@@ -63,7 +66,13 @@ export function voiceOf(it: User): { voice: Exclude<Voice, "agent">; who: string
  * command, a note) and for what is not drawn at all (Rogue Scientist's "go on", a reply with no words).
  */
 export function lineOf(it: Row): { voice: Voice; who: string; what: string } | undefined {
-  if (isSteps(it)) return undefined
+  return isSteps(it) ? undefined : lineOfEntry(it)
+}
+/**
+ * The line of an entry, made once for the entry as it stands (keptFor): the conversation asks for the line of every
+ * message and reply each time it is drawn, to count what a stretch holds. For reading only.
+ */
+const lineOfEntry = keptFor((it: Item): { voice: Voice; who: string; what: string } | undefined => {
   if (it.kind === "assistant") {
     const said = flat(plainWords(it.text.replace(/<roguescientist-delegate\s+[^>]*>[\s\S]*?(?:<\/roguescientist-delegate>|$)/g, "\n").replace(/<roguescientist-message\s+[^>]*>([\s\S]*?)(?:<\/roguescientist-message>|$)/g, "$1")).split("\n").find(l => l.trim()) ?? "")
     if (said) return { voice: "agent", who: "", what: said }
@@ -78,20 +87,29 @@ export function lineOf(it: Row): { voice: Voice; who: string; what: string } | u
     .replace(/^asks you for /, "asks for ")
   // a report can be thousands of characters and one line of it is drawn
   return { voice, who, what: flat(plainWords(what.slice(0, 600))) }
-}
+})
 
 const entries = (rows: Row[]): Item[] => rows.flatMap(r => (isSteps(r) ? r.items : [r]))
 const size = (row: Row) => (isSteps(row) ? row.items.length : 1)
 
-function stretchOf(rows: Row[], live: boolean, mid = false): Stretch {
-  const all = entries(rows)
-  const s: Stretch = { id: `${rows[0]!.id}.stretch`, rows, live, ...(mid ? { mid } : {}), open: live || mid, from: 0, replies: 0, paths: 0, roguescientist: 0, others: 0, bests: 0, ms: all.length ? Math.max(0, all[all.length - 1]!.ts - all[0]!.ts) : 0 }
-  for (const it of all) {
-    if (it.kind === "assistant") { if (lineOf(it)) s.replies++ }
-    else if (it.kind === "notice") { if (it.level === "info" && bestInShort(it.text) !== undefined) s.bests++ }
-    else if (it.kind === "user" && it.source === "collab" && !goOn(it)) { const v = voiceOf(it).voice; if (v === "path") s.paths++; else if (v === "roguescientist") s.roguescientist++; else s.others++ }
+/** What the rows of a stretch hold, counted as they come: a stretch that still goes on is not counted again from its first row at each word of a reply. */
+interface Held { replies: number; paths: number; roguescientist: number; others: number; bests: number; any: boolean; first: number; last: number }
+const nothingHeld = (): Held => ({ replies: 0, paths: 0, roguescientist: 0, others: 0, bests: 0, any: false, first: 0, last: 0 })
+function hold(h: Held, row: Row): void {
+  for (const it of isSteps(row) ? row.items : [row]) {
+    if (!h.any) { h.any = true; h.first = it.ts }
+    h.last = it.ts
+    if (it.kind === "assistant") { if (lineOf(it)) h.replies++ }
+    else if (it.kind === "notice") { if (it.level === "info" && bestNote(it) !== undefined) h.bests++ }
+    else if (it.kind === "user" && it.source === "collab" && !goOn(it)) { const v = voiceOf(it).voice; if (v === "path") h.paths++; else if (v === "roguescientist") h.roguescientist++; else h.others++ }
   }
-  return s
+}
+const stretchHolding = (rows: Row[], h: Held, live: boolean, mid = false): Stretch =>
+  ({ id: `${rows[0]!.id}.stretch`, rows, live, ...(mid ? { mid } : {}), open: live || mid, from: 0, replies: h.replies, paths: h.paths, roguescientist: h.roguescientist, others: h.others, bests: h.bests, ms: h.any ? Math.max(0, h.last - h.first) : 0 })
+function stretchOf(rows: Row[], live: boolean, mid = false): Stretch {
+  const h = nothingHeld()
+  for (const row of rows) hold(h, row)
+  return stretchHolding(rows, h, live, mid)
 }
 
 /**
@@ -101,30 +119,39 @@ function stretchOf(rows: Row[], live: boolean, mid = false): Stretch {
  * agent before it has said a word stands where it came, as lines: in the run of 2026-12-09 a path reported before
  * the answer five times of 27, and the answer must not go into the stretch with it. A conversation the person
  * never wrote in (a research path's own) has no stretch.
+ *
+ * The reading is kept up to the row that changed last (keptFold): in a run of research the person writes once and
+ * everything after is one stretch that goes on, thousands of rows that were gone through at each word of a reply.
  */
 export function stretchRows(rows: Row[]): Array<Row | Stretch> {
-  const out: Array<Row | Stretch> = []
-  let seen = false, answering = false, answered = false, run: Row[] = []
-  const flush = (live: boolean) => {
-    // nothing of it would be drawn (Rogue Scientist said "go on" and the agent has done nothing yet): there is no stretch to name
-    if (run.length && run.some(r => isSteps(r) || !goOn(r))) out.push(stretchOf(run, live)); else out.push(...run)
-    run = []
-  }
-  for (const row of rows) {
+  return byStretch(rows, undefined)
+}
+/** The rows so far, and the rows since the answer to the person that are not yet a stretch, with what they hold. */
+interface Stretching { out: Array<Row | Stretch>; seen: boolean; answering: boolean; answered: boolean; run: Row[]; named: boolean; held: Held }
+/** The rows since the answer as one stretch. Where nothing of them would be drawn (Rogue Scientist said "go on" and the agent has done nothing yet) there is no stretch to name. */
+function endStretch(s: Stretching, live: boolean): void {
+  if (s.run.length && s.named) s.out.push(stretchHolding(s.run, s.held, live)); else s.out.push(...s.run)
+  s.run = []; s.named = false; s.held = nothingHeld()
+}
+const byStretch = keptFold<Row, Stretching, Array<Row | Stretch>>({
+  start: () => ({ out: [], seen: false, answering: false, answered: false, run: [], named: false, held: nothingHeld() }),
+  copy: s => ({ ...s, out: [...s.out], run: [...s.run], held: { ...s.held } }),
+  step: (s, row) => {
+    const out = s.out
     if (!isSteps(row) && row.kind === "user") {
-      if (ofPerson(row)) { flush(false); out.push(row); seen = true; answering = true; answered = false; continue }
-      if (answering && !answered && !goOn(row) && !isResults(row)) {
+      if (ofPerson(row)) { endStretch(s, false); s.out.push(row); s.seen = true; s.answering = true; s.answered = false; return }
+      if (s.answering && !s.answered && !goOn(row) && !isResults(row)) {
         const before = out[out.length - 1]
         if (before && isStretch(before) && before.mid) out[out.length - 1] = stretchOf([...before.rows, row], false, true); else out.push(stretchOf([row], false, true))
-        continue
+        return
       }
-      if (seen && answered && !(answering && isResults(row))) answering = false
+      if (s.seen && s.answered && !(s.answering && isResults(row))) s.answering = false
     }
-    if (!seen || answering) { out.push(row); if (answering && !isSteps(row) && row.kind === "assistant" && lineOf(row)) answered = true } else run.push(row)
-  }
-  flush(true)
-  return out
-}
+    if (!s.seen || s.answering) { out.push(row); if (s.answering && !isSteps(row) && row.kind === "assistant" && lineOf(row)) s.answered = true }
+    else { s.run.push(row); s.named ||= isSteps(row) || !goOn(row); hold(s.held, row) }
+  },
+  end: s => { endStretch(s, true); return s.out },
+})
 
 /** The agent's newest words in what is still going on: they are read whole, as the last thing said always was. */
 export const newestReply = (s: Stretch): Item | undefined => (s.live ? (s.rows.findLast(r => !isSteps(r) && r.kind === "assistant" && !!lineOf(r)) as Item | undefined) : undefined)

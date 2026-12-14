@@ -245,6 +245,7 @@ ROGUESCIENTIST_SIM=1 ROGUESCIENTIST_HOME=/tmp/roguescientist-try ROGUESCIENTIST_
 | File | What it covers |
 |---|---|
 | `tests/core.test.ts` | The transcript reducer and the session engine: turns, queueing, cancel, failures, permissions, the handoff summary, persistence, logs |
+| `tests/kept.test.ts` | What is kept of a conversation between two looks (`src/core/kept.ts`): a reading that goes on where it stopped and starts again when an earlier entry changed, and every kept reading of the panes against the same reading from the start, through 2,080 random changes of a conversation |
 | `tests/regressions.test.ts` | Defects found in live use and in review, each with the test it lacked: queue and cancel races, permissions that outlive a turn, Codex subagent threads, a database that cannot be written, text cut through an emoji |
 | `tests/two-processes.test.ts` | Two Rogue Scientist processes on one home: who runs a turn, what the other one shows and refuses, and what happens when the first one is gone |
 | `tests/boot.test.ts` | Changing a setting in the running program, and which panes a collaboration run uses when it is run again; the minds asked before the first research path, a request for paths waiting for them, and that they are asked once |
@@ -336,6 +337,7 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | File | What it covers |
 |---|---|
 | `tests/compute-state.test.ts` | The list of jobs read from disk only where a record changed: a record replaced, a folder added and removed, a row handed out that the caller may change |
+| `tests/scored-trial.test.ts` | A trial bound to its lead, baseline and measured result, a check of it, and the charts of the jobs: held while nothing they are made from was written, made anew for a check written, for a job that lost its worker, and in turn for an artifact a hand changed |
 | `tests/compute-local.test.ts`, `tests/compute-cli.test.ts` | Jobs on this computer: inputs and outputs, stopping, a worker that is gone, the job's own id, and `roguescientist compute`, with `compute batch` for the experiments of one idea |
 | `tests/job-reason.test.ts` | Why a failed job failed in one line, the refusals before a job starts, and what a failed job is told about the jobs that ended well |
 | `tests/share.test.ts` | The compute a path was allotted: a job outside its share is refused, what is left unused after paths start, and unused compute said once |
@@ -369,6 +371,11 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
   asks for permission, `fail` fails, `slow` and `long` take time, `question`
   asks one, `review` reviews, `implement` reports work done, `delegate` asks
   for a helper.
+- Hand `toMatchObject` a copy of a value the panes keep (`{ ...value }`)
+  when the pattern holds a matcher such as `expect.stringContaining`. Bun
+  writes the matcher into the object it was given, and a value that is kept
+  for the next look (`src/core/kept.ts`) is then a matcher where it was a
+  text, for every test after it.
 
 ## Visual tests
 
@@ -417,6 +424,59 @@ terminal emulator draws glyphs. The program was not driven by hand in Apple
 Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
+
+### The speed of a long run, with a real agent, December 14
+
+A fresh home and a fresh folder holding a small task (a closed tour
+through 120 points, a script that prints its length), in a Ghostty window
+at 200x57, Laboratory mode, Claude Opus as the one that leads, compute held
+to this computer. The window ran the changed code from its first second.
+It ran for 15 minutes and was stopped when what it showed was in hand.
+
+What the run did: the lead wrote a search, then an exact solver, and wrote
+three attempts to the score file (64,426 to 8,388). Rogue Scientist asked
+ten models for a view and started the literature survey. Asked to, the
+lead ran the search again as a job, with three jobs for the baseline and a
+separate job as its check: five jobs and one `research verify`.
+
+What was looked for, and found:
+
+- **Every pane followed the run.** The reply as it was written, the steps
+  of a running turn as rows and folded when it ended, the card of the ten
+  views and the card of the survey counting searches and pages, the tree of
+  sub agents, the jobs in the Compute pane ("5 done"), "5 experiments · 0
+  by the paths · 5 by the lead", the attempts with their stars, 27 ideas
+  going from waiting to answered, and the Spent pane counting.
+- **A check written by a command of the agent reached the Board.** The
+  command wrote the check and what the checker found at 22:24:09 and set
+  the time of the folder of jobs in the same second. What the Board saves
+  of itself for the agent held "Verified score 8387.811 · 120 of 120
+  points accepted" and "checker passed" at 22:24:17.
+- **What was kept through the run is what a cold start reads.** At the
+  end the window was closed and opened again on the same home with
+  `ROGUESCIENTIST_STARTUP=restore`. The conversation pane was the same,
+  line for line, at three places of its scroll: the end, three pages up
+  and its start. The Board differed only in "last written 3m 22s ago".
+- **What the window cost.** Over the whole run, counted every five
+  seconds: 154 million instructions a second at the median, under 242
+  million in nine samples of ten, 483 million at the most, with 128 MB of
+  memory. With nothing going on at the end: 28 to 44 million a second.
+
+What it used of a plan: Opus was sent 3.4 million tokens, 3.1 million of
+them read from the cache, and 4 thousand came back. That is $3.51 at list
+price and nothing paid. The other nine services answered from their free
+amounts.
+
+What this run does not show: a long run. It held 5 jobs and one
+conversation of 73 entries, so the measure on the copy of a
+run of 4,166 jobs, under "The speed of a long run" below, is still the
+only one of the gain.
+
+Two things seen in the run that the change did not cause, both now in
+[known issues](known-issues.md): the card of the views said "answered in
+5s" of a model whose service had refused with a usage limit, and after the
+restart the Sub agents pane no longer said which services were at their
+limit.
 
 ### Where the lines of work have landed, December 11
 
@@ -1641,3 +1701,78 @@ which the run before it was ended. On the Laboratory
 screen of the copied run (573 jobs, 1,141 rows in the score file, 4,056
 events) Rogue Scientist holds about 1 GB of resident memory and 1.1 million objects
 with nothing running. It does not grow, but it is a lot.
+
+## The speed of a long run
+
+Measured on December 14, 2026 on a copy of the largest run there is (Santa
+2026: 4,368 jobs in the home, 4,166 of them of the project, and a
+conversation of 2,884 entries), in the real interface at 200x57 with the
+scripted agent. Two cases of 20 seconds each: the Laboratory at rest once
+the screen is full, and the scripted agent writing one long reply (`slow`).
+The program as it was on `main` and with the change were started in turn,
+three times each, on the same computer.
+
+| What was measured | Before | With the change |
+|---|---|---|
+| At rest: instructions a second | 3,050 to 3,193 million | 148 to 151 million |
+| At rest: share of one core (`ps`) | 24 to 28% | 4.2 to 5.5% |
+| At rest: processor cycles a second | 862 to 907 million | 90 to 104 million |
+| At rest: resident memory | 906 to 1,010 MB | 494 to 512 MB |
+| A reply arriving: instructions a second | 14,670 to 14,793 million | 879 to 892 million |
+| A reply arriving: share of one core | 78 to 79% | 22 to 28% |
+| A reply arriving: processor cycles a second | 3,441 to 3,472 million | 472 to 530 million |
+| A reply arriving: writes to the terminal a second | 31 to 32 | 61 |
+| A reply arriving: resident memory | 1,146 to 1,200 MB | 612 to 647 MB |
+
+That is 21 times fewer instructions at rest and 17 times fewer while a
+reply arrives. The reply also arrives twice as fast. The scripted agent
+writes a word every 40 ms, which is 78 sentences of its reply in 25
+seconds. Before, the screen stood at sentence 39 after 25 seconds in each
+of the three runs: the window kept the program so busy that the agent's
+own clock ran at half its pace. With the change it stood at sentence 76 or
+77.
+
+The share of a core falls less than the work does, and the reason is the
+computer and not the program. macOS runs a process that does little on its
+slower cores, at a lower clock rate, where the same instructions take
+several times as long. So the same window is charged 5% of a core for a
+twentieth of the work. Count instructions to compare two versions, and read
+the share of a core as what the person's computer is asked for.
+
+Where the time went before, from `bun --cpu-prof` on the same copy:
+
+- every pane that lists the jobs asked the disk about every one of the
+  4,368 records at every look, several times a second, and the Board read
+  the check, the score, the checker's result and the last log line of every
+  job of its conversation once a second;
+- at every piece of a reply the conversation was read from its first entry
+  a dozen times over: its turns, its rows, its stretches, what was asked of
+  sub agents, the plan, the brief, the board;
+- the Board and the title bars were drawn again at each of those pieces;
+- the sums of the Spent pane and the rows of the Ideas pane were made from
+  the database once a second with nothing written;
+- a line of plain text was measured character by character to be broken.
+
+What is left, of the time while a reply arrives: about a quarter is the
+terminal library laying out and painting a frame, about a tenth is its
+Markdown taking the reply as it grows, and React's development build makes
+an error object for every element it is handed (see
+[known issues](known-issues.md) for why the production build is not used).
+None of those is Rogue Scientist's own code.
+
+What was not measured: a real agent in a live run, a window of another
+size, and the start of the program, where the two versions were too close
+to tell apart (0.9 to 1.8 seconds to a full screen).
+
+How it was measured, for the next time. Copy the home and the project
+folder of a long run to a scratch place, and keep a copy of its database
+to put back before every start, since a start writes to it. Start
+`bun src/main.tsx` in a pseudo-terminal as `tools/shot.ts` does, with
+`ROGUESCIENTIST_HOME` at the copy, `ROGUESCIENTIST_STARTUP=restore`,
+`ROGUESCIENTIST_PROVIDERS=sim` and `ROGUESCIENTIST_DISCOVERY=off`. For a
+reply, set the provider of the lead's row to `sim` in the copied database
+and type `slow task please`. Read `proc_pid_rusage(pid, RUSAGE_INFO_V4)`
+at the start and the end of the 20 seconds for `ri_instructions` and
+`ri_cycles`. Put the program as it was in a second folder
+(`git archive HEAD`) and start the two in turn: two system processes held
+two cores throughout these runs, and only runs taken side by side compare.

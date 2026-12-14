@@ -10,11 +10,11 @@ import { failureReason } from "./reason"
 import { HF_INPUT_BYTES, hfCredits, hfHardware, hfQuote } from "./hf"
 import { providers } from "./providers"
 import { KAGGLE_INPUT_BYTES } from "./kaggle"
-import { atomically, childPath, entries, failure, forgetSeen, readState, requestStop, seenState, spawnWorker, stateId, workerAlive, writeState } from "./state"
+import { atomically, childPath, failure, readState, records, requestStop, spawnWorker, stateId, workerAlive, writeState } from "./state"
 import type { HfApproval, ComputeArtifact, ComputeJob, ComputeRequest, ComputeResource, ComputeRuntime } from "./types"
 
 const newId = (kind: string) => `${kind}-${randomUUID().replaceAll("-", "").slice(0, 16)}`
-const activeJob = (job: ComputeJob) => job.status === "queued" || job.status === "running"
+export const activeJob = (job: ComputeJob) => job.status === "queued" || job.status === "running"
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
 /**
  * A submission that names itself (--operation-id) is one job, however often it is sent. An agent that did not get
@@ -42,7 +42,14 @@ function operationFor(root: string, spec: ComputeRequest, flavor?: string, image
   return { id, digest, key: spec.operationId, project }
 }
 const liveLease = (runtime: ComputeRuntime) => !["released", "failed"].includes(runtime.status)
-const changedNewest = <T extends { createdAt: number }>(rows: T[]) => rows.sort((a, b) => b.createdAt - a.createdAt)
+/**
+ * A job nothing writes any more: it has ended, and it is not one that can be taken up again. A job that waits or
+ * runs is written by its worker, and one that was lost or can be recovered gets a new worker when it is recovered
+ * or stopped (recover, stop): those are the only records of jobs that change.
+ */
+export const settledJob = (job: ComputeJob) => !activeJob(job) && job.status !== "disconnected" && !job.recoverable
+/** The records of a folder, the newest first, put in that order once for each time one of them changed: three panes list thousands of jobs every second. */
+const newestFirst = new Map<string, { version: number; rows: Array<[string, { createdAt: number }]> }>()
 
 export function expiration(minutes: number): number {
   if (!Number.isFinite(minutes) || minutes <= 0 || !Number.isSafeInteger(Math.ceil(minutes * 60_000) + Date.now())) {
@@ -152,28 +159,39 @@ export class ComputeService {
   }
 
   /**
-   * Every record of a kind, each read from disk only when its file changed since the last list (seenState): the panes
-   * list the jobs every second, and a long run holds hundreds. Each row handed out is a copy of its own.
+   * Every record of a kind, as it stands on disk (records in state.ts): the panes list the jobs every second, a long
+   * run holds thousands, and only a record that can still be written is asked about at every look. `settled` says
+   * which records nothing writes any more. Each row handed out is a copy of its own.
    */
-  private listed<T extends { createdAt: number }>(kind: "jobs" | "runtimes", standing: (id: string, stored: T) => T, wanted: (stored: T) => boolean = () => true): T[] {
-    const folder = join(this.root, kind), still = new Set<string>(), rows: T[] = []
-    for (const id of entries(folder)) {
-      const file = join(this.directory(kind, id), "record.json"), stored = seenState<T>(file)
-      if (!stored) continue
-      still.add(file)
-      if (wanted(stored)) rows.push({ ...standing(id, stored) })
-    }
-    forgetSeen(folder, still)
-    return changedNewest(rows)
+  private listed<T extends { createdAt: number }>(kind: "jobs" | "runtimes", settled: (stored: T) => boolean, standing: (id: string, stored: T) => T, wanted: (stored: T) => boolean = () => true): T[] {
+    const folder = join(this.root, kind), now = records<T>(folder, settled)
+    let held = newestFirst.get(folder)
+    if (!held || held.version !== now.version) newestFirst.set(folder, (held = { version: now.version, rows: [...now.rows].sort((a, b) => b[1].createdAt - a[1].createdAt) }))
+    const rows: T[] = []
+    for (const [id, stored] of held.rows as Array<[string, T]>) if (wanted(stored)) rows.push({ ...standing(id, stored) })
+    return rows
   }
 
   listJobs(project?: string): ComputeJob[] {
     const cwd = project ? realpathSync(project) : undefined
-    return this.listed<ComputeJob>("jobs", (id, stored) => this.jobAsItStands(id, stored), job => !cwd || job.project === cwd)
+    return this.listed<ComputeJob>("jobs", settledJob, (id, stored) => this.jobAsItStands(id, stored), job => !cwd || job.project === cwd)
+  }
+  /** Goes up whenever a record of a job was written, came or went: what is made from the jobs is made again only then. A worker that was lost writes nothing, so what a job that runs is said to be is not in it. */
+  jobsVersion(): number { return records<ComputeJob>(join(this.root, "jobs"), settledJob).version }
+  /**
+   * The mark of a list of the jobs: the records (jobsVersion) and, of the jobs whose record says they are queued or
+   * running, which have a worker, since one that lost it is listed as disconnected with nothing written
+   * (jobAsItStands). Two lists made under the same mark say the same of every job.
+   */
+  listMark(): string {
+    const now = records<ComputeJob>(join(this.root, "jobs"), settledJob)
+    let working = ""
+    for (const id of now.open) { const stored = now.rows.get(id); if (stored && activeJob(stored) && this.alive("jobs", id)) working += id + "," }
+    return now.version + ":" + working
   }
 
   listRuntimes(): ComputeRuntime[] {
-    return this.listed<ComputeRuntime>("runtimes", (id, stored) => this.runtimeAsItStands(id, stored))
+    return this.listed<ComputeRuntime>("runtimes", runtime => !liveLease(runtime), (id, stored) => this.runtimeAsItStands(id, stored))
   }
 
   /** Called by the user confirmation in Laboratory. The agent CLI only uses already approved leases. */

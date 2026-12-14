@@ -3,14 +3,16 @@
  * of the middle column of a Laboratory conversation. The sums are made in board/spent.ts and the rows in kit/spent.ts; this
  * draws them.
  *
- * It counts while the run goes on: the sums are read again every second, which is a few rows of the record once
- * the first look has read them all, and the jobs every third second.
+ * It counts while the run goes on: every second it asks whether anything was written (the mark of the database,
+ * the number of the records of the jobs), and the sums are made again only then, or while a job or an agent is at
+ * work. With nothing at work only the time worked moves, and that is counted on without a look at the record.
  */
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { ComputeJob, ComputeResource } from "../compute/types"
+import { activeJob } from "../compute/service"
 import { goneOf, kept } from "../board/keep"
 import { spentOf, type SpentNow } from "../board/spent"
-import { useActive, useApp, useTheme } from "./context"
+import { useActive, useApp, useStoreStamp, useTheme } from "./context"
 import { Section } from "./section"
 import { spentView, type SpentTone } from "./kit/spent"
 import { fit, span } from "./kit/layout"
@@ -28,6 +30,8 @@ export function spentOfConversation(app: ReturnType<typeof useApp>, sessionId: s
     return spentOf(store, sessionId, { jobs, resources, since: kept.get(sessionId)?.since, gone: goneOf(store), nameOf: provider => agentMark(app.lab.providers.get(provider)?.name ?? provider).short })
   } catch { return undefined }
 }
+/** The time since a run began, less what the computer slept and Rogue Scientist was closed: as spentOf counts it. */
+const workedSince = (app: ReturnType<typeof useApp>, since: number, now = Date.now()) => { try { return Math.max(0, now - since - goneOf(app.lab.store)(since, now)) } catch { return Math.max(0, now - since) } }
 /** What the edge of the pane says. */
 export const spentHead = (s: SpentNow | undefined) => (s ? `${span(s.worked)} worked · ${s.agents.working + s.compute.running > 0 ? "counting" : "nothing at work"}` : "")
 
@@ -45,9 +49,21 @@ export function SpentPane({ sessionId, width, height, boxed }: {
   const [open, setOpen] = useState(false)
   const cwd = app.lab.session(sessionId)?.record.cwd
   const jobsAt = Math.floor(tick / JOBS_EVERY)
-  const jobs = useMemo(() => { try { return cwd && app.compute ? app.compute.listJobs(cwd) : [] } catch { return [] } }, [cwd, jobsAt])
-  const resources = useMemo(() => { try { return app.compute?.lastDiscovered(24 * 3_600_000) } catch { return undefined } }, [jobsAt])
-  const now = useMemo(() => spentOfConversation(app, sessionId, jobs, resources), [sessionId, jobs, resources, tick])
+  // The looks are made as often as before, and what they find is read again only when it changed: the jobs when a
+  // record of one was written (and while one runs: a worker that was lost writes nothing), the machines when what
+  // was found of them is another answer, the sums when the database was written or something is at work. In a run
+  // of 229 conversations and 4,368 jobs every look read all of them, once a second, with nothing going on.
+  const jobsMark = useMemo(() => { try { return cwd && app.compute ? app.compute.jobsVersion() : 0 } catch { return -1 - jobsAt } }, [cwd, jobsAt])
+  const runs = useRef(false)
+  const jobs = useMemo(() => { try { return cwd && app.compute ? app.compute.listJobs(cwd) : [] } catch { return [] } }, [cwd, jobsMark, runs.current ? jobsAt : 0])
+  runs.current = jobs.some(activeJob)
+  const found = useMemo(() => { try { return app.compute?.lastDiscovered(24 * 3_600_000) } catch { return undefined } }, [jobsAt])
+  const resources = useMemo(() => found, [JSON.stringify(found)])
+  const written = useStoreStamp(tick), counts = useRef(true)
+  const read = useMemo(() => spentOfConversation(app, sessionId, jobs, resources), [sessionId, jobs, resources, written, kept.get(sessionId)?.since, counts.current ? tick : 0])
+  counts.current = !read || read.agents.working + read.compute.running > 0
+  // the time since the run began counts on while nothing works: it is the one figure that the clock alone moves
+  const now = useMemo(() => (read && !counts.current ? { ...read, worked: workedSince(app, read.since) } : read), [read, tick])
   const rows = Math.max(1, height - (boxed ? 2 : 1))
   const view = useMemo(() => spentView(now, inner, rows, { open, colorOf: name => PLACE[name] ?? agentMark(name).color }), [now, inner, rows, open])
   const tone: Record<SpentTone, string> = { bright: c.text, text: c.text, muted: c.muted, faint: c.faint, line: c.border }

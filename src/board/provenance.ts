@@ -463,6 +463,13 @@ function lastCode(cwd: string): CodeSaved | undefined {
 }
 
 /**
+ * How the ledger of a directory stands, as a word that is the same for as long as nothing was added to it: what is
+ * made from the ledger for every row of a list (who wrote each attempt) is made again only when this changes.
+ */
+export function ledgerStands(cwd: string): string {
+  try { const l = ledgerAt(join(resultsDir(cwd), LEDGER_FILE)); return `${l.size}:${l.mtime}` } catch { return "" }
+}
+/**
  * Where a row came from. `row` is the row of the file as it is now (a number), or a row as read (ScoreRow), which is
  * then found by what it says when its number no longer leads to it. Undefined when the ledger does not know the row.
  */

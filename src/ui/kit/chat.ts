@@ -7,7 +7,8 @@
  * A card is drawn from what is stored: the conversations Rogue Scientist started and the project's record of prior
  * work. Nothing is asked for.
  */
-import type { SessionRecord } from "../../core/types"
+import type { Item, SessionRecord } from "../../core/types"
+import { keptSome } from "../../core/kept"
 import type { PriorRow } from "../../prior/store"
 
 /** How a paragraph can begin and still be plain words: not a heading, a list, a table, a quotation, code or a card. */
@@ -59,12 +60,22 @@ export function bar(frac: number, cells = 10): { gone: string; left: string } {
 /** The hour and minute of an entry, whatever its day: the rule between two days says the day. Nothing for a time never recorded. */
 export const hourOf = (ts: number) => { if (!(ts > 1e12)) return ""; const d = new Date(ts); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` }
 /** The day of an entry as a rule between two days says it: "12 Dec". */
-export const dayOf = (ts: number) => new Date(ts).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
+export const dayOf = (ts: number) => {
+  // the words of a day are made once for the day: every rule between two days asked for them at every drawing
+  const d = new Date(ts), key = d.getFullYear() * 512 + d.getMonth() * 32 + d.getDate()
+  let said = daysSaid.get(key)
+  if (said === undefined) daysSaid.set(key, (said = d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })))
+  return said
+}
+const daysSaid = new Map<number, string>()
 export const sameDay = (a: number, b: number) => { const x = new Date(a), y = new Date(b); return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate() }
 
 /** The note Rogue Scientist leaves when it asks other models for a view before the first paths, and when it starts the survey. */
 export const isViewsNote = (text: string) => /^Before the first research paths, Rogue Scientist asked /.test(text)
 export const isSurveyNote = (text: string) => /^Before the first research paths, Rogue Scientist started a literature survey/.test(text)
+/** Whether a conversation holds such a note, asked of the entries from the one that changed last on (keptSome). */
+export const hasViewsNote: (items: readonly Item[]) => boolean = keptSome((i: Item) => i.kind === "notice" && isViewsNote(i.text))
+export const hasSurveyNote: (items: readonly Item[]) => boolean = keptSome((i: Item) => i.kind === "notice" && isSurveyNote(i.text))
 
 export interface ViewRow { key: string; /** The agent, as the person knows it. */ agent: string; /** The model, where one was named. */ model?: string; state: "thinking" | "answered" | "failed"; ms: number }
 /** How near the note the conversations of the views began: they are started together with it. */

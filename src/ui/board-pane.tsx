@@ -25,10 +25,10 @@ import { directionsFor } from "../collab/directions"
 import { breadthOf } from "./kit/breadth"
 import { asksCompute } from "../board/order"
 import { rowHash } from "../board/row-identity"
-import { provenanceLine, provenanceOf } from "../board/provenance"
+import { ledgerStands, provenanceLine, provenanceOf } from "../board/provenance"
 import type { Theme } from "./theme"
 import type { Item } from "../core/types"
-import { chordLabel, plain, useActive, useApp, useKeys, useTheme, useTopic } from "./context"
+import { chordLabel, plain, useActive, useApp, useKeys, useTheme, useTopicAtMost } from "./context"
 import { BOLD, clamp, clock, fitParts } from "./primitives"
 import type { Board, Panel } from "./kit/blocks"
 import { boardTotals, briefNext, briefShare, latestBoard, latestBrief, metricsNotes, metricsView, metricsWarnings, panelTitle, plotView, precise, runsView, scoreView, scoreCount, sourcesOf, squaresView, cornersOf, straight, wholeSources, waitingOf, written, SCORE_FILE, boardShown, scoreFileFault, wideSources, heatmapView, imagesView, pictureSources, spreadSources, preciseAll, panelData, barsView, type Attempt, type BarsView, type HeatView, type BriefShown, type PlotAsk } from "./kit/board"
@@ -513,7 +513,8 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
   const app = useApp()
   const c = useTheme()
   const active = useActive()
-  useTopic(`session:${sessionId}`)
+  // nothing here shows the words of a reply as they arrive: what a reply changes on the Board is read a few times a second
+  useTopicAtMost(`session:${sessionId}`)
   const s = app.lab.session(sessionId)
   useEffect(() => { if (s) void app.lab.ensureHistory(s) }, [sessionId])
   const items: Item[] = useMemo(() => (s ? (s.history.length ? [...s.history, ...s.items] : s.items) : []), [s?.history, s?.items])
@@ -583,8 +584,20 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
   // The number the experiment is about leads the board, with what was tried for it listed under its chart: how the
   // work stands is read before anything else. Not in a short pane, where every row is the chart's.
   const lead = height >= SHORT_PANE ? board?.panels.find((p): p is Extract<Panel, { type: "score" }> => p.type === "score" && p.source === SCORE_FILE) : undefined
-  const tried = lead ? attemptsOf(panelData(lead, dataOf(SCORE_FILE)), lead) : undefined
-  const order = tried ? foldRepeats([...tried.list].reverse(), tried.goal) : []
+  // The attempts and what is said of each are made again only when what they are made from has changed: the score
+  // file as read, the conversation, the ledger. The Board is drawn again once a second and at every part of a reply
+  // that arrives, and making them at each drawing was most of what the Board did (1,288 attempts, 2026-12-14).
+  const scoreData = dataOf(SCORE_FILE)
+  const tried = useMemo(() => (lead ? attemptsOf(panelData(lead, scoreData), lead) : undefined), [lead, scoreData])
+  const order = useMemo(() => (tried ? foldRepeats([...tried.list].reverse(), tried.goal) : []), [tried])
+  const turns = useMemo(() => attemptTurns(items, tried?.list ?? []), [items, tried])
+  // who wrote each attempt, as far as Rogue Scientist saw it written: the agents working in the directory when the row appeared
+  const ledger = cwd && tried ? ledgerStands(cwd) : ""
+  const writers = useMemo(() => {
+    const by = new Map<number, string>()
+    if (cwd && tried) for (const a of tried.list) { const who = writerOf(provenanceOf(cwd, a.n)?.by ?? [], a.path); if (who) by.set(a.n, who) }
+    return by
+  }, [cwd, tried, ledger])
   const leadRows = clamp(Math.floor((height - 3) * 0.3), 6, 14)
   const most = list.all ? Infinity : attemptsShown(height - 3, leadRows)
   // how much of the brief is shown, and what a press on it shows next (briefNext): beside a list of attempts it
@@ -766,9 +779,6 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
   // beside a list of attempts, where the best came from is said in its row of the list once that is opened
   const bestFrom = origin ? provenanceLine(origin, { at: true, now, here: sessionId, codeFirst: true }) : ""
   const from = origin && !beside ? `★ Best: ${bestFrom}` : ""
-  // who wrote each attempt, as far as Rogue Scientist saw it written: the agents working in the directory when the row appeared
-  const writers = new Map<number, string>()
-  if (cwd && tried) for (const a of tried.list) { const by = writerOf(provenanceOf(cwd, a.n)?.by ?? [], a.path); if (by) writers.set(a.n, by) }
   // the goal the person set (/goal), beside the best: how far the work is from what was asked
   const aim = kept.get(sessionId)
   const goalSays = aim?.target ? `goal ${targetText(aim.target, tried?.goal)}` : aim?.objective ? "a goal is set" : undefined
@@ -815,7 +825,7 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
     {briefCard ? <box flexShrink={0} maxHeight={list.brief === "whole" ? height : briefHas} overflow="hidden">{briefCard}</box> : null}
     <scrollbox ref={scroll} focused={active} flexGrow={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
       {lead && tried ? <PanelView panel={lead} data={data(lead.source)} width={width} plotHeight={leadRows} now={now} ask={ask} stands={standing(tried, goalSays)} onAttempt={showAttempt} /> : null}
-      {lead && tried ? <AttemptsCard attempts={tried} order={order} most={most} all={list.all} turns={attemptTurns(items, tried.list)} outcomes={turnOutcomes} width={width} selected={active ? list.at : undefined} open={list.open}
+      {lead && tried ? <AttemptsCard attempts={tried} order={order} most={most} all={list.all} turns={turns} outcomes={turnOutcomes} width={width} selected={active ? list.at : undefined} open={list.open}
         running={nowSays} breadth={breadth} bestFrom={bestFrom || undefined} writers={writers} active={active} onPress={openAttempt} onAll={() => setList(l => ({ ...l, all: !l.all }))} /> : null}
       {compute?.classification && <ClassificationCard result={compute.classification} width={width} />}
       {/* every picture of a layout in one card: what an experiment changed, and the layouts the board names */}

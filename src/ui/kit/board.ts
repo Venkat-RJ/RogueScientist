@@ -9,6 +9,7 @@
  * said in words.
  */
 import type { Item } from "../../core/types"
+import { keptFor, keptLast } from "../../core/kept"
 import { EXTREMES, SCORE_FILE, newStats, pickPictures, tally, type Cell, type ColumnStats, type Disproved, type Extreme, type PictureFile, type Row, type Run, type SourceData, type Table } from "../../board/feed"
 import { rowHash } from "../../board/row-identity"
 import { IMAGES_SHOWN, splitBlocks, type Board, type Brief, type Panel, type Where } from "./blocks"
@@ -362,6 +363,28 @@ export function clock(ms: number, span: number): string {
 /** Said under a chart of a file whose earlier rows are no longer held. */
 const EARLIER_NOT_SHOWN = "the earlier part of a long file is not shown"
 export function plotView(panel: Extract<Panel, { type: "plot" }>, data: SourceData, ask: PlotAsk = {}): PlotView {
+  return viewOf(plotViews, panel, data, ask, () => plotOf(panel, data, ask))
+}
+/**
+ * What a panel shows of a source, for as long as both stand and it is asked for the same way. A reading of a file is
+ * a new object when the file changed (feed.ts) and a panel a new one when the board did, so what is kept is never of
+ * an older file. A Board is measured and then drawn from the same view, and drawn again at each thing that happens
+ * in its conversation: each of those worked the chart out again, over every row of a long run. Whoever is given a
+ * view only reads it.
+ */
+function viewOf<P extends Panel, V>(kept: WeakMap<SourceData, WeakMap<P, Map<string, V>>>, panel: P, data: SourceData, ask: PlotAsk, make: () => V): V {
+  let ofData = kept.get(data)
+  if (!ofData) kept.set(data, (ofData = new WeakMap()))
+  let ofPanel = ofData.get(panel)
+  if (!ofPanel) ofData.set(panel, (ofPanel = new Map()))
+  const how = `${ask.smooth ?? ""}|${ask.log ?? ""}|${ask.zoom ?? ""}|${ask.hold ?? ""}`
+  let view = ofPanel.get(how)
+  if (view === undefined) ofPanel.set(how, (view = make()))
+  return view
+}
+const plotViews = new WeakMap<SourceData, WeakMap<Extract<Panel, { type: "plot" }>, Map<string, PlotView>>>()
+const scoreViews = new WeakMap<SourceData, WeakMap<Extract<Panel, { type: "score" }>, Map<string, ScoreView>>>()
+function plotOf(panel: Extract<Panel, { type: "plot" }>, data: SourceData, ask: PlotAsk = {}): PlotView {
   const notes: string[] = []
   const wantXLog = panel.xscale === "log" && !!panel.x
   // a best value so far is of the order the attempts were made in, and is not put in the order of sizes
@@ -941,6 +964,17 @@ export interface ScoreCount {
  * next best is found, and the panel, the judge and the memory of the directory name the same row.
  */
 export function scoreCount(panel: Extract<Panel, { type: "score" }>, data: SourceData): ScoreCount {
+  // counted once for a source as it was read and a panel: the Board asks for it several times each time it is drawn,
+  // and a source is a new one whenever its files were read anew (Feed.look). What is handed out is for reading only.
+  let counted = countCache.get(data)?.get(panel)
+  if (counted) return counted
+  counted = countScore(panel, data)
+  if (!countCache.has(data)) countCache.set(data, new WeakMap())
+  countCache.get(data)!.set(panel, counted)
+  return counted
+}
+const countCache = new WeakMap<SourceData, WeakMap<Panel, ScoreCount>>()
+function countScore(panel: Extract<Panel, { type: "score" }>, data: SourceData): ScoreCount {
   const disproved = data.disproved ?? [], lower = panel.goal === "min", better = (a: number, b: number) => beats(a, b, panel.goal)
   let best: ScoreBest | undefined, tried = 0, failed = 0, unscored = 0, unsure = false
   const outs: ScoreCount["outs"] = []
@@ -1132,6 +1166,9 @@ export function attemptsOf(panel: Extract<Panel, { type: "score" }>, data: Sourc
  * rows no longer held included, so that the panel and the judge name the same best row.
  */
 export function scoreView(panel: Extract<Panel, { type: "score" }>, data: SourceData, ask: PlotAsk = {}): ScoreView {
+  return viewOf(scoreViews, panel, data, ask, () => scoreOf(panel, data, ask))
+}
+function scoreOf(panel: Extract<Panel, { type: "score" }>, data: SourceData, ask: PlotAsk = {}): ScoreView {
   const base = panel.baseline, lower = panel.goal === "min"
   const count = scoreCount(panel, data), { reads, tried, failed, unscored } = count, best = count.best?.score
   // the chart is of the attempts that count: one taken back, or disproved, is not drawn among them, and the best line
@@ -1139,7 +1176,7 @@ export function scoreView(panel: Extract<Panel, { type: "score" }>, data: Source
   // along the bottom the attempts stand in their order, each by the number the list of attempts names it by, and not
   // by the time it was written: a person looks from a dot to its row in the list, and an hour in which nothing was
   // tried is not a stretch of the chart
-  const plot = plotView({ type: "plot", title: panel.title, source: panel.source, y: [panel.column], best: panel.goal }, onlyCounted(data, panel.column, panel.goal), { log: ask.log, zoom: ask.zoom, hold: base })
+  const plot = plotOf({ type: "plot", title: panel.title, source: panel.source, y: [panel.column], best: panel.goal }, onlyCounted(data, panel.column, panel.goal), { log: ask.log, zoom: ask.zoom, hold: base })
   if (plot.x === "row") plot.x = "attempt"
   // of a long score file every row with a score is held where there is room for them: the chart is then of the whole
   // run, and nothing of it is "not shown"
@@ -1435,6 +1472,13 @@ export { SCORE_FILE }
 const lastOf = (data: SourceData, column: string): Cell | undefined => { for (let k = data.runs.length - 1; k >= 0; k--) { const t = data.runs[k]!.table, v = t.lasts ? t.lasts.get(column) : latest(t, column); if (v !== undefined) return v } return undefined }
 /** The panel the score file asks for by what its rows say: which way is better, the baseline, and a name. Undefined while that cannot be told. */
 export function scorePanel(data: SourceData): Extract<Panel, { type: "score" }> | undefined {
+  // the same panel for a source as it was read, so that what is kept by the panel (panelData, scoreCount) stands
+  // from one drawing of the Board to the next
+  if (!autoPanels.has(data)) autoPanels.set(data, panelOfScore(data))
+  return autoPanels.get(data)
+}
+const autoPanels = new WeakMap<SourceData, Extract<Panel, { type: "score" }> | undefined>()
+function panelOfScore(data: SourceData): Extract<Panel, { type: "score" }> | undefined {
   if (!data.runs.some(r => r.table.rows.length)) return undefined
   const goal = lastOf(data, "goal"), baseline = lastOf(data, "baseline")
   if (goal !== "min" && goal !== "max") return undefined
@@ -1545,13 +1589,36 @@ export function briefBeside(board: { y: number; h: number } | undefined, body: n
 export const briefNext = (now: BriefShown, cut: boolean, fold: boolean): BriefShown =>
   now === "shut" ? "part" : now === "part" && cut ? "whole" : fold ? "shut" : "part"
 
+/**
+ * The last brief and the last board an answer hands over, read once for the answer as it stands (keptFor): the
+ * Board looks for them each time the conversation changes, which is at every part of a reply that arrives, and an
+ * answer that has arrived is the same one from then on. So is what was read from it: the same brief and the same
+ * board, by identity, for as long as the answer stands.
+ */
+const handedOver = keptFor((answer: Extract<Item, { kind: "assistant" }>): { brief?: Brief; board?: Board } => {
+  const has = (word: string) => answer.text.includes(word)
+  if (!has("```roguescientist") || (!has('"brief"') && !has('"board"'))) return {}
+  let brief: Brief | undefined, board: Board | undefined
+  for (const p of splitBlocks(answer.text)) { if (p.kind !== "block") continue; if (p.block.type === "brief") brief = p.block; else if (p.block.type === "board") board = p.block }
+  return { ...(brief ? { brief } : {}), ...(board ? { board } : {}) }
+})
+
+type Answer = Extract<Item, { kind: "assistant" }>
+const briefOf = keptFor((answer: Answer) => { const brief = handedOver(answer).brief; return brief ? { itemId: answer.id, ts: answer.ts, brief } : undefined })
+const boardOf = keptFor((answer: Answer) => { const board = handedOver(answer).board; return board ? { itemId: answer.id, board } : undefined })
+const lastBrief = keptLast((it: Item) => (it.kind === "assistant" && !it.streaming ? briefOf(it) : undefined))
+const lastBoard = keptLast((it: Item) => (it.kind === "assistant" && !it.streaming ? boardOf(it) : undefined))
+
 /** The brief of a conversation: the last one its agent handed over in a reply that has finished arriving. */
 export function latestBrief(items: readonly Item[], from = 0): { itemId: string; ts: number; brief: Brief } | undefined {
+  // of a whole conversation the last one is kept up to the entry that changed last (keptLast): one handed over long
+  // ago was looked for through every reply since, at each drawing. For reading only.
+  if (from === 0) return lastBrief(items)
   for (let i = items.length - 1; i >= from; i--) {
     const it = items[i]!
-    if (it.kind !== "assistant" || it.streaming || !it.text.includes("```roguescientist") || !it.text.includes('"brief"')) continue
-    const briefs = splitBlocks(it.text).flatMap(p => (p.kind === "block" && p.block.type === "brief" ? [p.block] : []))
-    if (briefs.length) return { itemId: it.id, ts: it.ts, brief: briefs[briefs.length - 1]! }
+    if (it.kind !== "assistant" || it.streaming) continue
+    const brief = handedOver(it).brief
+    if (brief) return { itemId: it.id, ts: it.ts, brief }
   }
   return undefined
 }
@@ -1562,11 +1629,12 @@ export function latestBrief(items: readonly Item[], from = 0): { itemId: string;
  * index on.
  */
 export function latestBoard(items: readonly Item[], from = 0): { itemId: string; board: Board } | undefined {
+  if (from === 0) return lastBoard(items)
   for (let i = items.length - 1; i >= from; i--) {
     const it = items[i]!
-    if (it.kind !== "assistant" || it.streaming || !it.text.includes("```roguescientist") || !it.text.includes('"board"')) continue
-    const boards = splitBlocks(it.text).flatMap(p => (p.kind === "block" && p.block.type === "board" ? [p.block] : []))
-    if (boards.length) return { itemId: it.id, board: boards[boards.length - 1]! }
+    if (it.kind !== "assistant" || it.streaming) continue
+    const board = handedOver(it).board
+    if (board) return { itemId: it.id, board }
   }
   return undefined
 }
