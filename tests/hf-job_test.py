@@ -29,7 +29,9 @@ class OfflineHub:
         return NS(id="test-remote")
 
     def inspect_job(self, **kwargs):
-        return NS(status=NS(stage=self.states.pop(0), message=None), durations=NS(running_secs=7))
+        state = self.states.pop(0)
+        stage, message = state if isinstance(state, tuple) else (state, None)
+        return NS(status=NS(stage=stage, message=message), durations=NS(running_secs=7))
 
     def cancel_job(self, **kwargs):
         self.cancelled.append(kwargs)
@@ -62,6 +64,14 @@ class JobLifecycle(unittest.TestCase):
         self.assertGreater(self.api.submissions[0]["timeout"], 0)
         self.assertLessEqual(self.api.submissions[0]["timeout"], 120)
         self.assertEqual(self.api.submissions[0]["attempts"], 1)
+
+    def test_a_job_that_waits_says_why_once(self):
+        waits = ("SCHEDULING", "Waiting for requested hardware to become available")
+        self.api.states = [waits, waits, "COMPLETED"]
+        worker.execute(self.api, self.root, False, pause=lambda seconds: None)
+        log = (self.root / "log").read_text()
+        self.assertEqual(log.count("Hugging Face status: SCHEDULING (Waiting for requested hardware to become available)"), 1)
+        self.assertIn("Hugging Face status: COMPLETED\n", log)
 
     def test_approval_and_uncertain_dispatch(self):
         for field, value in [("microUsdPerMinute",100), ("namespace","different")]:
@@ -200,6 +210,7 @@ class FilesInAndOut(JobLifecycle):
     def test_output_and_recovery_do_not_resubmit(self): pass
     def test_approval_and_uncertain_dispatch(self): pass
     def test_cancel_only_after_remote_confirmation(self): pass
+    def test_a_job_that_waits_says_why_once(self): pass
 
 
 class Credit(unittest.TestCase):

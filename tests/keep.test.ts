@@ -7,7 +7,7 @@ import { parseGoal, reached, targetText, goalArg } from "../src/board/keep"
 import { chooseMachine } from "../src/compute/choose"
 import { agentMark } from "../src/ui/kit/marks"
 import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince } from "../src/compute/now"
-import { cutBy, KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalStands, gainSaid, madeHere, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
+import { atWord, cutBy, KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalStands, gainSaid, madeHere, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
 import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
 import { FEED_LIMITS } from "../src/board/feed"
 import { SCORE_FILE } from "../src/ui/kit/board"
@@ -741,5 +741,17 @@ describe("a goal taken up again after Rogue Scientist was closed", () => {
   })
   test("a score that differs only in its last digits is no gain", () => {
     expect(realGain(22.08151351088039, 22.08151351088036, "min")).toBe(false); expect(realGain(22.2, 22.1, "min")).toBe(true); expect(realGain(0.8, 0.9, "max")).toBe(true)
+  })
+})
+
+describe("what the agent needs, on the card that waits for the person", () => {
+  test("is cut after a whole word and marked as cut", () => {
+    const need = "tell me whether to retry on an h200 later, or to use a machine that is free now (a Hugging Face A100 at $2.50 an hour, or Kaggle's free GPUs). Switching would mean not every run is on the h200 you asked for"
+    const cut = atWord(need)
+    expect(cut.length).toBeLessThanOrEqual(161)
+    expect(cut.endsWith("…")).toBe(true)
+    expect(need.startsWith(cut.slice(0, -1))).toBe(true)
+    expect(need[cut.length - 1]).toBe(" ")
+    expect(atWord("send the file")).toBe("send the file")
   })
 })
