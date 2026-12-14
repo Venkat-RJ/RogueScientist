@@ -205,9 +205,18 @@ export function ComputePane({ cwd, width, height, boxed }: { cwd: string; width:
   const listed = useRef("")
   useEffect(() => {
     if (!compute) return
+    // where no record of a job was written since the last look and none was running then, the list is the one held
+    let seen: { mark: number; runs: boolean } | undefined
     const look = () => {
       let now: ComputeJob[]
-      try { now = compute.listJobs(cwd) } catch (error) { setListError(errorText(error)); return }
+      try {
+        // with no mark to go by, the list is read as it always was
+        let mark: number | undefined
+        try { mark = compute.jobsVersion() } catch { mark = undefined }
+        if (mark !== undefined && seen && seen.mark === mark && !seen.runs) { setListError(undefined); return }
+        now = compute.listJobs(cwd)
+        seen = mark === undefined ? undefined : { mark, runs: now.some(activeJob) }
+      } catch (error) { seen = undefined; setListError(errorText(error)); return }
       setListError(undefined)
       const key = now.map(job => `${job.id}:${job.status}:${job.endedAt ?? ""}`).join("|")
       if (key !== listed.current || now.some(activeJob)) { listed.current = key; setJobs(now) }

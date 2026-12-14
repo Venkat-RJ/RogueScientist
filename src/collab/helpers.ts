@@ -21,7 +21,8 @@
  */
 import type { Lab, LiveSession } from "../core/lab"
 import { titleFrom } from "../core/lab"
-import { EFFORTS, uid, type Effort, type PermissionRequest, type Provider } from "../core/types"
+import { EFFORTS, uid, type Effort, type Item, type PermissionRequest, type Provider } from "../core/types"
+import { keptFor } from "../core/kept"
 import { distinct, span } from "../ui/kit/layout"
 import { KEEP_OPENING, KEEP_TOGETHER, kept } from "../board/keep"
 import { KNOWN_OF_A_PATH } from "./drawbacks"
@@ -1072,6 +1073,14 @@ export interface ReportRow { name: string; agent: string; status: "finished" | "
  * sent, so a conversation opened again later shows what one in progress shows. Undefined for any other message.
  */
 export function parseReport(text: string): { rows: ReportRow[]; extra: string[] } | undefined {
+  return readReport(text)
+}
+/**
+ * The results a message carried back, read once for the message as it stands (keptFor): the conversation asks of
+ * every message whether it is one, each time it is drawn. For reading only.
+ */
+export const reportOf = keptFor((message: Extract<Item, { kind: "user" }>) => readReport(message.text))
+function readReport(text: string): { rows: ReportRow[]; extra: string[] } | undefined {
   if (!REPORT_OPENING.test(text)) return undefined
   const heads = [...text.matchAll(/^## (.+?) \(([^)\n]*)\): (finished|stopped|failed)([^\n]*)\nTask: ([^\n]*)/gm)]
   if (!heads.length) return undefined

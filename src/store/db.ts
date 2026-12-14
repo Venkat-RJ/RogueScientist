@@ -310,6 +310,16 @@ export class Store {
   setSessionSpace(id: string, space: Space) {
     this.write(() => this.db.query("UPDATE sessions SET space=? WHERE id=?").run(space === "laboratory" ? "laboratory" : null, id))
   }
+  /**
+   * A mark that is another one whenever anything was written to the database, by this program (total_changes) or by
+   * another one (data_version: the commands agents run write from their own processes). What a pane reads from the
+   * database once a second is read again only when the mark has moved. Asked for `others`, it stands through what
+   * this program writes itself: for what this program holds in memory and only another one can have changed.
+   */
+  stamp(of: "all" | "others" = "all"): string {
+    const r = this.db.query("SELECT total_changes() AS own, data_version AS others FROM pragma_data_version").get() as { own: number; others: number }
+    return of === "others" ? String(r.others) : `${r.own}:${r.others}`
+  }
   session(id: string): SessionRecord | undefined {
     const r = this.db.query("SELECT * FROM sessions WHERE id = ?").get(id)
     return r ? rowToSession(r) : undefined

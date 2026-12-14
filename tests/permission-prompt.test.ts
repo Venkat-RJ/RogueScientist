@@ -38,6 +38,42 @@ describe("wrapping a line of a request", () => {
     for (const width of [0, -5, NaN, 1.5]) expect(wrapLine("some text that is longer than four", width).join("")).toBe("some text that is longer than four")
   })
   test("tabs take a known width", () => { expect(wrapLine("\tx", 10)).toEqual(["  x"]) })
+
+  test("plain text, broken by its length, is broken as text that is measured", () => {
+    // the rows as they were made before plain text had a way of its own: every width asked of the terminal's measure
+    const measured = (line: string, width: number, contWidth = width): string[] => {
+      const first = Math.max(4, Math.floor(width)), later = Math.max(4, Math.floor(contWidth))
+      let rest = line.replace(/\t/g, "  ")
+      const out: string[] = []
+      while (Bun.stringWidth(rest) > (out.length ? later : first)) {
+        const w = out.length ? later : first
+        let head = ""
+        for (const ch of rest) { if (Bun.stringWidth(head + ch) > w) break; head += ch }
+        if (!head) head = [...rest][0]!
+        const space = head.lastIndexOf(" ")
+        const word = head.slice(space + 1) + (/^\S*/.exec(rest.slice(head.length))?.[0] ?? "")
+        const fits = Bun.stringWidth(word) <= later && rest.length > head.length && !/^\s/.test(rest.slice(head.length))
+        if ((fits || space > head.length * 0.6) && head.slice(0, space).trim()) head = head.slice(0, space + 1)
+        out.push(head)
+        rest = rest.slice(head.length)
+      }
+      out.push(rest)
+      return out
+    }
+    let seed = 7
+    const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+    const words = ["a", "of", "the", "score", "25.616429442261904", "src/ui/kit/stretch.ts", "x".repeat(40), "--message", "(alpha,", "beta)", "\t", "  ", "~", "漢字", "é", "🙂", "wörter"]
+    let plain = 0
+    for (let round = 0; round < 600; round++) {
+      // two rounds in three of plain characters only, the others with wide and joined ones among them
+      const from = round % 3 ? 13 : words.length
+      const line = Array.from({ length: next(30) }, () => words[next(from)]!).join(next(4) ? " " : "")
+      const width = [4, 7, 12, 24, 80, 1.5][next(6)]!, cont = next(2) ? width : width - 2
+      expect(wrapLine(line, width, cont)).toEqual(measured(line, width, cont))
+      if (/^[\x20-\x7e]*$/.test(line.replace(/\t/g, "  ")) && line.length > width) plain++
+    }
+    expect(plain).toBeGreaterThan(200)
+  })
 })
 
 describe("the text of a request", () => {

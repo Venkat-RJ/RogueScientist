@@ -1277,11 +1277,45 @@ by GPT via Codex.
   one, where it calls a function React's production build does not have:
   both panes then say "This pane could not be drawn". It works with
   `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`.
-- **A long run is heavy on the Laboratory screen.** With 573 jobs and 1,141
-  rows in the score file Rogue Scientist holds about 1 GB of resident memory there.
-  The list of jobs is now read from disk only where a record changed
-  (it was read whole by three panes every second, about half of all the
-  time Rogue Scientist spent); what else holds the rest is not looked into.
+- **A long run is heavy on the Laboratory screen, less than it was.** On a
+  copy of a run of 4,166 jobs the window took a quarter of a processor core
+  with nothing going on and four fifths of one while an agent replied, and
+  held about 1 GB of resident memory. It now takes about 5% and 25%, and
+  holds about 500 MB at rest and 630 MB while a reply arrives (the record is
+  in [testing](testing.md), the rules in "The speed of a long run" of
+  [architecture](architecture.md)). What is left:
+  - While a reply arrives, most of the time is the terminal library drawing
+    30 frames a second and React's development build. Neither was changed.
+  - What holds the 500 MB was not looked into.
+  - The gain was measured with the scripted agent on a copy of a run. A
+    live run with a real agent ran on the changed code for 15 minutes with
+    every pane right (the record is in [testing](testing.md)), but it held
+    5 jobs. A long live run on this code has not been watched yet.
+- **A file changed by something other than Rogue Scientist is on the Board
+  late.** The charts of the jobs are read from disk again only when a record,
+  a check or a checker's result was written. An artifact of an ended job
+  that a hand edits has no such mark. It is found when the job's turn to be
+  read again comes: the "Needs verification again" line can take up to
+  about four minutes to show (the charts are made anew every 16 seconds at
+  the least, and each job is read again once in 16 of those), where it took
+  a second. A check written with `roguescientist research verify` is on the
+  Board at the next look. The same holds for a record of a job changed by a
+  hand: the list of jobs reads 64 records again at each look, in turn.
+- **A view refused by a usage limit reads "answered".** The card of the
+  views from outside reads how each model's conversation stands in the
+  record, and a conversation whose service refused with a usage limit
+  stands there as idle, not as failed. The card then says "answered in 5s"
+  where the Sub agents pane says "failed: Codex said its usage limit is
+  reached". Seen with GPT through Codex and with Z.ai in a live run on
+  December 14.
+- **A restart forgets which services are at their limit.** The Sub agents
+  pane says "usage limit reached · back 10 Jan" of a service that said so
+  while the window was open. Closed and opened again, it lists the service
+  like any other, with its count of failures, until the service says it
+  again. Seen in the same run.
+- **The Board and the title bars lag a reply by a quarter of a second.**
+  While pieces of a reply arrive, they are drawn at most four times a
+  second. The conversation itself is drawn at every piece.
 - **A background command of a Rogue Scientist that was killed.** When Rogue Scientist was killed
   while an agent ran a command in the background and the conversation was
   idle, the stored row still says the command runs. With no agent attached the

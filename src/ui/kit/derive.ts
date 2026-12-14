@@ -4,7 +4,8 @@
  * components take. Nothing is estimated or filled in: a figure that is not known is left out.
  */
 import type { Item, SessionRecord } from "../../core/types"
-import { parseDelegates, parseReport, type ReportRow } from "../../collab/helpers"
+import { parseDelegates, reportOf, type ReportRow } from "../../collab/helpers"
+import { keptFold, keptFor, keptLast, keptSome, sameAsLast, sameList, sameMap } from "../../core/kept"
 import { providerForRuntime } from "../../collab/runner"
 import { tildify } from "../../store/paths"
 import type { State } from "./layout"
@@ -33,7 +34,9 @@ export interface Delegation { helpers: HelperView[]; answered: boolean }
 /** A conversation Rogue Scientist started of itself, by its title: a mind that only thought (THOUGHT in board/second.ts) or the literature survey (SURVEY in prior/survey.ts). */
 const OWN_START = /^↳ (fresh-mind|think-|prior-work · )/
 /** The agents an entry asked for, in the order it asked. Empty when it asked for none. */
-export const asksOf = (item: Item) => (item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate") ? parseDelegates(item.text) : [])
+export const asksOf = (item: Item) => (item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate") ? asked(item) : [])
+/** What an answer asked for, read once for the answer as it stands (keptFor). For reading only. */
+const asked = keptFor((answer: Extract<Item, { kind: "assistant" }>) => parseDelegates(answer.text))
 
 /** How a helper stands while the request it belongs to is still being worked on, as Rogue Scientist's own bookkeeping has it. */
 export type LiveHelper = "running" | "completed" | "failed" | "stopped"
@@ -92,21 +95,44 @@ export function delegationOf(item: Item, children: SessionRecord[], report: Repo
  * a key to the same record, so both ends of a handoff show the same thing.
  */
 export function delegations(items: Item[], children: SessionRecord[], opts: { nameOf: (provider: string) => string; now: number; pendingId?: string; /** Helpers of the request being worked on now, by conversation. */ live?: Map<string, LiveHelper> }): Map<string, Delegation> {
+  return delegationsOf(asksIn(items), children, opts)
+}
+/** An entry that asked for help, with the message that carried the results back: the first one between it and the next request. */
+export interface Asked { item: Item; result?: Item }
+/**
+ * The requests for help of a conversation, in order, each with its results. The list is the one given last time
+ * while no request and no results have come (keptFold): what is worked out from it, each request against the
+ * conversations started for it, is then not worked out again at every word of a reply.
+ */
+export const asksIn: (items: readonly Item[]) => readonly Asked[] = (() => {
+  const read = keptFold<Item, { asks: Asked[]; own: boolean }, readonly Asked[]>({
+    start: () => ({ asks: [], own: true }),
+    copy: s => { s.own = false; return { asks: s.asks, own: false } },
+    step: (s, it) => {
+      const asks = asksOf(it).length > 0, last = s.asks[s.asks.length - 1]
+      if (!asks && !(last && !last.result && isReport(it))) return
+      if (!s.own) { s.asks = [...s.asks]; s.own = true }
+      if (asks) s.asks.push({ item: it }); else s.asks[s.asks.length - 1] = { item: last!.item, result: it }
+    },
+    end: s => s.asks,
+  })
+  return items => read(items, undefined)
+})()
+/** Whether a conversation asked for help at all. */
+export const hasAsks: (items: readonly Item[]) => boolean = keptSome((i: Item) => asksOf(i).length > 0)
+export function delegationsOf(asks: readonly Asked[], children: SessionRecord[], opts: Parameters<typeof delegations>[2]): Map<string, Delegation> {
   const out = new Map<string, Delegation>()
-  const asking = items.filter(i => asksOf(i).length > 0)
   // A conversation that Rogue Scientist started itself answers no request: a mind that only thought, the survey of prior
   // work. Both begin with the first brief, at the moment of the first request for paths, and a request that was
   // not started was shown as "Started 4 research paths", its first path with the survey's model and time and its
   // third with a fresh mind's (a live run, 2026-12-12).
   const kids = children.filter(c => !OWN_START.test(c.title ?? "")).sort((a, b) => a.createdAt - b.createdAt)
-  asking.forEach((item, n) => {
-    const until = asking[n + 1]?.ts ?? Infinity
+  asks.forEach(({ item, result }, n) => {
+    const until = asks[n + 1]?.item.ts ?? Infinity
     const mine = kids.filter(c => c.createdAt >= item.ts && c.createdAt < until)
-    const at = items.indexOf(item), end = asking[n + 1] ? items.indexOf(asking[n + 1]!) : items.length
-    const result = items.slice(at + 1, end).find(i => i.kind === "user" && i.source === "collab" && !!parseReport(i.text))
-    const report = result?.kind === "user" ? parseReport(result.text)?.rows : undefined
+    const report = result?.kind === "user" ? reportOf(result)?.rows : undefined
     // only the last request can still be waiting for an answer
-    const d = delegationOf(item, mine, report, { ...opts, reportAt: result?.ts, pending: n === asking.length - 1 && !mine.length && !report && opts.pendingId !== undefined })
+    const d = delegationOf(item, mine, report, { ...opts, reportAt: result?.ts, pending: n === asks.length - 1 && !mine.length && !report && opts.pendingId !== undefined })
     if (d) { out.set(item.id, d); if (result) out.set(result.id, d) }
   })
   return out
@@ -319,7 +345,7 @@ export interface Outcome {
   written?: { id: string; text: string }
 }
 
-const isReport = (it: Item) => it.kind === "user" && it.source === "collab" && !!parseReport(it.text)
+const isReport = (it: Item) => it.kind === "user" && it.source === "collab" && !!reportOf(it)
 
 /** What one turn did, counted from its entries. Undefined for a turn that used no tool: an answer in words needs no summary under it. */
 function outcomeOfTurn(start: Item, turn: Item[], cwd?: string): { at: string; outcome: Outcome } | undefined {
@@ -327,7 +353,7 @@ function outcomeOfTurn(start: Item, turn: Item[], cwd?: string): { at: string; o
   if (!last || last.kind !== "assistant" || last.streaming) return undefined
   const tools = turn.filter((i): i is Extract<Item, { kind: "tool" }> => i.kind === "tool")
   if (tools.some(t => t.status === "running" || t.status === "pending")) return undefined
-  const helpers = turn.reduce((n, i) => n + (i.kind === "user" && i.source === "collab" ? parseReport(i.text)?.rows.length ?? 0 : 0), 0)
+  const helpers = turn.reduce((n, i) => n + (i.kind === "user" && i.source === "collab" ? reportOf(i)?.rows.length ?? 0 : 0), 0)
   if (!tools.length && !helpers) return undefined
   const commands = tools.filter(t => t.toolKind === "exec")
   // a subagent is not a lookup: it is counted by its name, with the commands that were its own
@@ -342,24 +368,49 @@ function outcomeOfTurn(start: Item, turn: Item[], cwd?: string): { at: string; o
   } }
 }
 
+/** What a turn was counted as, by the message that began it, with the entries it was counted from. */
+const counted = new WeakMap<Item, { turn: Item[]; cwd?: string; o: ReturnType<typeof outcomeOfTurn> }>()
 /**
  * What each finished turn of a conversation did, by the id of the turn's last answer. A turn begins with a message
  * and runs to the next one; results Rogue Scientist carried back from helpers are part of the turn that asked for them.
+ *
+ * The turns are counted once and kept up to the one that is open (keptFold): the conversation is a new list at every
+ * part of a reply that arrives, and all its turns but the one that runs stand as they were. Counting each of them
+ * anew, with the files every one of its edits changed, was done thirty times a second. The map that is given is the
+ * one given last time while it would hold the same: it is for reading only.
  * @param busy the conversation is working: its last turn has not ended, whatever its entries look like
  * @param cwd the conversation's directory: the files in it are named from there
  */
 export function outcomes(items: Item[], busy = false, cwd?: string): Map<string, Outcome> {
-  const out = new Map<string, Outcome>()
-  let start = -1
-  const close = (end: number, last: boolean) => {
-    if (start < 0 || (last && busy)) return
-    const o = outcomeOfTurn(items[start]!, items.slice(start + 1, end), cwd)
-    if (o) out.set(o.at, o.outcome)
-  }
-  items.forEach((it, i) => { if (it.kind === "user" && !isReport(it)) { close(i, false); start = i } })
-  close(items.length, true)
-  return out
+  return turnsCounted(items, { busy, cwd })
 }
+/** The outcomes of the turns before the open one, and where that one began. The map is shared with the state kept, until something is written to it. */
+interface Counting { out: Map<string, Outcome>; own: boolean; start: number; cwd?: string }
+const writable = (s: Counting) => { if (!s.own) { s.out = new Map(s.out); s.own = true } return s.out }
+const lastOutcomes = sameAsLast<Item, Map<string, Outcome>>(sameMap)
+const turnsCounted = keptFold<Item, Counting, Map<string, Outcome>, { busy: boolean; cwd?: string }>({
+  start: given => ({ out: new Map(), own: true, start: -1, cwd: given.cwd }),
+  copy: s => { s.own = false; return { out: s.out, own: false, start: s.start, cwd: s.cwd } },
+  holds: (s, given) => s.cwd === given.cwd,
+  step: (s, it, i, all) => {
+    if (it.kind !== "user" || isReport(it)) return
+    if (s.start >= 0) { const o = outcomeOfTurn(all[s.start]!, all.slice(s.start + 1, i), s.cwd); if (o) writable(s).set(o.at, o.outcome) }
+    s.start = i
+  },
+  end: (s, all, given) => {
+    if (s.start < 0 || given.busy) return s.out
+    // The turn that ended last is asked about at every drawing while nothing runs: where its entries are the very
+    // ones counted last time, it is not counted again.
+    const from = all[s.start]!, had = counted.get(from), size = all.length - s.start - 1
+    let same = !!had && had.cwd === s.cwd && had.turn.length === size
+    for (let i = 0; same && i < size; i++) same = had!.turn[i] === all[s.start + 1 + i]
+    const turn = same ? had!.turn : all.slice(s.start + 1)
+    const o = same ? had!.o : outcomeOfTurn(from, turn, s.cwd)
+    if (!same) counted.set(from, { turn, cwd: s.cwd, o })
+    if (o) writable(s).set(o.at, o.outcome)
+    return lastOutcomes(all[0]!, s.out)
+  },
+})
 
 /** What a conversation did from a moment on, counted from its entries: the account of a stretch nobody watched. */
 export interface Stretch {
@@ -378,7 +429,7 @@ export function stretchSince(items: Item[], from: number, cwd?: string): Stretch
     turns: after.filter(i => i.kind === "user" && !isReport(i)).length,
     commands: commands.length, failed: commands.filter(failedCommand).length,
     files: fileChanges(after, cwd),
-    helpers: after.reduce((n, i) => n + (i.kind === "user" && i.source === "collab" ? parseReport(i.text)?.rows.length ?? 0 : 0), 0),
+    helpers: after.reduce((n, i) => n + (i.kind === "user" && i.source === "collab" ? reportOf(i)?.rows.length ?? 0 : 0), 0),
   }
 }
 
@@ -411,7 +462,7 @@ export function planSteps(item: Item): Step[] | undefined {
   return steps.length && steps.every(Boolean) ? (steps as Step[]) : undefined
 }
 /** The last plan of a conversation: the one that says how the work stands now. Earlier ones are how it stood. */
-export const latestPlan = (items: Item[]) => items.findLast(i => !!planSteps(i))?.id
+export const latestPlan: (items: Item[]) => string | undefined = keptLast((i: Item) => (planSteps(i) ? i.id : undefined))
 
 // ── a run of steps, drawn as one row ────────────────────────────────────────────────────────────────────────────
 
@@ -458,73 +509,104 @@ function standsApart(t: ToolItem): boolean {
  * with it in the brief only). In the chat they were rows nobody could do anything with.
  */
 const BEHIND = /^.{0,60} was told what was tried here before[:,]|^Goal: |^Rogue Scientist keeps this agent working until |Rogue Scientist asked .{1,80} (?:for ideas|to check that)|Rogue Scientist gave .{1,80} a turn at the work itself/
+const behind = keptFor((note: Extract<Item, { kind: "notice" }>) => note.level === "info" && BEHIND.test(note.text))
 export function quietRows(all: Item[], alone?: (id: string) => boolean, ends?: ReadonlySet<string>): Array<Item | Steps> {
-  const items = all.some(i => i.kind === "notice" && i.level === "info" && BEHIND.test(i.text)) ? all.filter(i => !(i.kind === "notice" && i.level === "info" && BEHIND.test(i.text))) : all
-  if (!ends?.size) return quietRuns(items, alone)
+  return ends?.size ? rowsByTurn(all, { alone, ends }) : rowsByRun(all, { alone })
+}
+/**
+ * What a reading of the rows was told from outside it: which entries keep a row whatever they are, and which turns
+ * have ended. A reading that is taken up again (keptFold) holds only while each of those would be said again: a
+ * plan that is no longer the latest is a step like any other, and its turn is then read anew.
+ */
+interface Told { alone?: (id: string) => boolean; ends?: ReadonlySet<string> }
+interface Heard { loneIds: string[]; lone: boolean[]; endIds: string[]; ended: boolean[] }
+const heardSame = (h: Heard, t: Told) => h.loneIds.every((id, i) => !!t.alone?.(id) === h.lone[i]) && h.endIds.every((id, i) => !!t.ends?.has(id) === h.ended[i])
+const isBehind = (it: Item) => it.kind === "notice" && behind(it)
+/**
+ * The rows of a conversation whose turns have ended, turn by turn, kept up to the turn that is open: the rows of the
+ * turns before it, where it began, and what was asked from outside.
+ */
+const rowsByTurn = keptFold<Item, { out: Array<Item | Steps>; from: number } & Heard, Array<Item | Steps>, Told>({
+  start: () => ({ out: [], from: 0, loneIds: [], lone: [], endIds: [], ended: [] }),
+  copy: s => ({ out: [...s.out], from: s.from, loneIds: [...s.loneIds], lone: [...s.lone], endIds: [...s.endIds], ended: [...s.ended] }),
+  holds: heardSame,
+  step: (s, it, i, all, told) => { if (it.kind === "user" && !isReport(it) && i > s.from) { closeTurn(s, all, i, false, told); s.from = i } },
+  end: (s, all, told) => { closeTurn(s, all, all.length, true, told); return s.out },
+})
+function closeTurn(s: { out: Array<Item | Steps>; from: number } & Heard, items: readonly Item[], to: number, last: boolean, told: Told): void {
+  const out = s.out
+  // each entry is asked about once in its turn, and what was said is kept with the reading
+  const said = new Map<string, boolean>()
+  const alone = (id: string) => { let a = said.get(id); if (a === undefined) { a = !!told.alone?.(id); said.set(id, a); s.loneIds.push(id); s.lone.push(a) } return a }
+  const ended = (id: string) => { const e = !!told.ends?.has(id); s.endIds.push(id); s.ended.push(e); return e }
   // A turn that has ended is read for what was asked and what was answered. What the agent did in between (its
   // commands and lookups, its thinking, Rogue Scientist's notes on them, the files they wrote) is one row that says how much
   // it was, and opens to all of it. While a turn runs, its steps are rows: that is when they are watched. What needs
   // a row of its own keeps it: a change to a file, a refusal, a warning, what agents said to each other, the plan.
-  const out: Array<Item | Steps> = []
-  const work = (it: Item): it is Steps["items"][number] => (it.kind === "tool" && !standsApart(it) && !alone?.(it.id)) || it.kind === "reasoning" || it.kind === "files" || (it.kind === "notice" && it.level === "info" && SCORE_NOTICE.test(it.text))
-  let from = 0
-  const close = (to: number) => {
-    const turn = items.slice(from, to), answer = turn.findLast(i => i.kind === "assistant")
-    // A turn that ended without an answer, and that another turn has followed, is over too: what it did and how it
-    // ended is one row. Left as rows, three such turns were twenty rows of commands, limits and warnings that nobody
-    // could act on any more, and read as if several agents had been at work.
-    if (to < items.length && !(answer && ends.has(answer.id))) {
-      const note = (it: Item) => it.kind === "notice" && (it.level === "info" || it.level === "warn")
-      const past = (it: Item): it is Steps["items"][number] => note(it) || work(it)
-      const all = turn.filter(past)
-      if (all.some(i => i.kind === "tool")) {
-        // several such turns one after the other (Rogue Scientist restarted three times) are one row, not a column of them
-        const prev = out[out.length - 1], opener = turn[0]
-        const quiet = opener?.kind === "user" && opener.source === "collab" && opener.text.startsWith("Rogue Scientist keeps you working")
-        if (prev && "items" in prev && prev.cut && quiet && turn.every(it => it === opener || past(it))) { out[out.length - 1] = { ...prev, items: [...prev.items, ...all], times: (prev.times ?? 1) + 1 }; return }
-        let put = false
-        for (const it of turn) {
-          if (!past(it)) out.push(it)
-          else if (!put) { out.push({ id: `${all[0]!.id}.steps`, items: all, cut: true }); put = true }
-        }
-        return
+  const work = (it: Item): it is Steps["items"][number] => (it.kind === "tool" && !standsApart(it) && !alone(it.id)) || it.kind === "reasoning" || it.kind === "files" || (it.kind === "notice" && it.level === "info" && SCORE_NOTICE.test(it.text))
+  const between = items.slice(s.from, to), turn = between.some(isBehind) ? between.filter(i => !isBehind(i)) : between
+  const answer = turn.findLast(i => i.kind === "assistant"), over = !!answer && ended(answer.id)
+  // A turn that ended without an answer, and that another turn has followed, is over too: what it did and how it
+  // ended is one row. Left as rows, three such turns were twenty rows of commands, limits and warnings that nobody
+  // could act on any more, and read as if several agents had been at work.
+  if (!last && !over) {
+    const note = (it: Item) => it.kind === "notice" && (it.level === "info" || it.level === "warn")
+    const past = (it: Item): it is Steps["items"][number] => note(it) || work(it)
+    const all = turn.filter(past)
+    if (all.some(i => i.kind === "tool")) {
+      // several such turns one after the other (Rogue Scientist restarted three times) are one row, not a column of them
+      const prev = out[out.length - 1], opener = turn[0]
+      const quiet = opener?.kind === "user" && opener.source === "collab" && opener.text.startsWith("Rogue Scientist keeps you working")
+      if (prev && "items" in prev && prev.cut && quiet && turn.every(it => it === opener || past(it))) { out[out.length - 1] = { ...prev, items: [...prev.items, ...all], times: (prev.times ?? 1) + 1 }; return }
+      let put = false
+      for (const it of turn) {
+        if (!past(it)) out.push(it)
+        else if (!put) { out.push({ id: `${all[0]!.id}.steps`, items: all, cut: true }); put = true }
       }
-    }
-    const did = answer && ends.has(answer.id) ? turn.filter(work) : []
-    if (!answer || !did.some(i => i.kind === "tool")) { out.push(...quietRuns(turn, alone)); return }
-    let placed = false
-    for (const it of turn) {
-      if (!work(it)) out.push(it)
-      else if (!placed) { out.push({ id: `${did[0]!.id}.steps`, items: did, turn: answer.id }); placed = true }
+      return
     }
   }
-  items.forEach((it, i) => { if (it.kind === "user" && !isReport(it) && i > from) { close(i); from = i } })
-  close(items.length)
-  return out
+  const did = over ? turn.filter(work) : []
+  if (!answer || !did.some(i => i.kind === "tool")) { out.push(...quietRuns(turn, alone)); return }
+  let placed = false
+  for (const it of turn) {
+    if (!work(it)) out.push(it)
+    else if (!placed) { out.push({ id: `${did[0]!.id}.steps`, items: did, turn: answer.id }); placed = true }
+  }
 }
 /** Runs of quiet steps as one row each, wherever three or more follow one another. */
 /** Rogue Scientist's note that a row of the score file is a new best. The Board lists that row, so in a finished turn the note is part of its work; any other note (what was allowed, what was restarted) stays where it was said. */
 const SCORE_NOTICE = /^(?:New best:|Best within the noise, not counted as a gain:) row \d+ of /
-function quietRuns(items: Item[], alone?: (id: string) => boolean): Array<Item | Steps> {
-  const out: Array<Item | Steps> = []
-  let run: Steps["items"] = []
-  const flush = () => {
-    // thinking at the end of a run belongs to what comes after it
-    let tail: Steps["items"] = []
-    while (run.length && run[run.length - 1]!.kind === "reasoning") tail = [run.pop()!, ...tail]
-    if (run.filter(i => i.kind === "tool").length >= STEPS_FROM) out.push({ id: `${run[0]!.id}.steps`, items: run })
-    else out.push(...run)
-    out.push(...tail)
-    run = []
-  }
-  for (const item of items) {
-    if (item.kind === "tool" && !standsAlone(item) && !alone?.(item.id)) run.push(item)
-    else if (item.kind === "reasoning" && run.length) run.push(item)
-    else { flush(); out.push(item) }
-  }
-  flush()
-  return out
+/** The steps that follow one another and are not yet a row, and the rows before them. */
+interface Runs { out: Array<Item | Steps>; run: Steps["items"] }
+/** Thinking at the end of a run belongs to what comes after it. */
+function endRun(s: Runs): void {
+  let tail: Steps["items"] = []
+  while (s.run.length && s.run[s.run.length - 1]!.kind === "reasoning") tail = [s.run.pop()!, ...tail]
+  if (s.run.filter(i => i.kind === "tool").length >= STEPS_FROM) s.out.push({ id: `${s.run[0]!.id}.steps`, items: s.run })
+  else s.out.push(...s.run)
+  s.out.push(...tail)
+  s.run = []
 }
+function runStep(s: Runs, item: Item, alone: (id: string) => boolean): void {
+  if (item.kind === "tool" && !standsAlone(item) && !alone(item.id)) s.run.push(item)
+  else if (item.kind === "reasoning" && s.run.length) s.run.push(item)
+  else { endRun(s); s.out.push(item) }
+}
+function quietRuns(items: readonly Item[], alone?: (id: string) => boolean): Array<Item | Steps> {
+  const s: Runs = { out: [], run: [] }
+  for (const item of items) runStep(s, item, id => !!alone?.(id))
+  endRun(s)
+  return s.out
+}
+/** The same over a whole conversation none of whose turns has ended, kept up to the entry that changed last. */
+const rowsByRun = keptFold<Item, Runs & Heard, Array<Item | Steps>, Told>({
+  start: () => ({ out: [], run: [], loneIds: [], lone: [], endIds: [], ended: [] }),
+  copy: s => ({ out: [...s.out], run: [...s.run], loneIds: [...s.loneIds], lone: [...s.lone], endIds: [], ended: [] }),
+  holds: heardSame,
+  step: (s, it, _i, _all, told) => { if (!isBehind(it)) runStep(s, it, id => { const a = !!told.alone?.(id); s.loneIds.push(id); s.lone.push(a); return a }) },
+  end: s => { endRun(s); return s.out },
+})
 export const isSteps = (row: Item | Steps): row is Steps => !("kind" in row)
 
 const READS = new Set(["cat", "head", "tail", "nl", "less", "bat", "wc", "file", "stat"])

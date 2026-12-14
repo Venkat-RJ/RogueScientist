@@ -6,14 +6,15 @@ import type { ComputeJob } from "../compute/types"
 import { projectReceipts } from "./release-state"
 import { ComputeService } from "../compute/service"
 import { fileDigest } from "../compute/input-manifest"
-import { readState, writeState } from "../compute/state"
+import { readState, seenState, touchFolder, writeState } from "../compute/state"
 
 import { checkedCoverage, artifactsStillMatch, type Coverage } from "./verification-status"
 
 interface Verification { coverage?: Coverage; verifier: string; score: number; evidence: Record<string, string> }
 const compute = () => new ComputeService()
 export function verifiedScores(service: ComputeService, job: ComputeJob) {
-  const read = (id: string) => readState<Verification>(join(service.root, "jobs", id, "verification.json")) ?? null
+  // read from disk only when it was written anew (seenState): the Board asks of every job of its conversation once a second. For reading only.
+  const read = (id: string) => seenState<Verification>(join(service.root, "jobs", id, "verification.json")) ?? null
   const issued = read(job.id)
   const stale = !!issued && !artifactsStillMatch(job.outputDir, issued.evidence)
   const verification = stale ? null : issued
@@ -41,6 +42,7 @@ export async function verifyRun(id: string, verifier: string) {
   const service = compute(), subject = service.job(id), checker = service.job(verifier)
   if (subject.project !== checker.project || id === verifier) throw new Error("Choose a separate checker from the same project.")
   const resultPath = join(service.root, "jobs", checker.id, "check-result.json")
+  // what the Board draws of the jobs is drawn again when the folder of jobs says something was written (touchFolder)
   try {
     const receipt = await attachVerification(id, verifier)
     writeState(resultPath, { subject: id, status: "verified" })
@@ -48,7 +50,7 @@ export async function verifyRun(id: string, verifier: string) {
   } catch (error) {
     writeState(resultPath, { subject: id, status: "rejected", reason: error instanceof Error ? error.message : String(error) })
     throw error
-  }
+  } finally { touchFolder(join(service.root, "jobs")) }
 }
 
 async function attachVerification(id: string, verifier: string) {
@@ -62,7 +64,9 @@ async function attachVerification(id: string, verifier: string) {
   const coverage = checkedCoverage(metric.coverage)
   if (metric.coverage !== undefined && !coverage) throw new Error("Invalid verified coverage. Check accepted, total, fallback and unit.")
   const record = { verifier, ...(coverage ? { coverage } : {}), score: Number(metric.score), evidence: matches }
-  writeState(join(compute().root, "jobs", id, "verification.json"), record)
+  const root = compute().root
+  writeState(join(root, "jobs", id, "verification.json"), record)
+  touchFolder(join(root, "jobs"))
   return record
 }
 export function experiments(cwd: string) {

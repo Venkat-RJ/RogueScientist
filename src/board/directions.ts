@@ -100,13 +100,62 @@ export function directionsIn(text: string): Array<{ name: string; field: string;
 }
 
 /**
+ * Rows by the words of their names, for finding the row a name means without reading every name again for every
+ * name asked: which rows have each word, and the first row under each key. Two names say one direction only when
+ * they share a word (sameDirection), so a name is set against the rows that share one with it and against no
+ * other. With every row read anew for every name, the rows of a run of 507 named directions took 59 ms to make,
+ * each time the Ideas pane and the Board looked (measured on a copy of the Santa 2026 run, 2026-12-14).
+ */
+function rowsByWords<T extends { name: string }>() {
+  const rows: T[] = [], words: string[][] = []
+  const having = new Map<string, number[]>(), byKey = new Map<string, number>()
+  const read = new Map<string, string[]>()
+  const wordsOf = (name: string) => { let w = read.get(name); if (!w) read.set(name, (w = nameWords(name))); return w }
+  /** The rows a name is alike to (sameDirection), by where they stand, the first of them first. All of them, or the first one only. */
+  const alike = (name: string, firstOnly = false): number[] => {
+    const y = new Set(wordsOf(name)), out: number[] = []
+    if (!y.size) return out
+    const near = new Set<number>()
+    for (const w of y) for (const i of having.get(w) ?? []) near.add(i)
+    for (const i of [...near].sort((a, b) => a - b)) {
+      const x = words[i]!
+      let both = 0
+      for (const w of x) if (y.has(w)) both++
+      if (both / (x.length + y.size - both) >= 0.5) { out.push(i); if (firstOnly) break }
+    }
+    return out
+  }
+  return {
+    rows,
+    add(row: T) {
+      const i = rows.push(row) - 1, w = wordsOf(row.name)
+      words.push(w)
+      for (const word of w) { const at = having.get(word); if (at) at.push(i); else having.set(word, [i]) }
+      const key = [...w].sort().join(" ")
+      if (!byKey.has(key)) byKey.set(key, i)
+    },
+    /** The first row a name is alike to. */
+    first(name: string): T | undefined { const i = alike(name, true)[0]; return i === undefined ? undefined : rows[i] },
+    /** The row a name means: the same words, or the one row it is alike to. */
+    find(name: string): T | undefined {
+      const key = [...wordsOf(name)].sort().join(" ")
+      if (!key) return undefined
+      const exact = byKey.get(key)
+      if (exact !== undefined) return rows[exact]
+      const near = alike(name)
+      return near.length === 1 ? rows[near[0]!] : undefined
+    },
+  }
+}
+
+/**
  * The rows: what was named, in the order it was first named, with who named it, which paths took it up (`took`: a
  * path's name and the direction its request said it is from) and what was set aside.
  */
 export function directionsOf(named: Named[], took: Array<{ path: string; from: string }>, asides: Asides = {}): Direction[] {
-  const rows: Direction[] = []
+  const index = rowsByWords<Direction>(), rows = index.rows
   for (const n of [...named].sort((a, b) => a.at - b.at)) {
-    const had = rows.find(r => sameDirection(r.name, n.name))
+    const had = index.first(n.name)
     const from = n.provider ? { provider: n.provider, ...(n.model ? { model: n.model } : {}) } : undefined
     if (had) {
       if (!had.by.includes(n.by)) had.by.push(n.by)
@@ -114,20 +163,17 @@ export function directionsOf(named: Named[], took: Array<{ path: string; from: s
       if (from && !had.from?.some(f => f.provider === from.provider && f.model === from.model)) had.from = [...(had.from ?? []), from]
       continue
     }
-    rows.push({ name: n.name, field: n.field, said: n.said, by: [n.by], first: n.at, taken: [], ...(n.left ? { left: true as const } : {}), ...(from ? { from: [from] } : {}) })
+    index.add({ name: n.name, field: n.field, said: n.said, by: [n.by], first: n.at, taken: [], ...(n.left ? { left: true as const } : {}), ...(from ? { from: [from] } : {}) })
   }
-  for (const t of took) { const row = findDirection(rows, t.from); if (row && !row.taken.includes(t.path)) row.taken.push(t.path) }
+  for (const t of took) { const row = index.find(t.from); if (row && !row.taken.includes(t.path)) row.taken.push(t.path) }
   for (const row of rows) { const aside = asides[directionKey(row.name)]; if (aside) row.aside = aside }
   return rows
 }
 /** The row a name means: the same words, or the one row it is alike to. */
 export function findDirection<T extends { name: string }>(rows: T[], name: string): T | undefined {
-  const key = directionKey(name)
-  if (!key) return undefined
-  const exact = rows.find(r => directionKey(r.name) === key)
-  if (exact) return exact
-  const alike = rows.filter(r => sameDirection(r.name, name))
-  return alike.length === 1 ? alike[0] : undefined
+  const index = rowsByWords<T>()
+  for (const row of rows) index.add(row)
+  return index.find(name)
 }
 /** Those with no answer yet: no path took them up and the one that leads did not set them aside. */
 export const openDirections = (rows: Direction[]) => rows.filter(r => !r.taken.length && !r.aside)

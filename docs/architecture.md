@@ -1422,6 +1422,71 @@ one that leads and its research paths share that folder, the pages are then
 files every agent's own tools read, and a later run in the same folder
 starts with what an earlier one found.
 
+## The speed of a long run
+
+A window that stands on a long run does the same work again and again: every
+second each pane asks what the jobs are, what was spent and what the Board
+shows, and while an agent replies the conversation is read whole thirty
+times a second. On a copy of a run of 4,166 jobs with a conversation of
+2,884 entries that was a quarter of a processor core at rest and four fifths
+of one while a reply arrived. Three rules keep it small. The numbers and how
+they were measured are in [testing](testing.md).
+
+- **A reading of a conversation goes on where it stopped**
+  (`src/core/kept.ts`). The reducer never changes an entry: an entry that did
+  not change is the same object in the next list, and only the last entries
+  are new while a reply arrives. `keptFor` keeps what was worked out from one
+  entry for as long as the entry lives. `keptFold` keeps a reading of the
+  whole list (the turns and what each did, the rows of the conversation, the
+  stretches, what was asked of sub agents) as it stood before the first
+  entry that differs from the list read last, and reads on from there. It
+  starts again when an earlier entry changed, when the list got shorter, or
+  when what it was told from outside no longer holds (`holds`). `keptLast`
+  and `keptSome` answer "the latest that" and "is there any" the same way. A
+  reading hands back the same object while nothing it says has changed, so
+  the rows drawn from it are not drawn again.
+- **What is kept is for reading only.** A value that comes from one of
+  these is shared by everything that asks. Code that changes one changes it
+  for all of them. `tests/kept.test.ts` reads the same lists both ways,
+  kept and from the start, through some two thousand random changes, and a
+  new reading belongs in that test.
+- **A mark is asked for before anything is read.** What a pane draws from
+  disk or from the database is read again only when a mark says it was
+  written:
+  - the records of the jobs have a number that goes up when one was written,
+    came or went (`jobsVersion` in `src/compute/service.ts`, kept by
+    `records` in `src/compute/state.ts`). Only a record that can still be
+    written is asked about at every look. `listMark` adds which of the jobs
+    that run have a worker, since one that lost it is listed as disconnected
+    with nothing written;
+  - the database has `Store.stamp()`, which moves for a write of this
+    program and of any other (the commands agents run write from their own
+    processes). Asked for `"others"` it stands through this program's own
+    writes: the Inbox uses that to look for what another window answered;
+  - a check of a job and what its checker found are files beside the record,
+    so whoever writes one sets the time of the folder of jobs
+    (`touchFolder`), and `folderMark` reads it. A folder changed in the last
+    two seconds gives no mark, and everything is then read as before.
+- **Where there is no mark, the look stays.** A job that has not ended can
+  write its log, its score and its artifacts at any time. The charts of the
+  jobs (`computeCharts` in `src/board/compute-scores.ts`) are held only while
+  nothing of that kind was read of such a job. What something other than
+  Rogue Scientist changes (a file edited by a hand) has no mark either: each
+  list reads some of what it holds again at every look, in turn, so such a
+  change is found after one round. The round is 16 looks for the charts and
+  for each job in them, and 64 records a look for the list of jobs.
+- **A pane beside the conversation waits for a pause.** While a reply
+  arrives the conversation is drawn at every piece of it. The Board and the
+  title bars follow the same events at most four times a second
+  (`useTopicAtMost` in `src/ui/context.tsx`): a lone event is drawn at once,
+  and the last one of a burst always is.
+
+Before changing any of this, measure. `ps` misleads: a window that does
+little is moved to the slower cores of the computer, where the same work
+takes several times as long, so its share of a core falls far less than the
+work it does. The count of instructions the process ran
+(`proc_pid_rusage`, `ri_instructions`) does not depend on the core.
+
 ## Security posture
 
 - Native histories are opened read-only and never written.

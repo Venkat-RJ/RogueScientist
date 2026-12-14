@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { Store } from "../src/store/db"
 import { ComputeService } from "../src/compute/service"
+import { writeState } from "../src/compute/state"
 import { compareScores, trialOutcome, type TrialPlan } from "../src/compute/trial"
 import { evidence, verifyRun } from "../src/research/evidence"
 import { computeCharts } from "../src/board/compute-scores"
@@ -78,3 +79,78 @@ test("a CPU trial binds an actual lead and helper to its project, baseline and m
     rmSync(project, {recursive:true, force:true})
   }
 }, 15000)
+
+test("the charts of the jobs are held while nothing they are made from was written, and made anew when something was", async () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "roguescientist-held-charts-")))
+  const previous = process.env.ROGUESCIENTIST_HOME
+  process.env.ROGUESCIENTIST_HOME = join(project, "home")
+  try {
+    const store = new Store()
+    store.saveSession({ title: "trial", cwd: project, origin: "roguescientist", status: "idle", createdAt: Date.now(), updatedAt: Date.now(), id: "lead", provider: "a", model: "alpha" })
+    store.close()
+    const svc = new ComputeService(), jobsAt = join(svc.root, "jobs")
+    const run = async (score: number, trial?: TrialPlan) => {
+      const job = await svc.submit({ project, runtimeId: "local", trial, outputs: ["result.txt"], argv: [process.execPath, "-e",
+        'await Bun.write(process.env.ROGUESCIENTIST_METRICS_FILE,' + JSON.stringify(JSON.stringify({score})) + ');await Bun.write("result.txt",' + JSON.stringify(String(score)) + ')'] })
+      return svc.wait(job.id, 5000)
+    }
+    const check = async (id: string, score: number) => {
+      const metric = { subjectJob: id, scoreKind: "verified_local", score }
+      const checker = await svc.submit({ project, runtimeId: "local", inputs: [".roguescientist-compute/" + id + "/result.txt"],
+        argv: [process.execPath, "-e", "await Bun.write(process.env.ROGUESCIENTIST_METRICS_FILE," + JSON.stringify(JSON.stringify(metric)) + ")"] })
+      await svc.wait(checker.id, 5000)
+      await verifyRun(id, checker.id)
+    }
+    // a folder written in the last two seconds is not gone by: the test says how long ago everything was written
+    let ago = 100
+    const settle = () => { const at = new Date(Date.now() - (ago += 10) * 1000); for (const id of readdirSync(jobsAt)) utimesSync(join(jobsAt, id), at, at); utimesSync(jobsAt, at, at) }
+    const baseline = await run(9)
+    const plan: TrialPlan = { session: "lead", helpers: [], baseline: baseline.id, modelReason: "One model", machineReason: "Small CPU workload", direction: "min" }
+    const job = await run(7, plan)
+    await check(baseline.id, 9)
+    const charts = () => computeCharts(svc, project, "lead", [])
+    const scores = () => charts()?.data.get("compute:verified:min")?.runs[0]?.table?.rows.map(row => row.score)
+    // just written: every look reads the jobs, and gives charts of its own
+    expect(charts()).not.toBe(charts())
+    settle()
+    const held = charts()
+    expect(held).toBeDefined()
+    expect(charts()).toBe(held)
+    expect(scores()).toEqual([9])
+
+    // a check of a job that ended long ago, written as a command of an agent writes it: on the charts at the next look
+    await check(job.id, 8)
+    settle()
+    expect(scores()).toEqual([9, 8])
+    const checked = charts()
+    expect(charts()).toBe(checked)
+
+    // an artifact changed by a hand leaves no mark: it is found when the job's turn to be read again comes
+    writeFileSync(join(job.outputDir, "result.txt"), "changed")
+    expect(charts()).toBe(checked)
+    let looks = 0
+    while (looks < 16 * 16 + 16 && !charts()?.activity.join("\n").includes("Needs verification again")) looks++
+    expect(looks).toBeGreaterThan(0)
+    expect(charts()?.activity.join("\n")).toContain("Needs verification again")
+    expect(scores()).toEqual([9])
+
+    // a job that runs is on the charts as running, and one that lost its worker as disconnected at the next look, with no record written
+    const gone = Bun.spawn([process.execPath, "-e", ""]); await gone.exited
+    const id = "job-" + "0".repeat(16), folder = join(jobsAt, id)
+    mkdirSync(folder)
+    writeState(join(folder, "record.json"), { ...svc.job(baseline.id), id, name: "long job", status: "running", sessionId: "lead", endedAt: undefined, decision: undefined })
+    writeState(join(folder, "worker.json"), { pid: process.pid, at: Date.now() })
+    settle()
+    const working = svc.listMark()
+    expect(charts()?.activity.join("\n")).toContain("long job · running")
+    expect(charts()).toBe(charts())
+    writeState(join(folder, "worker.json"), { pid: gone.pid, at: Date.now() })
+    utimesSync(folder, new Date(Date.now() - 50_000), new Date(Date.now() - 50_000))
+    expect(svc.listMark()).not.toBe(working)
+    expect(charts()?.activity.join("\n")).toContain("long job · disconnected")
+  } finally {
+    if (previous === undefined) delete process.env.ROGUESCIENTIST_HOME
+    else process.env.ROGUESCIENTIST_HOME = previous
+    rmSync(project, {recursive:true, force:true})
+  }
+}, 20000)

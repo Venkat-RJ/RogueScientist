@@ -458,7 +458,8 @@ describe("the conversation shows what Rogue Scientist carried and counted as wha
   const ask: Item = { kind: "assistant", id: "a", ts: T0, text: ASK }
 
   test("a handoff is told from an ordinary message by what it says, and only what has more to show can be opened", () => {
-    expect(handoffOf(brief as never)).toMatchObject({ task: expect.stringContaining("write the tests") }); expect(handoffOf(report as never)).toMatchObject({ report: { rows: [{ name: "Sim Codex" }, { name: "Sim Claude" }] } })
+    // a copy: Bun's toMatchObject writes a matcher into what it is given, and what a message is read as is kept for the message
+    expect({ ...handoffOf(brief as never) }).toMatchObject({ task: expect.stringContaining("write the tests") }); expect(handoffOf(report as never)).toMatchObject({ report: { rows: [{ name: "Sim Codex" }, { name: "Sim Claude" }] } })
     expect(handoffOf({ kind: "user", id: "u", ts: T0, text: BRIEF("x"), source: "user" } as never)).toBeUndefined() // the same words typed by a person are a message
     expect(handoffOf({ kind: "user", id: "u", ts: T0, text: "Please review the diff.", source: "collab" } as never)).toBeUndefined()
     expect([expandable(brief, 90), expandable(report, 90), expandable(ask, 90), expandable(ask), expandable({ kind: "assistant", id: "p", ts: T0, text: "plain" }, 90)]).toEqual([true, true, true, false, false])

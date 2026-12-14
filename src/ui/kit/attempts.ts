@@ -6,6 +6,7 @@
  * that was made and failed. Nothing is asked of the agent beyond the file it already writes.
  */
 import type { Item } from "../../core/types"
+import { keptFor } from "../../core/kept"
 import type { SourceData } from "../../board/feed"
 import { beats, bestSteps, outWords, scoreCount, scorePanel } from "./board"
 import type { Panel } from "./blocks"
@@ -233,23 +234,41 @@ export interface AttemptTurn {
 export function plainWords(text: string): string {
   return text.replace(/```roguescientist[\s\S]*?(?:```|$)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1").replace(/^#+\s*/gm, "").replace(/\n{3,}/g, "\n\n").trim()
 }
+/** The words of an answer as it stands, made once for each answer (keptFor): an attempt is listed with what its turn said, and a run has a thousand of both. */
+const wordsOf = keptFor((answer: Extract<Item, { kind: "assistant" }>) => plainWords(answer.text))
 /**
  * The turn each attempt belongs to, by the row of the file. A row is written during a turn, so it belongs to the
  * last turn that had begun when it was written (a clock that differs by a second is allowed for). A row without a
  * time, or written before the conversation began, has none.
+ *
+ * A turn is read once, however many attempts were made in it, and the turn of an attempt is found by halving: with
+ * every turn read anew for every attempt, 1,288 attempts in a conversation of 1,000 turns took 22 ms each time the
+ * Board was drawn, which is at every part of a reply that arrives.
  */
 export function attemptTurns(items: Item[], list: Attempt[]): Map<number, AttemptTurn> {
   const starts = items.flatMap((it, i) => (it.kind === "user" ? [i] : []))
   const out = new Map<number, AttemptTurn>()
   if (!starts.length) return out
+  // the latest time among the turns up to each one: the turn of a row is the one before the first turn that began
+  // after the row was written, and that first turn is where this passes the time of the row
+  const latest: number[] = []
+  for (let k = 0; k < starts.length; k++) latest.push(Math.max(latest[k - 1] ?? -Infinity, items[starts[k]!]!.ts))
+  const turns = new Map<number, AttemptTurn>()
+  const turnAt = (k: number): AttemptTurn => {
+    let turn = turns.get(k)
+    if (turn) return turn
+    const from = starts[k]!, to = starts[k + 1] ?? items.length
+    let answer: Extract<Item, { kind: "assistant" }> | undefined
+    for (let i = to - 1; i >= from && !answer; i--) { const it = items[i]!; if (it.kind === "assistant" && wordsOf(it)) answer = it }
+    turns.set(k, (turn = { startId: items[from]!.id, answerId: answer?.id, said: answer ? wordsOf(answer) : "" }))
+    return turn
+  }
   for (const a of list) {
     if (a.at === undefined) continue
-    let k = -1
-    for (let i = 0; i < starts.length; i++) { if (items[starts[i]!]!.ts <= a.at + 1500) k = i; else break }
-    if (k < 0) continue
-    const turn = items.slice(starts[k]!, starts[k + 1] ?? items.length)
-    const answer = turn.findLast(i => i.kind === "assistant" && !!plainWords(i.text))
-    out.set(a.n, { startId: turn[0]!.id, answerId: answer?.id, said: answer?.kind === "assistant" ? plainWords(answer.text) : "" })
+    const limit = a.at + 1500
+    let low = 0, high = starts.length
+    while (low < high) { const mid = (low + high) >> 1; if (latest[mid]! <= limit) low = mid + 1; else high = mid }
+    if (low > 0) out.set(a.n, turnAt(low - 1))
   }
   return out
 }

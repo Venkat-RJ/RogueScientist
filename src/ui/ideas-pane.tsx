@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { directionsFor } from "../collab/directions"
-import { useActive, useApp, useTheme, useTopic } from "./context"
+import { useActive, useApp, useStoreStamp, useTheme, useTopic } from "./context"
 import { Section } from "./section"
 import { ideasView, type IdeaTone } from "./kit/ideas"
 import { fit } from "./kit/layout"
@@ -34,7 +34,9 @@ export function IdeasPane({ sessionId, width, height, boxed }: {
   const [tick, setTick] = useState(0)
   useEffect(() => { const timer = setInterval(() => setTick(n => n + 1), LOOK_MS); return () => clearInterval(timer) }, [])
   const [open, setOpen] = useState<string | undefined>()
-  const rows = useMemo(() => ideasOfConversation(app, sessionId), [sessionId, at, tick])
+  // the look is still made every few seconds, and the record is read again only when something was written to it
+  const written = useStoreStamp(tick)
+  const rows = useMemo(() => ideasOfConversation(app, sessionId), [sessionId, at, written])
   const view = useMemo(() => ideasView(rows, inner, { open, nameOf: provider => agentMark(app.lab.providers.get(provider)?.name ?? provider).short }), [rows, inner, open])
   const tone: Record<IdeaTone, string> = { text: c.text, muted: c.muted, faint: c.faint, mark: c.warn }
   const inside = () => <>
