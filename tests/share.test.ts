@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Store } from "../src/store/db"
-import { idleSaid, leftNow, modelsLeft, standFacts, waitsNow } from "../src/collab/left"
+import { idleSaid, leftNow, modelsLeft, standFacts, waitsNow, exploringSaid } from "../src/collab/left"
 import { pathTimeKey } from "../src/collab/reports"
 import { pathEndedKey, asksOf, parseShare, refusal, setShare, shareOf, sharesNow, sharesNowLines, shareText, shareWritten, standing, unusedLine, type Share } from "../src/compute/share"
 
@@ -251,4 +251,16 @@ test("compute given to a path that stands unused is said once for each stretch o
     // only a stretch longer than any said before is
     expect(idleSaid(store, "lead", ended, said, now + 27 * min)).toContain('"ochre" has local:4 kaggle and has run no job for 20 min')
   } finally { store.close() }
+})
+
+test("the paths at work are counted without the survey and the views Rogue Scientist starts of itself", () => {
+  const row = (title: string, state: string, model: string, agent = "claude-cli", error?: string) => ({ title, agent, model, state, ...(error ? { error } : {}) })
+  const own = [row("↳ prior-work · A literature survey", "ended", "claude-opus-5-5"), row("↳ fresh-mind-groq · A view before the work begins", "ended", "openai/gpt-oss-120b", "groq"), row("↳ fresh-mind-gpt · A view before the work begins", "failed", "gpt-6-luna", "codex-cli", "Codex said its usage limit is reached")]
+  const four = ["amber", "birch", "cedar", "dune"].map(n => row(`↳ ${n} · an idea`, "at work", "claude-opus-5-5"))
+  // every path is at work: nothing is said, whatever else stands under the conversation
+  expect(exploringSaid([...own, ...four])).toBeUndefined(); expect(exploringSaid(own)).toBeUndefined(); expect(exploringSaid([])).toBeUndefined()
+  // paths have ended: counted among the paths only, and a model named as free had a path
+  const ended = [row("↳ elm · an idea", "ended", "glm-5.3", "zai"), row("↳ fir · an idea", "ended", "claude-opus-5-5"), row("↳ gum · an idea", "failed", "gpt-6-luna", "codex-cli", "Codex said its usage limit is reached")]
+  expect(exploringSaid([...own, ...four, ...ended])).toBe("At work now: 4 of the 7 paths started. Their paths ended, and they have none now: glm-5.3.")
+  expect(exploringSaid([...own, ...four, ended[1]!])).toBe("At work now: 4 of the 5 paths started.")
 })

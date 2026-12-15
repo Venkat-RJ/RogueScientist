@@ -210,7 +210,10 @@ tall as Compute, so the two end on one line, and it never takes more than
 a third of the Board: the chart and the attempts under it stay in sight. A
 brief longer than that says "▸ the whole brief" at its right: a click on
 it, or `B` on the Board, opens it whole. Beside a list of attempts the
-next click shuts it to two rows, and one more shows it as before.
+next click shuts it to two rows, and one more shows it as before. Its first
+row is the goal: while Rogue Scientist keeps the agent at it, whether it
+has a time and how often the agent was sent on, and once it has ended,
+since when it is no longer kept and why.
 
 **How wide the work lies.** Under the heading of the Attempts card one row
 gives three counts:

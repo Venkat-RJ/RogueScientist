@@ -1,10 +1,10 @@
-import { decodeReply, encodeInput, InvalidReplyFormat, MARKUP, protocol } from "./cli-reply"
+import { decodeReply, encodeInput, InvalidReplyFormat, plainWords, protocol } from "./cli-reply"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Effort, LimitWindow, Provider } from "../core/types"
 import { localClientPath, localClientSearchPath } from "../discovery/local-login"
-import { ModelSession, type CompletionRequest } from "./openai"
+import { LimitReached, ModelSession, type CompletionRequest } from "./openai"
 
 /**
  * Grok, through xAI's own command (Grok Build, `grok`), on the sign-in the person made there.
@@ -73,6 +73,13 @@ export function grokUsage(said: string, now = Date.now()): { plan?: string; used
   }
   return { ...(plan ? { plan } : {}), ...(used ? { usedPercent: Number(used[1]) } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}) }
 }
+/**
+ * Whether a failed call says the allowance is used up ("You've hit your usage limit: Premium gives you more Agent
+ * usage, plus Grok Bot, Grok, and X."). Grok said so while its own count of the plan stood under 100%, so the call
+ * was read as any failure: nothing recorded that Grok was out, and the next round of views asked it again and
+ * failed again (a live run, 2026-12-15). Read from its words, the turn ends at a limit, as Codex's does.
+ */
+export const grokLimitSaid = (failure: string) => /\bhit your usage limit\b|\busage limit (?:is |was |has been )?reached\b/i.test(failure)
 /** The plan as one window of an agent's allowance, and whether it is used up. */
 export function grokLimits(u: ReturnType<typeof grokUsage>): { windows: LimitWindow[]; reached: string | null } | undefined {
   if (u.usedPercent === undefined) return undefined
@@ -149,8 +156,10 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       const limits = grokLimits(plan)
       if (limits) emit({ type: "limits", windows: limits.windows, reached: limits.reached })
       if (code || result?.is_error || !result) {
-        if (limits?.reached) throw new Error(`Grok's plan is used up: usage limit reached${plan.resetsAt ? `, and it starts afresh on ${new Date(plan.resetsAt).toLocaleString("en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}` : ""}.`)
         const why = String(result?.result || result?.subtype || (await errors).trim().split("\n").filter(Boolean).pop() || "check the installed Grok command and its sign-in")
+        // its own words for a used-up allowance, whatever its count of the plan says at that moment (grokLimitSaid)
+        if (grokLimitSaid(why)) throw new LimitReached(`Grok said its usage limit is reached: ${why.slice(0, 350)}`, plan.resetsAt)
+        if (limits?.reached) throw new Error(`Grok's plan is used up: usage limit reached${plan.resetsAt ? `, and it starts afresh on ${new Date(plan.resetsAt).toLocaleString("en-GB", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}` : ""}.`)
         throw new Error(`Grok model call failed: ${why.slice(0, 350)}`)
       }
       const off = [
@@ -165,8 +174,7 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       if (thoughts.trim()) emit({ type: "reasoning", id: id + "-r", text: thoughts.trim() })
       const answer = (typeof result.result === "string" ? result.result.trim() : "") || said
       // Plain text is display-only. A structured action must pass the same decoder and tool allowlist as on every route.
-      const plainAnswer = answer && !/^(?:[{`\[])/.test(answer) && !/"(?:tool|arguments|answer)"\s*:/.test(answer) && !MARKUP.test(answer)
-      const reply = plainAnswer ? { text: answer, calls: [] } : decodeReply(answer, tools, "Grok")
+      const reply = plainWords(answer) ? { text: answer, calls: [] } : decodeReply(answer, tools, "Grok")
       if (reply.text) emit({ type: "text", id, text: reply.text })
       return reply
     } finally {

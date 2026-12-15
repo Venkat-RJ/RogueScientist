@@ -28,7 +28,7 @@ import { join } from "node:path"
 import { boardProblems, dataFiles, feedbackText, refusedBlocks, refusedBoards, seenHint } from "./board/feedback"
 import { boardFacts, layoutProblems, tooShort } from "./board/seen"
 import { helperScoreHint, triedHere } from "./board/memory"
-import { KEEP_OPENING, Keeper, bestScore, goalOfBrief, keeping, kept, paceWith, stillWords, gainSaid, standStep, type StoodTold } from "./board/keep"
+import { KEEP_OPENING, Keeper, bestScore, broughtIn, goalOfBrief, keeping, kept, paceWith, stillWords, gainSaid, standStep, type StoodTold } from "./board/keep"
 import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
 import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, THOUGHT, againMs, freshAsks, lastThought, secondAsk, startAsks, startKey } from "./board/second"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
@@ -516,7 +516,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const h = helpers
       keeping.keeper.helping = id => !!h.active(id)
       keeping.keeper.paths = id => h.running(id).filter(x => x.path && !x.ended).length
-      keeping.keeper.brought = id => { try { return lab.store.sessions(1000).filter(r => r.parentId === id).length } catch { return 0 } }
+      keeping.keeper.brought = id => { try { return broughtIn(lab.store.sessions(1000).filter(r => r.parentId === id)) } catch { return 0 } }
       // The order of the work is held where sub agents are asked for (src/board/order.ts): the goal, the brief, a
       // baseline with the noise of its measure and a look at what compute is available come first, and a request before them is not started.
       h.gate = lead => {

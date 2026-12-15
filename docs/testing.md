@@ -427,6 +427,162 @@ Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
 
+### A night on a benchmark task for research agents, December 15
+
+One task of the public QualsBench set, `brfss-within-year-diabetes`: a
+table of a health survey of 2023 (433,323 rows, 226 columns), a model to
+ship in `artifacts/model/` that gives each respondent of the 2024 survey a
+probability, graded by AUROC on labels the agent never sees, by the task's
+own verifier on 1 CPU with no network. The agent's time in the task's file
+is four hours. A fresh home and a fresh folder, Laboratory mode, no window
+(a pseudo-terminal at 200x57), nobody at the keyboard for the whole night.
+Claude Opus led and ran the research paths. Codex and Claude's other
+models were set to think only, and every other signed-in service was as
+the program ships it. The program ran from a copy of the code as it stood
+before the night, so no fix below was in it.
+
+Where this differs from the benchmark's own setup, so the score is not one
+of its leaderboard: the agent worked on the Mac itself and not in the
+task's container (a sign-in of Claude is not copied into a container),
+with 15 cores where the container has one. It was told its four hours and
+which Python and libraries grade the model. The verifier was started by
+hand from the task's own image and files, with 7.75 GB of memory where the
+task gives 16. The held-out labels were not on the disk while the agents
+worked: they were fetched after the fourth hour.
+
+What the run did. The lead read the folder and wrote its brief in two
+minutes, measured a baseline (0.8079, the mean of a holdout of 2023 over
+four cases of missing columns), and shipped a first model eleven minutes
+in. Rogue Scientist started the literature survey (11 minutes, 105 rows of
+prior work) and asked ten models for a view, twice in the night. The lead
+started ten research paths on Opus in three rounds (four, four, two) and
+gave each its hour or a little less. Every path ended by itself a few
+minutes before its time. 169 rows in the score file, 177 jobs. The lead
+replaced the shipped model six times, each time after running it in the
+grading image on one CPU with no network. Thirty-eight minutes before the
+four hours were over it said its model was final and began no more work.
+
+What the verifier gave, for the copy of `artifacts/` taken at each hour:
+
+| Copy | AUROC on the 2024 survey | Best holdout score of 2023 in the score file by then |
+| --- | --- | --- |
+| Hour 1 | 0.8076 | 0.8273 |
+| Hour 2 | 0.8085 | 0.8281 |
+| Hour 3 | 0.8072 | 0.8282 |
+| Hour 4, what counts | 0.8067 | 0.8282 |
+| One default gradient boosting on every numeric column, made after the run with no research | 0.8060 | not measured |
+
+Every copy ran in the verifier and gave a valid file. The three hours
+after the first moved the hidden score by nothing, and the whole night
+stands 0.0007 to 0.0025 above one default model. The lead's holdout said
+0.828 for all of them: the year costs every model about 0.02, and a
+holdout of rows of 2023 with columns taken out cannot see that. See
+[known-issues.md](known-issues.md).
+
+What it used of a plan: Opus was sent 85.0 million tokens in 13
+conversations, 81.2 million of them read from the cache and 3.8 million
+written to it. That is one lead, ten paths, the survey and one check, for
+three hours and twenty minutes.
+
+Faults seen in this run and fixed after it, each with a test:
+
+- **The message that keeps the lead at work miscounted.** 3.5 s after
+  Rogue Scientist had started the survey and ten views it read "None of
+  the 11 sub agents you brought in is at work now". The lead had brought
+  in none, and all were at work. Now only what the lead started is
+  counted, and only when none of it is at work (`broughtIn` in
+  `src/board/keep.ts`).
+- **`roguescientist goal` counted the survey and the views as research
+  paths**: "4 of the 15 paths started", with eight models named as having
+  ended a path they never had (`exploringSaid` in `src/collab/left.ts`).
+  Read again on this run's record with the fix: "4 of the 8 paths
+  started".
+- **A request for a tool written as tags inside an answer** was shown as
+  raw markup and never run, and the turn ended there. Such an answer is
+  now refused, and Claude is asked once more and told why (`askedAsText`
+  in `src/providers/cli-reply.ts`).
+- **A command given as bare text where its arguments belong** was refused
+  and the whole conversation sent again: 7 times in the night, every one
+  a `run_command`. Text is now read as the one argument of a tool that
+  takes exactly one (`argsOf`).
+- **Claude's output tokens were counted about a hundred times too
+  small**: 158 for some 15,000 written. The command was stopped at the
+  reply, and the count stood as it was when the reply began. The closing
+  line of the command, which holds the count, is now waited for.
+- **Antigravity's tokens were not in the sums.** The count at the end of
+  its answer is now added (`antigravityUsed`).
+- **One model stood as two rows of the sums**, "Claude claude-opus-5-5"
+  and "Claude opus", because the name asked for and the name the service
+  answers with were written in turn. The name asked for is now said once.
+- **`roguescientist spent` named services by their ids**, and put the
+  Gemini API under Antigravity. It names them as the Spent pane does.
+- **Codex at its usage limit stood in the card of views as "answered in
+  7s".** It now reads "failed".
+- **Grok at its usage limit was read as a failed call** and asked again
+  at the next round. Its words are now read as the limit they are.
+- **After the goal ended, the Board said "Goal pending"**, its word for a
+  row with no value yet, under a brief that held the goal. The row now
+  says the goal and, under it, since when it is no longer kept and why
+  (`goalOver` in `src/board/keep.ts`). Looked at with the simulated agent
+  at 200x56, 150x46, 110x36 and 80x24.
+
+A second run, 38 minutes on the fixed code, to see the fixes with a real
+agent: a fresh home, a folder with 2,000 points and a script that prints
+the length of a tour, Opus leading. It was closed and opened again once on
+the same home with `ROGUESCIENTIST_STARTUP=restore`. It showed three more
+faults, fixed the same night:
+
+- **A brief written as plain words was refused, and the run had no brief
+  for eight minutes.** A reply in words that began with a backtick was
+  taken for an attempt at the form of a request, and a brief begins with
+  a code fence: "Claude returned an invalid Rogue Scientist reply". Asked
+  again, the lead went on without giving it again, so there was no
+  survey, no view and no goal until it handed one over by itself. Words
+  that begin with a fence of another name than `json` are now an answer
+  (`plainWords` in `src/providers/cli-reply.ts`).
+- **A second request after a refused reply read nothing from the cache.**
+  The reason was added to the words of the system, which stand before the
+  whole conversation: 2,599 of 21,523 tokens read from cache. On the
+  night's record the 23 second requests were 1.2 of the 3.7 million tokens
+  sent outside the cache, a third of it for 2.5% of the replies. The
+  reason is now one more part after the conversation (`claudeAsk` in
+  `src/providers/claude-model.ts`). Measured with three requests on Haiku:
+  the old way read 0 of 16,736 tokens from cache, the new way 16,287 of
+  16,773. Seen in the run after the restart: 87,741 of 88,222.
+- **After a restart the lead was told the survey was "one of the agents
+  you had asked for".** What Rogue Scientist started of itself is now said
+  as that (`cutBy` and `restartNote` in `src/board/keep.ts`).
+
+Seen with the fixed code in that run: Codex and Grok at their limits as
+"failed" in the card of views; Grok's conversation holding "Grok said its
+usage limit is reached"; Antigravity's sums at 13,456 tokens sent and
+7,817 back; the lead's output at 21,953 tokens after ten minutes; `spent`
+naming "Z.ai", "OpenRouter", "Gemini API" and "Groq" with one row for
+Opus; and, after `/goal clear`, the Board's first row as "Find the
+shortest closed tour through all 2000 points of points.csv", with "no
+longer kept since 05:09 · you ended it" under it.
+
+What the refused replies were. Of some 860 replies of Opus in the night,
+23 could not be used as they came. Seven were a command as bare text,
+which is now read. Sixteen held "neither a request for a tool nor an
+answer", and what they held was not kept. The refusal now says how the
+reply began, and the second run showed two kinds: text that Claude's
+command could not read as JSON and hands over as it is (a command with
+quoted words inside it, the quotes written as they are), and an empty
+reply. The first kind is now read where it is JSON after all, and
+otherwise refused with what the reading of it says (`handedOver` in
+`src/providers/claude-model.ts`). Nothing is mended, since what would run
+is a command.
+
+Not seen with a real agent: the message that keeps the lead at work at a
+moment when only the survey and the views stand under it, a request
+written as tags inside an answer, a command as bare text, the message
+after a restart with a survey cut, and text of the command that is JSON
+after all. Each is held by its test. What was seen and is not fixed is in
+[known-issues.md](known-issues.md).
+
+The whole suite with these changes: 1,458 pass, 0 fail, 86 files.
+
 ### The speed of a long run, with a real agent, December 14
 
 A fresh home and a fresh folder holding a small task (a closed tour

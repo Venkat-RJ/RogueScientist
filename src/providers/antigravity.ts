@@ -16,6 +16,19 @@ const kindOf = (kind: unknown): ToolKind => (typeof kind === "string" && Object.
 /** The id a message names. Without one there is nothing to attach it to: this throws, and the line handler leaves the message out and says so. */
 const idOf = (v: unknown): string => { const id = str(v); if (!id) throw new Error("the message names no id"); return id }
 
+/**
+ * What one turn used, by Antigravity's own count: its answer to a prompt ends with it ("usage": inputTokens,
+ * outputTokens, cachedReadTokens, cachedWriteTokens). Until this only the size of the conversation was read, from
+ * the messages on the way, and the sums of a conversation of Antigravity stood at 0 while it had said 13,556 tokens
+ * in and 5,120 out for one answer (a live run, 2026-12-15). Whether its inputTokens include what was read from the
+ * cache is not known: none was read in the turns looked at.
+ */
+export function antigravityUsed(usage: unknown): { input: number; cached: number; written: number; output: number } | undefined {
+  const u = obj(usage), n = (v: unknown) => { const x = num(v); return x !== undefined && Number.isFinite(x) && x > 0 ? x : 0 }
+  const input = n(u.inputTokens), cached = n(u.cachedReadTokens), written = n(u.cachedWriteTokens), output = n(u.outputTokens)
+  return input || output ? { input, cached, written, output } : undefined
+}
+
 function contentText(content: unknown): { text?: string; diff?: string } {
   if (!Array.isArray(content)) return {}
   const text: string[] = [], diff: string[] = []
@@ -151,6 +164,8 @@ class AntigravitySession implements AgentSession {
     this.request("session/prompt", { sessionId: this.sessionId, prompt: blocks }).then(res => {
       this.settle()
       this.busy = false
+      const used = antigravityUsed(res.usage)
+      if (used) this.em.emit({ type: "usage", usage: {}, used })
       const reason = res.stopReason
       // a used-up allowance comes as a reply and a turn that ended well: it is a limit, and no answer
       const limit = reason === "end_turn" ? antigravityLimit(this.lastText, Date.now()) : undefined

@@ -8,7 +8,10 @@ export const protocol = [
   "Only that JSON object is read. A tool call written any other way (as tags, or inside a sentence) is not run.",
 ].join("\n")
 
-export class InvalidReplyFormat extends Error {}
+export class InvalidReplyFormat extends Error {
+  /** `why`: what was wrong with it in words for the model that wrote it, where its next try is helped by knowing. */
+  constructor(message: string, readonly why?: string) { super(message) }
+}
 
 type Tools = CompletionRequest["tools"]
 /**
@@ -16,11 +19,25 @@ type Tools = CompletionRequest["tools"]
  * form a function call has on the wire ("arguments":"{\"command\":...}"). Claude did, twice in a row, ten minutes
  * and 24 steps into a research path, and the path was lost for it (2026-12-07). The text is read: what it holds
  * is as plain as the object itself, and only an object counts.
+ *
+ * And at times it writes the one argument itself where the object belongs ("arguments":"chmod +x work/run.sh; ..."):
+ * the lead of a live run did, and the reply was asked for again (2026-12-15). Where the tool must be given exactly
+ * one argument and that one is text, such text can only be that argument, and is read as it. Text that begins as
+ * an object or a list and is none is a broken one, and stays refused.
  */
-const argsOf = (value: unknown): Record<string, unknown> | undefined => {
+const argsOf = (value: unknown, tool?: Tools[number]): Record<string, unknown> | undefined => {
   let v = value
-  if (typeof v === "string") { try { v = JSON.parse(v) } catch { try { v = JSON.parse(lineBreaksEscaped(v as string)) } catch { return undefined } } }
+  if (typeof v === "string") {
+    const text = v
+    try { v = JSON.parse(text) } catch { try { v = JSON.parse(lineBreaksEscaped(text)) } catch { v = /^\s*[{[]/.test(text) ? undefined : text } }
+    if (typeof v === "string") { const only = onlyText(tool); v = only && v.trim() ? { [only]: v } : undefined }
+  }
   return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined
+}
+/** The argument a tool must be given, where it must be given exactly one and that one is text. */
+const onlyText = (tool?: Tools[number]): string | undefined => {
+  const p = tool?.parameters as { required?: string[]; properties?: Record<string, { type?: string }> } | undefined
+  return p?.required?.length === 1 && p.properties?.[p.required[0]!]?.type === "string" ? p.required[0] : undefined
 }
 /**
  * The text of an object in which a line break stands inside a string as itself. A command of several lines,
@@ -40,8 +57,8 @@ function lineBreaksEscaped(text: string): string {
   return out
 }
 /** A request for a tool that is offered, with its arguments as an object: the only thing that is ever run. */
-const isRequest = (json: any, tools: Tools) => !!json && tools.some(t => t.name === json.tool) && !!argsOf(json.arguments)
-const toCall = (json: any) => ({ id: "call_" + randomUUID(), type: "function" as const, function: { name: json.tool as string, arguments: JSON.stringify(argsOf(json.arguments)) } })
+const isRequest = (json: any, tools: Tools) => !!json && tools.some(t => t.name === json.tool && !!argsOf(json.arguments, t))
+const toCall = (tools: Tools) => (json: any) => ({ id: "call_" + randomUUID(), type: "function" as const, function: { name: json.tool as string, arguments: JSON.stringify(argsOf(json.arguments, tools.find(t => t.name === json.tool))) } })
 
 /**
  * The same protocol for a model whose reply is held to a schema by the program that runs it (structuredSchema): it
@@ -83,7 +100,13 @@ export function decodeStructured(value: unknown, tools: Tools, provider: string)
   const bad = asked.find(c => !isRequest(c, tools))
   if (bad !== undefined) throw new InvalidReplyFormat(`${provider} asked for a tool that is not offered, or without its arguments.${began(JSON.stringify(bad) ?? "")}`)
   if (!asked.length && !text) throw new InvalidReplyFormat(`${provider} returned neither a request for a tool nor an answer.`)
-  return { text, calls: asked.map(toCall) }
+  // A request written as tags inside the answer is run by nobody: the lead of a live run gave its brief and after it
+  // such a request, which stood in the conversation as markup while its turn ended with nothing run (2026-12-15).
+  // As in a reply of plain text (decodeReply), it is not taken out of the words and run: the reply is asked for again.
+  const written = asked.length ? undefined : askedAsText(text, tools)
+  if (written) throw new InvalidReplyFormat(`${provider} wrote a request for the tool ${written} as text inside its answer, where nothing runs it.${began(text.slice(text.search(MARKUP)))}`,
+    `It held a request for the tool ${written} written as text inside "answer", where nothing runs it. A tool is asked for in "calls", and words for the person may stand in "answer" beside it.`)
+  return { text, calls: asked.map(toCall(tools)) }
 }
 
 /**
@@ -124,6 +147,21 @@ function objectsOf(text: string): unknown[] | undefined {
  * text unless the tool says that argument is something else.
  */
 export const MARKUP = /<(?:antml:)?invoke\s+name="/
+/**
+ * The tool an answer asks for as text: a line outside any code fence that begins such a tag with the name of a
+ * listed tool. An answer that quotes one (in a fence, in the middle of a sentence, or of a tool that is not offered)
+ * is an answer.
+ */
+export function askedAsText(text: string, tools: CompletionRequest["tools"]): string | undefined {
+  let fenced = false
+  for (const line of text.split("\n")) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue }
+    if (fenced) continue
+    const m = /^\s*<(?:antml:)?invoke\s+name="([^"]+)"/.exec(line)
+    if (m && tools.some(t => t.name === m[1])) return m[1]
+  }
+  return undefined
+}
 function invokesOf(value: string, tools: CompletionRequest["tools"]): unknown[] | undefined {
   let rest = value.trim().replace(/^<(?:antml:)?function_calls>\s*/, "").replace(/\s*<\/(?:antml:)?function_calls>$/, "")
   const out: unknown[] = []
@@ -147,12 +185,24 @@ function invokesOf(value: string, tools: CompletionRequest["tools"]): unknown[] 
   return out.length ? out : undefined
 }
 
+/**
+ * Whether a reply in words is an answer to show as it is, and no attempt at the form of a request: an object or a
+ * list, a fence of JSON or of nothing, the keys of the form, or the markup of a tool call. Those go through
+ * decodeReply and the list of tools; nothing is ever taken out of prose.
+ *
+ * Until 2026-12-15 any reply that began with a backtick counted as such an attempt. A brief is handed over as a
+ * fence named roguescientist at the start of a reply, so the reply that held a run's brief was refused as "an
+ * invalid Rogue Scientist reply", the model went on without giving it again, and the run had no brief, no survey,
+ * no views and no goal (a live run of that day). A fence with another name, or a word in backticks, is words.
+ */
+export const plainWords = (answer: string): boolean => !!answer && !/^(?:[{[]|```(?:json)?[ \t]*(?:\n|$))/.test(answer) && !/"(?:tool|arguments|answer)"\s*:/.test(answer) && !MARKUP.test(answer)
+
 /** The start of a reply that could not be read, so a failed turn says what came instead of only that it failed. */
-const began = (value: string) => ` It began: ${JSON.stringify(value.trim().slice(0, 160))}`
+export const began = (value: string) => ` It began: ${JSON.stringify(value.trim().slice(0, 160))}`
 
 export function decodeReply(value: string, tools: CompletionRequest["tools"], provider: string): ModelReply {
   const match = /^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(value)
-  const request = (json: any) => isRequest(json, tools), call = toCall
+  const request = (json: any) => isRequest(json, tools), call = toCall(tools)
   if (MARKUP.test(value)) {
     const parts: any[] | undefined = /^\s*<(?:antml:)?(?:function_calls|invoke)\b/.test(value) ? invokesOf(value, tools) : undefined
     if (!parts?.every(request)) throw new InvalidReplyFormat(`${provider} wrote a tool call that is not a standalone request for a listed tool.${began(value)}`)

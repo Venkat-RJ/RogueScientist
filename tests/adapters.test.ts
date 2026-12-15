@@ -441,10 +441,90 @@ describe("OpenAI-compatible adapter (mock server)", () => {
 })
 
 describe("native adapter helpers", () => {
+  test("what a reply of Claude brought back is counted from the command's closing line, which is waited for a moment", async () => {
+    // a stand-in for the command: the reply with the count as it stood when the reply began, and the closing line a little later
+    const bin = tempDir(), was = process.env.PATH
+    writeFileSync(join(bin, "claude"), [
+      "#!/bin/sh",
+      'case "$*" in *--help*) echo "--json-schema"; exit 0;; esac',
+      "cat > /dev/null",
+      `printf '%s\\n' '{"type":"system","subtype":"init","tools":["StructuredOutput"],"mcp_servers":[],"apiKeySource":"none","model":"claude-test"}'`,
+      `printf '%s\\n' '{"type":"assistant","message":{"usage":{"input_tokens":2,"cache_creation_input_tokens":1102,"output_tokens":20},"content":[{"type":"tool_use","name":"StructuredOutput","input":{"answer":"Done."}}]}}'`,
+      'if [ -f "$(dirname "$0")/no-closing" ]; then exec sleep 20; fi',
+      "sleep 0.3",
+      `printf '%s\\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"usage":{"input_tokens":2,"cache_creation_input_tokens":1102,"output_tokens":102}}'`,
+    ].join("\n") + "\n", { mode: 0o755 })
+    process.env.PATH = `${bin}:${was}`
+    try {
+      const { complete } = await import("../src/providers/claude-model")
+      const ask = async () => {
+        const events: any[] = []
+        const reply = await complete({ id: "m1", model: "opus", messages: [{ role: "user", content: "hi" }] as any, tools: [], signal: new AbortController().signal, emit: e => events.push(e) })
+        return [reply.text, events.find(e => e.type === "usage")?.used]
+      }
+      expect(await ask()).toEqual(["Done.", { input: 1104, cached: 0, written: 1102, output: 102 }])
+      // a command that gives no closing line is ended after the moment, with the count the reply itself carried
+      writeFileSync(join(bin, "no-closing"), "")
+      const began = Date.now()
+      expect(await ask()).toEqual(["Done.", { input: 1104, cached: 0, written: 1102, output: 20 }])
+      expect(Date.now() - began).toBeLessThan(8000)
+    } finally { process.env.PATH = was }
+  }, 20_000)
+  test("a reply of Claude that holds neither a request nor an answer is refused with how it began", async () => {
+    const bin = tempDir(), was = process.env.PATH
+    writeFileSync(join(bin, "claude"), [
+      "#!/bin/sh",
+      'case "$*" in *--help*) echo "--json-schema"; exit 0;; esac',
+      "cat > /dev/null",
+      `printf '%s\\n' '{"type":"system","subtype":"init","tools":["StructuredOutput"],"mcp_servers":[],"apiKeySource":"none","model":"claude-test"}'`,
+      `printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{"calls":"[]"}}]}}'`,
+      `printf '%s\\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"usage":{"output_tokens":7}}'`,
+    ].join("\n") + "\n", { mode: 0o755 })
+    process.env.PATH = `${bin}:${was}`
+    try {
+      const { complete } = await import("../src/providers/claude-model")
+      const events: any[] = []
+      const said = 'Claude returned neither a request for a tool nor an answer. It began: "[{\\"StructuredOutput\\":{\\"calls\\":\\"[]\\"}}]"'
+      // asked once more, and refused again: what it held is in the activity log and in the error
+      await expect(complete({ id: "m1", model: "opus", messages: [{ role: "user", content: "hi" }] as any, tools: [], signal: new AbortController().signal, emit: e => events.push(e) })).rejects.toThrow(said)
+      expect(events.filter(e => e.type === "raw").map(e => e.data)).toContain(said)
+    } finally { process.env.PATH = was }
+  })
+  test("a reply of Claude in words that begins with a brief is the answer, and is not asked for again", async () => {
+    // as in a live run (2026-12-15): the brief came as words and not through the structured output, the command asked
+    // again by itself and ended at its one turn
+    const brief = '```roguescientist\\n{\\"type\\":\\"brief\\",\\"title\\":\\"2000-point tour\\",\\"problem\\":\\"Find a closed tour.\\"}\\n```\\nI will measure the given tour first.'
+    const bin = tempDir(), was = process.env.PATH
+    writeFileSync(join(bin, "claude"), [
+      "#!/bin/sh",
+      'case "$*" in *--help*) echo "--json-schema"; exit 0;; esac',
+      "cat > /dev/null",
+      `echo run >> "$(dirname "$0")/runs"`,
+      `printf '%s\\n' '{"type":"system","subtype":"init","tools":["StructuredOutput"],"mcp_servers":[],"apiKeySource":"none","model":"claude-test"}'`,
+      `printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"${brief}"}]}}'`,
+      `printf '%s\\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"usage":{"output_tokens":90}}'`,
+    ].join("\n") + "\n", { mode: 0o755 })
+    process.env.PATH = `${bin}:${was}`
+    try {
+      const { complete } = await import("../src/providers/claude-model")
+      const events: any[] = []
+      const reply = await complete({ id: "m1", model: "opus", messages: [{ role: "user", content: "hi" }] as any, tools: [], signal: new AbortController().signal, emit: e => events.push(e) })
+      expect(reply.text).toBe('```roguescientist\n{"type":"brief","title":"2000-point tour","problem":"Find a closed tour."}\n```\nI will measure the given tour first.')
+      expect(reply.calls).toEqual([])
+      expect(events.filter(e => e.type === "notice")).toEqual([])
+      expect(readFileSync(join(bin, "runs"), "utf8")).toBe("run\n")
+    } finally { process.env.PATH = was }
+  })
   test("Claude tool names map to kinds and readable titles", () => {
     expect(claudeToolKind("Bash")).toBe("exec"); expect(claudeToolKind("Edit")).toBe("edit"); expect(claudeToolKind("Read")).toBe("read")
     expect(claudeToolTitle("Read", { file_path: "/work/app/src/a.ts" }, "/work/app")).toBe("Read src/a.ts")
     expect(claudeEditDiff("Edit", { file_path: "/work/app/a.ts", old_string: "x", new_string: "y" }, "/work/app")).toContain("+y")
+  })
+  test("what a turn of Antigravity used is read from its answer to the prompt", async () => {
+    const { antigravityUsed } = await import("../src/providers/antigravity")
+    expect(antigravityUsed({ inputTokens: 13556, outputTokens: 5120, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 4594, totalTokens: 18676 })).toEqual({ input: 13556, cached: 0, written: 0, output: 5120 })
+    expect(antigravityUsed({ inputTokens: 900, outputTokens: 10, cachedReadTokens: 700, cachedWriteTokens: 150 })).toEqual({ input: 900, cached: 700, written: 150, output: 10 })
+    for (const none of [undefined, null, {}, "text", { inputTokens: "many" }, { inputTokens: 0, outputTokens: 0 }, { inputTokens: -5 }]) expect(antigravityUsed(none)).toBeUndefined()
   })
   test("Codex shell wrappers are unwrapped for display", () => {
     expect(unwrapShell(`/bin/zsh -lc 'ls -la'`)).toBe("ls -la")

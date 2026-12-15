@@ -40,6 +40,9 @@ describe("the conversation's own design, as plain functions", () => {
     const views = viewsOf(kids, at, at + 61_000, p => (p === "groq" ? "Groq" : p === "zai" ? "Z.ai" : "Grok via Grok Build"))
     expect(views.map(v => [v.agent, v.model, v.state])).toEqual([["Groq", "openai/gpt-oss-120b", "answered"], ["Grok via Grok Build", undefined, "thinking"], ["Z.ai", undefined, "failed"]])
     expect(views.map(v => viewSaid(v, span))).toEqual(["answered in 45s", "thinking · 60s", "failed"])
+    // a turn stopped at a usage limit leaves the conversation idle with the service's words as its error: it gave no answer
+    const limit = { ...rec("f", "↳ fresh-mind-gpt · A view before the work begins", "idle", at + 1000, at + 8000, "codex-cli", "gpt-6-luna"), error: "Codex said its usage limit is reached" }
+    expect(viewsOf([limit], at, at + 61_000, () => "GPT via Codex").map(v => viewSaid(v, span))).toEqual(["failed"])
     expect(isViewsNote("Before the first research paths, Rogue Scientist asked GPT via Codex and Grok what an agent beginning on this problem would be least likely to take.")).toBe(true)
     expect(isSurveyNote("Before the first research paths, Rogue Scientist started a literature survey with Claude subscription (claude-opus-5-5): it searches the web")).toBe(true); expect(isViewsNote("Goal, as the agent set it")).toBe(false)
   })

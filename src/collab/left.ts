@@ -18,8 +18,28 @@ import { coresOf } from "../compute/now"
 import { shareJob, sharesNow, sharesNowLines, shareWritten, type ShareUse } from "../compute/share"
 import { limitWords, stillReached } from "../providers/limits"
 import { pathsNow } from "./reports"
+import { OWN_START } from "../ui/kit/derive"
 
 type Offered = Array<{ id: string; name: string; models?: string[]; router?: boolean }>
+
+/**
+ * How many of the research paths started are at work, and which models have none now: said where some have ended.
+ * With paths that end when their idea is spent, six of seven had ended after eighty minutes and one model explored
+ * alone (a live run, 2026-12-08). A model whose agent said a usage limit is reached is not among the free ones.
+ *
+ * Only research paths are counted. The survey of prior work and the views from outside, which Rogue Scientist
+ * starts of itself, stand under the same conversation and are no paths: counted with them, a lead with four paths,
+ * all at work, read "At work now: 4 of the 15 paths started. Their paths ended, and they have none now:" and then
+ * the eight models that had given a view and never had a path (a live run, 2026-12-15).
+ */
+export function exploringSaid(subs: readonly { title: string; agent: string; model: string | null; state: string; error?: string }[]): string | undefined {
+  const paths = subs.filter(x => !OWN_START.test(x.title))
+  const atWork = paths.filter(x => x.state === "at work")
+  if (atWork.length >= paths.length) return undefined
+  const busy = new Set(atWork.map(x => `${x.agent} ${x.model ?? ""}`))
+  const free = [...new Set(paths.filter(x => x.state !== "at work" && x.model && !busy.has(`${x.agent} ${x.model}`) && !/usage limit/i.test(x.error ?? "")).map(x => x.model!))]
+  return `At work now: ${atWork.length} of the ${paths.length} paths started.${free.length ? ` Their paths ended, and they have none now: ${free.join(", ")}.` : ""}`
+}
 
 /** The agents and models offered to a conversation that have had no path of it since `since`, each in a sentence. */
 export function modelsLeft(store: Store, leadId: string, since: number, now = Date.now()): string[] {

@@ -3,11 +3,11 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { appendFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { boot } from "../src/boot"
-import { parseGoal, reached, targetText, goalArg } from "../src/board/keep"
+import { parseGoal, reached, targetText, goalArg, broughtIn } from "../src/board/keep"
 import { chooseMachine } from "../src/compute/choose"
 import { agentMark } from "../src/ui/kit/marks"
 import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince } from "../src/compute/now"
-import { atWord, cutBy, KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalStands, gainSaid, madeHere, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
+import { atWord, cutBy, KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalOver, goalStands, gainSaid, madeHere, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
 import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
 import { FEED_LIMITS } from "../src/board/feed"
 import { SCORE_FILE } from "../src/ui/kit/board"
@@ -436,6 +436,30 @@ describe("keeping an agent working", () => {
     expect(said.filter(t => t.includes("None of the 6 sub agents you brought in is at work now.")).length).toBe(1)
     keeper.stop(id, "the test is over")
   })
+  test("the sub agents the one that leads brought in are counted without what Rogue Scientist started of itself, and only once none is at work", () => {
+    const own = [{ title: "↳ prior-work · A literature survey", status: "working" }, { title: "↳ fresh-mind-groq · A view before the work begins", status: "idle" }, { title: "↳ fresh-mind-gpt · What has not been looked at", status: "working" }, { title: "↳ think-z-ai · one question", status: "idle" }]
+    // the survey and the views alone: it brought in nobody, so it is not told that nobody is at work
+    expect(broughtIn(own)).toBe(0)
+    const paths = [{ title: "↳ amber · gradient boosting on all columns", status: "idle" }, { title: "↳ cedar · a linear model", status: "error" }]
+    expect(broughtIn([...own, ...paths])).toBe(2)
+    // one of them is at work, or waits for the person: not said yet
+    expect(broughtIn([...paths, { title: "↳ birch · calibration", status: "working" }])).toBe(0); expect(broughtIn([...paths, { title: "↳ birch · calibration", status: "waiting" }])).toBe(0)
+    expect(broughtIn([])).toBe(0)
+  })
+  test("a goal that is no longer kept is read back from what was said when it ended: why with its brackets left out, when, and the latest of them", () => {
+    const notice = (text: string, ts: number, level: "info" | "warn" = "info") => ({ kind: "notice" as const, id: `n${ts}`, ts, level, text })
+    // as a night on a benchmark task ended (2026-12-15): the reason held a bracket with full stops in it, and the account after it another
+    const cannot = "Rogue Scientist no longer keeps this agent working: the agent says the goal cannot be reached (a score above 0.828 cannot be trained before the cutoff. Everything tried has tied), and said so again after another model had looked at it. It was asked to go on 5 times in 3h 20m: 72 commands (4 failed), 14 files changed."
+    const first = [notice("Cancelled", 1), notice(cannot, 2)]
+    expect(goalOver(first)).toEqual({ why: "the agent says the goal cannot be reached, and said so again after another model had looked at it", ts: 2 })
+    // a goal set again and reached: the latest end is the one that stands, and it is read on from the list read before
+    const reachedSaid = "Rogue Scientist no longer keeps this agent working: the goal is reached: the best score is 0.83, and 0.83 or higher was asked for. It was asked to go on once in 4m."
+    expect(goalOver([...first, notice("The agent says the goal cannot be reached. Rogue Scientist asked Claude to check that.", 3), notice(reachedSaid, 4)])).toEqual({ why: "the goal is reached: the best score is 0.83, and 0.83 or higher was asked for", ts: 4 })
+    // nothing where no goal ended, where the words are a warning of something else, or where they are an agent's
+    expect(goalOver([notice("Cancelled", 1)])).toBeUndefined(); expect(goalOver([])).toBeUndefined()
+    expect(goalOver([notice(cannot, 1, "warn")])).toBeUndefined()
+    expect(goalOver([{ kind: "assistant", id: "a1", ts: 1, text: cannot }])).toBeUndefined()
+  })
   test("a score that stands still ends it, a turn the person stops ends it, and so does ending it by hand", async () => {
     const a = start()
     writeFileSync(join(a.cwd, SCORE_FILE), '{"score":3,"goal":"min"}\n')
@@ -453,6 +477,8 @@ describe("keeping an agent working", () => {
     expect(a.asked()).toBeGreaterThanOrEqual(KEEP_STALL + 2 + KEEP_STALL - 1); expect(a.notices().at(-1)).toContain("the best score (2) has not got better")
     // by hand
     a.keeper.start(a.id, { minutes: 10, turns: 50 }); a.keeper.stop(a.id, "you ended it"); expect(kept.has(a.id)).toBe(false); expect(a.notices().at(-1)).toContain("no longer keeps this agent working: you ended it")
+    // what the Board of a run at rest says of the goal is read back from that sentence
+    expect(goalOver(a.core.lab.session(a.id)!.items)?.why).toBe("you ended it")
     const n = a.asked(); await new Promise(r => setTimeout(r, 300)); await until(() => a.core.lab.session(a.id)!.record.status === "idle", 4000); expect(a.asked()).toBe(n)
     // a turn that is stopped
     a.keeper.start(a.id, { minutes: 10, turns: 50 }); await a.core.lab.send(a.id, "long"); void a.core.lab.cancel(a.id)
@@ -735,6 +761,15 @@ describe("a goal taken up again after Rogue Scientist was closed", () => {
     session("p5", 50, { parentId: "lead", title: "↳ forward-basis · the task of the fifth" }); put("p5", [["notice", 600, was], ["user", 700, "go on"], ["assistant", 800, "Done."]])
     session("p6", 60, { parentId: "lead", title: "↳ upper-chains · the task of the sixth" }); put("p6", [["notice", 600, was]])
     expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false })
+    // the survey and a view are Rogue Scientist's own: cut by a closing, they are not "agents you had asked for" (a live run, 2026-12-15)
+    session("s1", 70, { parentId: "lead", title: "↳ prior-work · A literature survey" }); put("s1", [["notice", 600, was]])
+    expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false, started: ["the literature survey"] })
+    expect(restartNote({ plan: [], jobs: [], ...cutBy(store, "lead") })).toBe(
+      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. One of the agents you had asked for was working when it closed and ended with it. It is not at work now: upper-chains. Rogue Scientist had started the literature survey itself: it was at work when it closed and ended with it.")
+    session("s2", 80, { parentId: "lead", title: "↳ fresh-mind-groq · A view before the work begins" }); put("s2", [["notice", 600, was]])
+    expect(cutBy(store, "lead").started).toEqual(["the literature survey", "the view of groq"])
+    expect(restartNote({ plan: [], jobs: [], cut: [], own: false, started: ["the literature survey", "the view of groq"] })).toBe(
+      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. Rogue Scientist had started the literature survey and the view of groq itself: they were at work when it closed and ended with it.")
     // a conversation with nothing in it
     expect(cutBy(store, "nobody")).toEqual({ cut: [], own: false })
     store.close()

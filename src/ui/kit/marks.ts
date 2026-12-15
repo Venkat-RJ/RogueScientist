@@ -22,9 +22,16 @@ const FAMILIES: Array<[RegExp, Mark]> = [
 /** For an agent of no family known here: one of these, always the same one for the same name. */
 const OTHERS: Array<Omit<Mark, "short">> = [{ glyph: "▼", color: "#e5c07b" }, { glyph: "◉", color: "#c678dd" }, { glyph: "▶", color: "#56b6c2" }, { glyph: "◈", color: "#e06c9f" }]
 
+/**
+ * The services whose id is not their name, by id. A list made from ids (the commands) names them as a list made
+ * from names does (the panes): `roguescientist spent` said "openrouter", "zai" and "groq", and put the Gemini API
+ * under "Gemini" together with Antigravity, where the Spent pane says OpenRouter, Z.ai, Groq and Gemini API (a live
+ * run, 2026-12-15).
+ */
+const BY_ID: Record<string, string> = { openrouter: "OpenRouter", zai: "Z.ai", groq: "Groq", google: "Gemini API" }
 /** The mark of an agent, from its name or id ("GPT via Codex", "claude-code", "Gemini 4 Hydrogen"). */
-export function agentMark(name: string): Mark {
-  const t = name.toLowerCase()
+export function agentMark(given: string): Mark {
+  const name = BY_ID[given] ?? given, t = name.toLowerCase()
   for (const [family, mark] of FAMILIES) if (family.test(t)) return mark
   let h = 0
   for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) >>> 0

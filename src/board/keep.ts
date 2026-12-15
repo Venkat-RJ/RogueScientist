@@ -19,8 +19,9 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { saysClosed, type Lab, type LiveSession, type TurnEnd } from "../core/lab"
 import type { Store } from "../store/db"
-import type { AttentionKind } from "../core/types"
-import { stretchSince } from "../ui/kit/derive"
+import type { AttentionKind, Item } from "../core/types"
+import { keptLast } from "../core/kept"
+import { OWN_START, stretchSince } from "../ui/kit/derive"
 import { SCORE_FILE, beats, bestSteps, latestBrief, noiseOf, precise, preciseAll } from "../ui/kit/board"
 import { ComputeService } from "../compute/service"
 import { readScoreFile, scoreLines } from "./judge"
@@ -36,12 +37,15 @@ export const KEEP_OPENING = "Rogue Scientist keeps you working"
  * it is said as cut, which is what a goal that is kept nearly always is.
  */
 export function restartNote(c?: GoalCheckpoint): string {
-  const cut = c?.cut ?? []
+  const cut = c?.cut ?? [], started = c?.started ?? []
   return [
     c?.own === false
       ? "Rogue Scientist was closed and opened again. Your last turn had ended before it closed."
       : "Rogue Scientist was closed and opened again while you were working, and your last turn ended with it: a command that was running then may not have finished, so look at what is there before you go on.",
     cut.length ? `${cut.length === 1 ? "One of the agents you had asked for was working when it closed and ended with it. It is not at work now" : `${cut.length} of the agents you had asked for were working when it closed and ended with it. None of them is at work now`}: ${cut.join(", ")}.` : "",
+    // what Rogue Scientist started of itself is said as that: a survey cut by the closing was told to the one that
+    // leads as "one of the agents you had asked for ... prior-work" (a live run, 2026-12-15)
+    started.length ? `Rogue Scientist had started ${started.length === 1 ? started[0] : `${started.slice(0, -1).join(", ")} and ${started.at(-1)}`} itself: ${started.length === 1 ? "it was" : "they were"} at work when it closed and ended with it.` : "",
     c?.jobs.length ? `Jobs of this work that had not ended when Rogue Scientist closed, and how each stands now: ${c.jobs.join(", ")}. Look at each (roguescientist compute status ID) before you start one like it again.` : "",
     c?.plan.length ? `What your brief said was running or next: ${c.plan.join(" · ")}.` : "",
   ].filter(Boolean).join(" ")
@@ -386,7 +390,7 @@ export const kept = new Map<string, Kept>()
  * this conversation and its sub agents that had not ended. After a restart the agent was told only that its turn
  * was cut, started over, and ran again what was still running. Each job is named with how it stands now.
  */
-export interface GoalCheckpoint { plan: string[]; jobs: string[]; /** Read when the goal is taken up again, kept nowhere (cutBy): the sub agents the closing ended, and whether it ended the conversation's own turn. */ cut?: string[]; own?: boolean }
+export interface GoalCheckpoint { plan: string[]; jobs: string[]; /** Read when the goal is taken up again, kept nowhere (cutBy): the sub agents the closing ended, and whether it ended the conversation's own turn. */ cut?: string[]; own?: boolean; /** What Rogue Scientist had started of itself and the closing ended: the survey, a view. */ started?: string[] }
 /**
  * What the closing of Rogue Scientist ended for a conversation that leads: its own turn (`own`), and the sub
  * agents that were working (`cut`, by name, in the order they were started). A research path is an agent process
@@ -400,7 +404,7 @@ export interface GoalCheckpoint { plan: string[]; jobs: string[]; /** Read when 
  * and is later than the last thing said to the one that leads: after an earlier closing it was told and has had a
  * turn since, so a path it left where that closing cut it is not named a second time.
  */
-export function cutBy(store: Store, leadId: string): { cut: string[]; own: boolean } {
+export function cutBy(store: Store, leadId: string): { cut: string[]; own: boolean; started?: string[] } {
   try {
     // the last thing in its conversation that is no further notice (one may be written while Rogue Scientist opens)
     const end = store.lastItems(leadId, 12).findLast(i => i.kind !== "notice" || saysClosed(i.text)), own = end?.kind === "notice"
@@ -410,13 +414,16 @@ export function cutBy(store: Store, leadId: string): { cut: string[]; own: boole
       said = items.findLast(i => i.kind === "user")?.ts ?? 0
       if (said || items.length < n) break
     }
-    const out: Array<{ name: string; at: number }> = []
+    const out: Array<{ name: string; at: number; byItself: boolean }> = []
     for (const r of store.sessions(1_000_000)) {
       if (r.parentId !== leadId) continue
       const last = store.lastItems(r.id, 1)[0]
-      if (last?.kind === "notice" && saysClosed(last.text) && last.ts > said) out.push({ name: r.title.replace(/^↳\s*/, "").split(" · ")[0]!.trim(), at: r.createdAt })
+      if (last?.kind === "notice" && saysClosed(last.text) && last.ts > said) out.push({ name: r.title.replace(/^↳\s*/, "").split(" · ")[0]!.trim(), at: r.createdAt, byItself: OWN_START.test(r.title) })
     }
-    return { cut: out.sort((a, b) => a.at - b.at).map(x => x.name).filter(Boolean), own }
+    const names = (byItself: boolean) => out.filter(x => x.byItself === byItself).sort((a, b) => a.at - b.at).map(x => x.name).filter(Boolean)
+    // the survey and the views are Rogue Scientist's own, and are named as what they are
+    const started = names(true).map(name => (name === "prior-work" ? "the literature survey" : `the view of ${name.replace(/^(?:fresh-mind|think)-?/, "") || "another model"}`))
+    return { cut: names(false), own, ...(started.length ? { started } : {}) }
   } catch { return { cut: [], own: true } }
 }
 export interface KeptSaved { checkpoint?: GoalCheckpoint; since: number; until: number; /** A score that stands still for KEEP_STALL turns ends it (not where the agent leads). */ stalls?: boolean; turns?: number; asked: number; best?: number; goal?: "min" | "max"; owner?: string; objective?: string; target?: Target; known?: number; byAgent?: boolean; still?: number; crawl?: boolean; noisy?: boolean; opinion?: boolean; hands?: boolean; first?: number; rows0?: number }
@@ -609,6 +616,17 @@ export const KEEP_TOGETHER = "Waiting is what this work costs. Attempts that do 
 /** What the one that leads is told when it is asked to go on while its research paths are at work: how to wait for them. */
 export const besideText = (paths: number) => `${paths === 1 ? "1 research path is" : `${precise(paths)} research paths are`} at work beside you, and each report of theirs begins a turn of yours: a turn in which you run nothing waits for the next one.`
 
+/**
+ * How many sub agents the one that leads brought in, where none of them is at work, and 0 where one still is. The
+ * survey of prior work and the views from outside are started by Rogue Scientist of itself and are not among them.
+ * Counted by every conversation under the one that leads, it was told "None of the 11 sub agents you brought in is
+ * at work now" 3.5 s after Rogue Scientist had started its survey and ten views, all of them at work (a live run,
+ * 2026-12-15).
+ */
+export function broughtIn(under: readonly { title: string; status: string }[]): number {
+  const asked = under.filter(r => !OWN_START.test(r.title))
+  return asked.some(r => r.status === "working" || r.status === "waiting") ? 0 : asked.length
+}
 /** What the one that leads is told, once, when the last of the sub agents it brought in has ended. */
 export const aloneText = (brought: number) => brought === 1 ? "The sub agent you brought in is not at work any more." : `None of the ${precise(brought)} sub agents you brought in is at work now.`
 
@@ -632,6 +650,22 @@ export function goalOfBrief(g: { objective: string; minutes?: number; target?: n
   const target: Target | undefined = g.target !== undefined && Number.isFinite(g.target) ? { value: g.target, ...(g.better ? { way: g.better === "lower" ? "min" as const : "max" as const } : {}) } : undefined
   return { objective, ...(target ? { target } : {}), ...(g.known !== undefined && Number.isFinite(g.known) ? { known: g.known } : {}), ...(minutes ? { minutes } : {}), turns: KEEP_LIMITS.turns, timed: minutes !== undefined }
 }
+
+/** How Rogue Scientist begins what it says in a conversation when it stops keeping its agent at a goal (Keeper.stop). */
+export const ENDED = "Rogue Scientist no longer keeps this agent working: "
+const ENDED_WHY = /^([\s\S]+?)\. It was asked to go on /
+/**
+ * How the goal of a conversation ended, where none is kept now: why, in Rogue Scientist's own words of then with
+ * what stood in brackets left out, and when. The Board of a run at rest said "Goal pending", its word for a row
+ * with no value yet, under a brief that held the goal and beside a conversation that said why the work had
+ * stopped (a night on a benchmark task, 2026-12-15): the row was drawn from a goal that is kept and from nothing
+ * else. The latest end is kept up to the entry that changed last (keptLast). For reading only.
+ */
+export const goalOver: (items: readonly Item[]) => { why: string; ts: number } | undefined = keptLast((i: Item) => {
+  if (i.kind !== "notice" || i.level !== "info" || !i.text.startsWith(ENDED)) return undefined
+  const why = ENDED_WHY.exec(i.text.slice(ENDED.length))?.[1]
+  return why ? { why: why.replace(/\s*\([^)]*\)/g, ""), ts: i.ts } : undefined
+})
 
 /**
  * How a goal stands, in a few lines of fact, for the agent that asks (roguescientist goal) from a shell of its own: read
@@ -848,7 +882,7 @@ export class Keeper {
     this.clear(id)
     const s = this.lab.session(id)
     const account = s ? accountOf(k, stretchSince(s.items, k.since, s.record.cwd), bestScore(s.record.cwd), scoreRows(s.record.cwd)) : ""
-    const said = `Rogue Scientist no longer keeps this agent working: ${why}. It was asked to go on ${k.asked === 1 ? "once" : `${precise(k.asked)} times`} in ${span(Date.now() - k.since)}${account ? `: ${account}` : ""}.`
+    const said = `${ENDED}${why}. It was asked to go on ${k.asked === 1 ? "once" : `${precise(k.asked)} times`} in ${span(Date.now() - k.since)}${account ? `: ${account}` : ""}.`
     this.lab.addNotice(id, "info", said)
     if (inbox) this.lab.raise({ sessionId: id, kind: inbox, title: `${this.lab.session(id)?.record.title ?? "A conversation"}: no longer kept working`, detail: said })
     this.onChange?.()

@@ -1,4 +1,4 @@
-import { decodeReply, decodeStructured, encodeInput, InvalidReplyFormat, MARKUP, protocol, structuredProtocol, structuredSchema } from "./cli-reply"
+import { began, decodeReply, decodeStructured, encodeInput, InvalidReplyFormat, plainWords, protocol, structuredProtocol, structuredSchema } from "./cli-reply"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,16 +12,21 @@ import { encodeMore, markOf } from "./codex-thread"
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 export const claudeEffort = (wanted: Effort) => effortFor(wanted, CLAUDE_EFFORTS)
 
-async function complete(request: CompletionRequest, effort?: Effort, route?: ClaudeRoute) {
+export async function complete(request: CompletionRequest, effort?: Effort, route?: ClaudeRoute) {
   try { return await inference(request, effort, false, route) }
   catch (err) {
     if (!(err instanceof InvalidReplyFormat) || request.signal.aborted) throw err
     request.emit({ type: "notice", level: "info", text: "Claude returned an unreadable reply. Retrying once." })
     // how it began goes to the activity log: a reply that cannot be read is the first thing to look at when a turn fails
     request.emit({ type: "raw", direction: "in", data: err.message })
-    return inference(request, effort, true, route)
+    return inference(request, effort, err.why ?? true, route)
   }
 }
+// A reply that could not be read reached nobody: after one such, the lead wrote "the brief and goal are above" of a
+// brief that was only in it, and the Board stayed without one (a live run, 2026-12-14)
+const LOST = " Nothing of that reply reached the person or the Board, so anything it held (a message, a brief) has to be given again."
+/** What Claude is told with its next try after a reply through the structured output that could not be used: why, where that is known. */
+export const againSaid = (why?: string) => `\nYour last reply could not be used. ${why ?? 'Give either "calls" or "answer", through the structured output and nothing else.'}${LOST}`
 
 /**
  * Whether the installed Claude command can hold its reply to a schema (`--json-schema`): asked of its help, once.
@@ -71,6 +76,48 @@ export function claudeParts(request: Pick<CompletionRequest, "tools" | "messages
   route.shape = shape; route.count = messages.length; route.mark = markOf(messages, messages.length)
   return route.parts
 }
+/** How the part begins that says, after a conversation sent in parts, why the reply to it could not be used. */
+export const AGAIN_PART = "This last part is not history. It is from Rogue Scientist, about the reply you just gave to the history above, which is not in it: "
+/**
+ * What a request to the command is made of: the words of the system, and the parts of the conversation where it
+ * goes in parts.
+ *
+ * A second request, after a reply that could not be used, says why. Said in the words of the system, it stood
+ * before the whole conversation, and the service reads from its cache only what is the same from the first letter
+ * on: the second request read 2,599 of 21,523 tokens from the cache, and through one night the 23 second requests
+ * were a third of everything that night sent outside the cache (1.2 of 3.7 million tokens; 2026-12-15). So where
+ * the conversation goes in parts the words of the system stay what they were and the reason is one more part
+ * after the last. The parts kept for the conversation are not changed by it: the next reply is sent them as before.
+ */
+export function claudeAsk(held: boolean, parts: readonly string[] | undefined, retry: boolean | string = false): { system: string; parts?: readonly string[] } {
+  const first = held ? structuredProtocol : protocol + "\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool."
+  const again = !retry ? "" : held ? againSaid(typeof retry === "string" ? retry : undefined) : `\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object.${LOST}`
+  if (parts) return { system: `${first}\n${PARTS_NOTE}`, parts: again ? [...parts, AGAIN_PART + again.trim()] : parts }
+  return { system: again ? (held ? structuredProtocol : protocol) + again : first }
+}
+/**
+ * What was handed over through the reply tool. Where the command could not read what the model wrote there as
+ * JSON, it hands it over as the text it was ("__unparsedToolInput", with "raw"). Nothing was taken from that, and
+ * it came to "neither a request for a tool nor an answer": 16 of the 23 replies of one night that could not be
+ * used (2026-12-15), the one looked at a command with quoted words inside it. Text that is JSON after all is read
+ * as what it says, and passes the same checks and the same list of tools as any reply. Text that is not is
+ * refused with what the reading of it says and how it ended, which is where a text cut short shows: nothing is
+ * mended or guessed, since what would run is a command.
+ */
+export function handedOver(input: unknown): { calls?: unknown; answer?: unknown } | null {
+  const raw = (input as { __unparsedToolInput?: { raw?: unknown } } | null)?.__unparsedToolInput?.raw
+  if (typeof raw !== "string") return input as { calls?: unknown; answer?: unknown } | null
+  let read: unknown
+  try { read = JSON.parse(raw) } catch (err) {
+    const how = err instanceof Error ? err.message.replace(/^JSON Parse error: /, "") : "it could not be read"
+    throw new InvalidReplyFormat(
+      `Claude handed over a reply that is not JSON (${how}), ${raw.length.toLocaleString("en-US")} characters.${began(raw)}${raw.trim().length > 160 ? ` It ended: ${JSON.stringify(raw.trim().slice(-160))}` : ""}`,
+      `What you handed over through the structured output was not JSON, so nothing in it could be read: ${how}. Inside a text of JSON a double quote is written \\" and the end of a line \\n.`)
+  }
+  return read !== null && typeof read === "object" && !Array.isArray(read) ? read as { calls?: unknown; answer?: unknown } : null
+}
+/** How long the command's closing line, with the count of what came back, is waited for after the reply itself. */
+const CLOSING_MS = 2000
 /** The one tool of its own the command has when a schema is set: the reply itself is handed over through it. */
 const REPLY_TOOL = "StructuredOutput"
 type Part = { type: string; name?: string; input?: unknown; text?: string; thinking?: unknown }
@@ -86,7 +133,7 @@ type Part = { type: string; name?: string; input?: unknown; text?: string; think
  * Rogue Scientist's own list of tools before anything is run. Read as text, the same wish came out as prose before an
  * object, as tags, or as a refusal of the turn, and failed every turn at the work of a live run (2026-12-07).
  */
-async function inference({ id, model, messages, tools, signal, emit }: CompletionRequest, effort?: Effort, retry = false, route?: ClaudeRoute) {
+async function inference({ id, model, messages, tools, signal, emit }: CompletionRequest, effort?: Effort, retry: boolean | string = false, route?: ClaudeRoute) {
   const cli = localClientPath("claude")
   if (!cli) throw new Error("Claude Code was not found.")
   const env = claudeEnv()
@@ -97,16 +144,10 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
   if (process.env.FORCE_PROMPT_CACHING_5M) env.FORCE_PROMPT_CACHING_5M = process.env.FORCE_PROMPT_CACHING_5M
   else env.ENABLE_PROMPT_CACHING_1H = "1"
   const held = await holdsSchema(cli, env)
-  // A reply that could not be read reached nobody: after one such, the lead wrote "the brief and goal are above" of a
-  // brief that was only in it, and the Board stayed without one (a live run, 2026-12-14)
-  const lost = " Nothing of that reply reached the person or the Board, so anything it held (a message, a brief) has to be given again."
-  const system = held
-    ? structuredProtocol + (retry ? `\nYour last reply could not be used. Give either "calls" or "answer", through the structured output and nothing else.${lost}` : "")
-    : retry ? protocol + `\nYour last response could not be decoded. Even a short acknowledgement must be JSON, for example {"answer":"Done."}. Output only the object.${lost}` : protocol + "\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool."
-  const parts = route && await takesParts(cli, env) ? claudeParts({ tools, messages }, route) : undefined
+  const { system, parts } = claudeAsk(held, route && await takesParts(cli, env) ? claudeParts({ tools, messages }, route) : undefined, retry)
   const args = ["-p", "--safe-mode", "--setting-sources", "", "--no-session-persistence", "--disable-slash-commands",
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--max-turns", "1", ...(parts ? ["--input-format", "stream-json"] : []), "--output-format", "stream-json", "--verbose",
-    "--model", model, ...(effort ? ["--effort", effort] : []), "--system-prompt", parts ? `${system}\n${PARTS_NOTE}` : system, ...(held ? ["--json-schema", JSON.stringify(structuredSchema(tools))] : [])]
+    "--model", model, ...(effort ? ["--effort", effort] : []), "--system-prompt", system, ...(held ? ["--json-schema", JSON.stringify(structuredSchema(tools))] : [])]
   const input = parts ? JSON.stringify({ type: "user", message: { role: "user", content: parts.map(text => ({ type: "text", text })) } }) + "\n" : encodeInput({ tools, messages })
   const cwd = await mkdtemp(join(tmpdir(), "roguescientist-claude-"))
   try {
@@ -137,13 +178,21 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       }
       const decoder = new TextDecoder()
       let rest = ""
+      // What came back is counted in the command's closing line and nowhere else: the message carries the count as
+      // it stood when the reply began (20 of 102 tokens in a reply looked at). Ended at the message, the command
+      // gave that line only when both came in one piece, and the output of a run's lead was counted as 158 tokens
+      // where it had written some 15,000 (a live run, 2026-12-15). The closing line follows the message at once and
+      // with no second call to the model, since the command ends at its one turn: it is waited for, a moment.
+      let closing: ReturnType<typeof setTimeout> | undefined
       for await (const chunk of proc.stdout as unknown as AsyncIterable<Uint8Array>) {
         rest += decoder.decode(chunk, { stream: true })
         const lines = rest.split("\n")
         rest = lines.pop() ?? ""
         for (const line of lines) if (line.trim()) take(line)
-        if (asked) break
+        if (asked && result) break
+        if (asked) closing ??= setTimeout(stop, CLOSING_MS)
       }
+      if (closing) clearTimeout(closing)
       if (!asked && rest.trim()) take(rest)
       if (asked) stop()
       const code = await proc.exited
@@ -179,18 +228,21 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
         let answer = ""
         for (const part of asked) {
           if (part.name === REPLY_TOOL) {
-            const given = part.input as { calls?: unknown; answer?: unknown } | null
+            const given = handedOver(part.input)
             if (Array.isArray(given?.calls)) calls.push(...given.calls)
             if (typeof given?.answer === "string") answer = given.answer
           } else calls.push({ tool: part.name, arguments: part.input })
         }
+        // What came instead is said with it. Only a list in "calls" and text in "answer" are taken from what was
+        // handed over, so anything else came to "neither a request for a tool nor an answer": five times in a live
+        // run, with nothing in the log to tell what those replies had held (2026-12-15).
+        if (!calls.length && !(answer || said)) throw new InvalidReplyFormat(`Claude returned neither a request for a tool nor an answer.${began(JSON.stringify(asked.map(part => ({ [part.name ?? "?"]: part.input }))))}`)
         reply = decodeStructured({ calls, answer: answer || said }, tools, "Claude")
       } else {
         const answer = overrun ? spoke : typeof result.result === "string" ? result.result.trim() : ""
         // Plain text is display-only. A structured action must pass the same decoder
         // and tool allowlist as before. Never extract an action embedded in prose.
-        const plainAnswer = answer && !/^(?:[{`\[])/.test(answer) && !/"(?:tool|arguments|answer)"\s*:/.test(answer) && !MARKUP.test(answer)
-        reply = plainAnswer ? { text: answer, calls: [] } : decodeReply(answer, tools, "Claude")
+        reply = plainWords(answer) ? { text: answer, calls: [] } : decodeReply(answer, tools, "Claude")
       }
       if (reply.text) emit({ type: "text", id, text: reply.text })
       return reply

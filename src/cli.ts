@@ -922,7 +922,8 @@ async function goalNow(json: boolean): Promise<number> {
     if (idle) lines.push(idle)
     // The sub agents of this conversation, each as it stands. One that fails at its start (a used-up allowance,
     // four seconds in, on 2026-12-07) is otherwise heard of only when the others have finished.
-    const subs = store.sessions(500).filter(r => r.parentId === found.r.id).sort((a, b) => a.createdAt - b.createdAt).map(r => {
+    const children = store.sessions(500).filter(r => r.parentId === found.r.id).sort((a, b) => a.createdAt - b.createdAt)
+    const subs = children.map(r => {
       const working = r.status === "working" || r.status === "waiting", failed = r.status === "error" || (!working && !!r.error)
       const path = /^↳\s*([^·]+?)\s*·/.exec(r.title ?? "")?.[1] ?? r.id
       return { path, agent: r.provider, model: r.model ?? null, state: working ? "at work" : failed ? "failed" : "ended", ...(failed && r.error ? { error: r.error.replace(/\s+/g, " ").slice(0, 240) } : {}) }
@@ -984,15 +985,12 @@ async function goalNow(json: boolean): Promise<number> {
         if (done.length) lines.push(`Experiments ended since the goal was set: ${done.length}, of them ${done.length - own} by the paths and ${own} by the one that leads.`)
       } catch { /* said without it */ }
     }
-    // How many explore now, and which models have no path at work: with paths that end when their idea is spent,
-    // six of seven had ended after eighty minutes and one model explored alone (a live run, 2026-12-08). A model
-    // whose agent said a usage limit is reached is not among the free ones.
-    if (subs.length) {
-      const atWork = subs.filter(x => x.state === "at work")
-      const busy = new Set(atWork.map(x => `${x.agent} ${x.model ?? ""}`))
-      const free = [...new Set(subs.filter(x => x.state !== "at work" && x.model && !busy.has(`${x.agent} ${x.model}`) && !/usage limit/i.test(x.error ?? "")).map(x => x.model!))]
-      if (atWork.length < subs.length) lines.push(`At work now: ${atWork.length} of the ${subs.length} paths started.${free.length ? ` Their paths ended, and they have none now: ${free.join(", ")}.` : ""}`)
-    }
+    // how many explore now, and which models have no path at work (exploringSaid)
+    try {
+      const { exploringSaid } = await import("./collab/left")
+      const exploring = exploringSaid(subs.map((x, i) => ({ ...x, title: children[i]!.title ?? "" })))
+      if (exploring) lines.push(exploring)
+    } catch { /* said without it */ }
     if (json) out(JSON.stringify({ subAgents: subs, noPathYet: unused, goal: { sessionId: found.r.id, objective: found.k.objective ?? null, target: found.k.target ?? null, known: found.k.known ?? null, since: found.k.since, until: endless(found.k.until) ? null : found.k.until, leftMs: endless(found.k.until) ? null : found.k.until - now, still: found.k.still ?? 0 }, best: score ?? null, running, idle: idle ?? null }, null, 2) + "\n")
     else for (const l of lines) say(l)
     return 0

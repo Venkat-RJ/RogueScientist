@@ -149,6 +149,8 @@ export class ModelSession implements AgentSession {
   private full?: { tokens: number; window: number }
   private abort?: AbortController
   private busy = false
+  /** The model last said to be the one asked for (see where a turn begins). */
+  private announced?: string
   private pending = new Map<string, (optionId: string) => void>()
   /** What was said while a turn ran and the model has not read yet (steer): by the person, or gently by Rogue Scientist (a path's report). */
   private steering: Array<{ text: string; gently?: boolean }> = []
@@ -208,7 +210,13 @@ export class ModelSession implements AgentSession {
           this.opts.model = defaultModelId(models)
           if (!this.opts.model) throw new Error("No model reported. Specify a model ID or configure endpoints.<provider>.models.")
         }
-        emit({ type: "session", model: this.opts.model, cwd: this.opts.cwd, contextWindow: this.endpoint.context_window })
+        // The model asked for is said when it is first asked for and when it changes. Said at every turn, it was
+        // written over the name the service had answered with: a conversation of Claude stood as "opus" from the
+        // start of a turn to its first reply and as "claude-opus-5-5" after it, and the sums of a run gave the one
+        // model as two, with what each had used moving between them (a live run, 2026-12-15).
+        const asked = this.announced === this.opts.model ? undefined : this.opts.model
+        this.announced = this.opts.model
+        emit({ type: "session", ...(asked ? { model: asked } : {}), cwd: this.opts.cwd, contextWindow: this.endpoint.context_window })
         for (let round = 0; ; round++) {
           // no number of tool calls ends a turn unless the person set one (limits.max_tool_rounds, 0: none)
           if (this.maxRounds > 0 && round >= this.maxRounds) { emit({ type: "turn-end", reason: "limit", error: `Stopped after ${this.maxRounds} tool rounds (limits.max_tool_rounds).` }); return }

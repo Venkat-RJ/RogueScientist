@@ -115,11 +115,93 @@ test("a reply held to a schema: requests for listed tools or an answer, and the 
   expect(read({ calls: [{ tool: name, arguments: JSON.stringify({ path: "a b" }) }] })).toEqual(["", [[name, { path: "a b" }]]])
   // and so is such text with a line break standing as itself inside a string: a command of several lines came so
   expect(read({ calls: [{ tool: name, arguments: '{"path": "python -c \\"\nimport gen\n\tprint(1)\\"",\n "n": 2}' }] })).toEqual(["", [[name, { path: 'python -c "\nimport gen\n\tprint(1)"', n: 2 }]]])
+  // the one argument itself where the object belongs: read as that argument where the tool must be given exactly one
+  // and it is text, as the lead of a live run wrote its command (2026-12-15). A tool that must be given two is not guessed at.
+  const run = TOOLS.find(t => t.name === "run_command")!, write = TOOLS.find(t => t.name === "write_file")!
+  const one = (value: unknown) => { const r = decodeStructured(value, [run, write], "Claude"); return r.calls.map(c => [c.function.name, JSON.parse(c.function.arguments)]) }
+  expect(one({ calls: [{ tool: "run_command", arguments: "chmod +x work/run.sh; cd work && R='bin/roguescientist'; $R compute batch --name \"base\"" }] })).toEqual([["run_command", { command: "chmod +x work/run.sh; cd work && R='bin/roguescientist'; $R compute batch --name \"base\"" }]])
+  expect(one({ calls: [{ tool: "run_command", arguments: "\"ls -la\"" }] })).toEqual([["run_command", { command: "ls -la" }]])
+  for (const bad of ["  ", "{\"command\":", "[ -f a ] && echo b", "42"]) expect(() => decodeStructured({ calls: [{ tool: "run_command", arguments: bad }] }, [run, write], "Claude")).toThrow(InvalidReplyFormat)
+  expect(() => decodeStructured({ calls: [{ tool: "write_file", arguments: "notes.txt" }] }, [run, write], "Claude")).toThrow(InvalidReplyFormat)
+  // A request written as tags inside the answer is run by nobody, so the reply is not taken: it is asked for again,
+  // and told why. A tag that is only quoted, or names a tool that is not offered, is part of an answer.
+  const tag = (tool: string, more = "") => `<invoke name="${tool}">\n<parameter name="path">a${more}`
+  const brief = "```roguescientist\n{\"type\":\"brief\"}\n```"
+  try { decodeStructured({ answer: `${brief}\n\n\n${tag(name)}` }, tools, "Claude"); throw new Error("read") } catch (e) {
+    expect(e).toBeInstanceOf(InvalidReplyFormat)
+    expect((e as Error).message).toBe(`Claude wrote a request for the tool ${name} as text inside its answer, where nothing runs it. It began: ${JSON.stringify(tag(name))}`)
+    expect((e as InstanceType<typeof InvalidReplyFormat>).why).toBe(`It held a request for the tool ${name} written as text inside "answer", where nothing runs it. A tool is asked for in "calls", and words for the person may stand in "answer" beside it.`)
+  }
+  expect(() => decodeStructured({ answer: `  ${tag(name, "</parameter>\n</invoke>")}` }, tools, "Claude")).toThrow(InvalidReplyFormat)
+  expect(read({ answer: `A call is written so:\n\`\`\`\n${tag(name)}\n\`\`\`\nand no other way.` })[1]).toEqual([])
+  expect(read({ answer: `The tag ${tag(name)} begins a call.` })[1]).toEqual([]); expect(read({ answer: tag("no_such_tool") })[1]).toEqual([])
+  // with a request beside it in "calls", that request is run and the words stay as they are
+  expect(read({ calls: [{ tool: name, arguments: { path: "a" } }], answer: tag(other) })).toEqual([tag(other), [[name, { path: "a" }]]])
+  const { againSaid } = await import("../src/providers/claude-model")
+  expect(againSaid()).toBe('\nYour last reply could not be used. Give either "calls" or "answer", through the structured output and nothing else. Nothing of that reply reached the person or the Board, so anything it held (a message, a brief) has to be given again.')
+  expect(againSaid("It held a request written as text.")).toBe("\nYour last reply could not be used. It held a request written as text. Nothing of that reply reached the person or the Board, so anything it held (a message, a brief) has to be given again.")
   for (const bad of [null, [], "text", {}, { calls: [] }, { answer: "  " }, { calls: [{ tool: "no_such_tool", arguments: {} }] }, { calls: [{ tool: "no_such_tool", arguments: "{}" }] }, { calls: [{ tool: name }] }, { calls: [{ tool: name, arguments: [] }] }, { calls: [{ tool: name, arguments: "[1]" }] }, { calls: [{ tool: name, arguments: "{\"path\":" }] }, { calls: [{ tool: name, arguments: { path: "a" } }, "x"] }]) {
     expect(() => decodeStructured(bad, tools, "Claude")).toThrow(InvalidReplyFormat)
   }
 })
 
+test("a reply in words is shown as it is, also where it begins with a brief or a word in backticks; an attempt at the form of a request is not", async () => {
+  const { plainWords } = await import("../src/providers/cli-reply")
+  // as a live run's lead wrote its brief (2026-12-15): refused as "an invalid Rogue Scientist reply", and the run had no brief
+  const brief = '```roguescientist\n{"type":"brief","title":"2000-point tour","problem":"Given 2000 points in the plane, find a closed tour.","goal":{"objective":"the shortest tour","better":"lower"}}\n```\nI will measure the given tour first.'
+  for (const words of [brief, "`points.csv` holds 2000 rows.", "```python\nprint(1)\n```\nThat prints 1.", "Done.", "The length is 1051504.326."]) expect(plainWords(words)).toBe(true)
+  // an object, a list, a fence of JSON or of nothing, the keys of the form, the markup of a call: these pass the decoder and the list of tools
+  for (const tried of ['{"answer":"Done."}', '[{"tool":"read_file"}]', '```json\n{"tool":"read_file","arguments":{"path":"a"}}\n```', '```\n{"answer":"Done."}\n```', "```", 'I will read it: {"tool":"read_file","arguments":{"path":"a"}}', 'Here: "answer": "Done."', 'First this.\n<invoke name="read_file">', ""]) expect(plainWords(tried)).toBe(false)
+})
+test("a second request to Claude says why after the conversation where it goes in parts, and the words of the system stay what they were", async () => {
+  const { claudeAsk, againSaid, AGAIN_PART, PARTS_NOTE } = await import("../src/providers/claude-model")
+  const { structuredProtocol, protocol } = await import("../src/providers/cli-reply")
+  const kept = ["the tools and the history", "the history since"]
+  // the first request: the parts as they are kept
+  const first = claudeAsk(true, kept)
+  expect(first).toEqual({ system: `${structuredProtocol}\n${PARTS_NOTE}`, parts: kept })
+  // the second: the same words of the system, so what was read from the cache is read again, and one part more
+  const why = "It held a request for the tool run_command written as text."
+  const second = claudeAsk(true, kept, why)
+  expect(second.system).toBe(first.system)
+  expect(second.parts).toEqual([...kept, AGAIN_PART + againSaid(why).trim()])
+  expect(second.parts!.at(-1)).toContain("has to be given again")
+  // the parts kept for the conversation are what they were: the next reply is sent them, with what came since
+  expect(kept).toEqual(["the tools and the history", "the history since"])
+  expect(claudeAsk(true, kept, true).parts!.at(-1)).toBe(AGAIN_PART + againSaid().trim())
+  // a reply in text, where the command holds no schema: the same, with the words for that form
+  const text = claudeAsk(false, kept, true)
+  expect(text.system).toBe(claudeAsk(false, kept).system); expect(text.parts!.at(-1)).toContain("Even a short acknowledgement must be JSON")
+  // sent as one text there is nothing to read from a cache, and the reason stands with the words of the system as before
+  expect(claudeAsk(true, undefined, why)).toEqual({ system: structuredProtocol + againSaid(why) })
+  expect(claudeAsk(true, undefined)).toEqual({ system: structuredProtocol })
+  expect(claudeAsk(false, undefined, true).system.startsWith(protocol + "\nYour last response could not be decoded.")).toBe(true)
+  expect(claudeAsk(false, undefined).system).toBe(protocol + "\nYou may also return your final answer as plain text. Only a standalone JSON tool request can run a tool.")
+})
+test("what Claude's command could not read as JSON and hands over as text is taken when it is JSON after all, and refused with the reason when it is not", async () => {
+  const { handedOver } = await import("../src/providers/claude-model")
+  const { InvalidReplyFormat } = await import("../src/providers/cli-reply")
+  // as it is, where the command read it
+  const plain = { answer: "Done." }
+  expect(handedOver(plain)).toBe(plain); expect(handedOver(null)).toBeNull()
+  // text that is JSON after all says what it says, and goes through the same checks as any reply
+  expect(handedOver({ __unparsedToolInput: { raw: '{"calls":[{"tool":"read_file","arguments":{"path":"a"}}]}' } })).toEqual({ calls: [{ tool: "read_file", arguments: { path: "a" } }] })
+  expect(handedOver({ __unparsedToolInput: { raw: '["a"]' } })).toBeNull(); expect(handedOver({ __unparsedToolInput: { raw: '"words"' } })).toBeNull()
+  // as in a live run (2026-12-15): a command with quoted words inside it, the quotes written as they are. Nothing is mended
+  const raw = '{"calls": [{"tool":"run_command","arguments":{"command":"roguescientist compute batch --name "LK chains, fresh starts" --minutes 3"}}]}'
+  let refused: unknown
+  try { handedOver({ __unparsedToolInput: { raw } }) } catch (err) { refused = err }
+  expect(refused).toBeInstanceOf(InvalidReplyFormat)
+  const said = (refused as Error).message, why = (refused as InstanceType<typeof InvalidReplyFormat>).why!
+  expect(said).toMatch(/^Claude handed over a reply that is not JSON \(.+\), 135 characters\. It began: "\{\\"calls\\": \[\{\\"tool\\":\\"run_command\\"/)
+  // all of a short one is in how it began
+  expect(said.endsWith(`It began: ${JSON.stringify(raw)}`)).toBe(true)
+  expect(why).toMatch(/^What you handed over through the structured output was not JSON, so nothing in it could be read: .+\. Inside a text of JSON a double quote is written \\" and the end of a line \\n\.$/)
+  // a text cut short shows in how it ended
+  const cut = `{"answer": "${"The tour is shorter. ".repeat(12)}and the next`
+  try { handedOver({ __unparsedToolInput: { raw: cut } }) } catch (err) { refused = err }
+  expect((refused as Error).message.endsWith(`It ended: ${JSON.stringify(cut.slice(-160))}`)).toBe(true)
+})
 test("a model runs at the effort asked for, or the nearest one below it that it offers", () => {
   const all = ["low", "medium", "high", "xhigh", "max", "ultra"]
   expect(effortFor("high", all)).toBe("high")

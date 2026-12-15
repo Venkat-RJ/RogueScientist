@@ -83,10 +83,14 @@ const VIEWS_WITHIN_MS = 3 * 60_000
 /**
  * The other models Rogue Scientist asked for a view when it left the note at `at`: one row for each, with how it
  * stands. A view is a conversation Rogue Scientist started of itself, named "fresh-mind-…".
+ *
+ * A view answered only where its turn ended well. A turn stopped at a usage limit leaves its conversation idle with
+ * the service's words as its error, and no answer: Codex at its limit stood here as "answered in 7s" (a live run,
+ * 2026-12-15).
  */
 export function viewsOf(children: SessionRecord[], at: number, now: number, nameOf: (provider: string) => string): ViewRow[] {
   return children.filter(r => /^↳ fresh-mind/.test(r.title) && Math.abs(r.createdAt - at) <= VIEWS_WITHIN_MS).sort((a, b) => a.createdAt - b.createdAt).map(r => {
-    const state = r.status === "working" ? "thinking" as const : r.status === "error" ? "failed" as const : "answered" as const
+    const state = r.status === "working" ? "thinking" as const : r.status === "error" || r.error ? "failed" as const : "answered" as const
     return { key: r.id, agent: nameOf(r.provider), ...(r.model && r.model !== "default" ? { model: r.model } : {}), state, ms: Math.max(0, (state === "thinking" ? now : r.updatedAt) - r.createdAt) }
   })
 }

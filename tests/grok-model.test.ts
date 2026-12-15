@@ -1,6 +1,6 @@
 /** Grok through xAI's own command (src/providers/grok-model.ts): what is read of its sign-in, its models and its plan. */
 import { expect, test } from "bun:test"
-import { grokLimits, grokModels, grokSent, grokUsage } from "../src/providers/grok-model"
+import { grokLimits, grokLimitSaid, grokModels, grokSent, grokUsage } from "../src/providers/grok-model"
 import { familyOf } from "../src/board/second"
 import { agentMark } from "../src/ui/kit/marks"
 
@@ -24,6 +24,10 @@ test("the plan as `grok usage` says it: its name, the share used and when it sta
   expect(grokUsage("Usage: 3%\nNext reset: January 2, 08:00\n", new Date(2026, 11, 30).getTime()).resetsAt).toBe(new Date(2027, 0, 2, 8, 0).getTime())
   // nothing is made up where the command said nothing
   expect(grokUsage("", now)).toEqual({}); expect(grokLimits({})).toBeUndefined()
+  // a failed call that says the allowance is used up is a limit, whatever the count of the plan says at that moment
+  expect(grokLimitSaid("Error: You've hit your usage limit: Premium gives you more Agent usage, plus Grok Bot, Grok, and X.")).toBe(true)
+  expect(grokLimitSaid("The usage limit has been reached for this plan.")).toBe(true)
+  for (const other of ["", "error_during_execution", "check the installed Grok command and its sign-in", "The solver hit its iteration limit twice."]) expect(grokLimitSaid(other)).toBe(false)
 })
 
 test("what a reply was sent, in the words of the other routes", () => {

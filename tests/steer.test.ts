@@ -24,6 +24,17 @@ async function turn(model: ModelSession, prompt: string, on?: (e: AgentEvent) =>
 const call = (id: string, name: string, args: object) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } })
 const said = (request: CompletionRequest) => request.messages.map(m => `${m.role}: ${typeof m.content === "string" ? m.content : ""}`)
 
+test("the model asked for is said when it is first asked for and when it changes, and not at every turn", async () => {
+  // a service that answers with its own name for the model, as Claude does ("opus" asked for, "claude-opus-5-5" answering)
+  const model = session(request => { request.emit({ type: "session", model: "test-2026" }); return { text: "ok", calls: [] } })
+  const names = async () => (await turn(model, "hi")).flatMap(e => (e.type === "session" && e.model ? [e.model] : []))
+  expect(await names()).toEqual(["test", "test-2026"])
+  // the turns after: the name the service answered with is not written over by the name asked for
+  expect(await names()).toEqual(["test-2026"]); expect(await names()).toEqual(["test-2026"])
+  await model.setModel("other")
+  expect(await names()).toEqual(["other", "test-2026"]); expect(await names()).toEqual(["test-2026"])
+})
+
 describe("a message of the person while the agent works (/steer)", () => {
   test("is read before the next step, and what the last reply still asked for is not run", async () => {
     const seen: string[][] = []

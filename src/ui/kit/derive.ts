@@ -32,7 +32,7 @@ export interface HelperView {
 export interface Delegation { helpers: HelperView[]; answered: boolean }
 
 /** A conversation Rogue Scientist started of itself, by its title: a mind that only thought (THOUGHT in board/second.ts) or the literature survey (SURVEY in prior/survey.ts). */
-const OWN_START = /^↳ (fresh-mind|think-|prior-work · )/
+export const OWN_START = /^↳ (fresh-mind|think-|prior-work · )/
 /** The agents an entry asked for, in the order it asked. Empty when it asked for none. */
 export const asksOf = (item: Item) => (item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate") ? asked(item) : [])
 /** What an answer asked for, read once for the answer as it stands (keptFor). For reading only. */

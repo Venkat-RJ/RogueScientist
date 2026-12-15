@@ -22,6 +22,9 @@ test("of what Google lists for a key, the Gemini models that answer in text, and
 test("the key is told apart from Antigravity in a list, with the same maker's mark", () => {
   expect(agentMark("Gemini API")).toMatchObject({ short: "Gemini API", glyph: "◆" })
   expect(agentMark("Antigravity").short).toBe("Gemini")
+  // by its id, as the commands have it, a service is named as by its name: the Gemini API is not Antigravity's Gemini
+  expect(agentMark("google")).toEqual(agentMark("Gemini API")); expect(agentMark("antigravity").short).toBe("Gemini")
+  for (const [id, name] of [["openrouter", "OpenRouter"], ["zai", "Z.ai"], ["groq", "Groq"]] as const) { expect(agentMark(id).short).toBe(name); expect(agentMark(id)).toEqual(agentMark(name)) }
 })
 
 test("a pasted key is checked by asking for the list of models, and kept only when Google accepts it", async () => {

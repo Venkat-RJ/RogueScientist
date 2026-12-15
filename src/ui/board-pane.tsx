@@ -40,7 +40,7 @@ import { FRAME_MIN_W } from "./kit/section"
 import { fit, metricRows, tableLines, wrapText } from "./kit/layout"
 import { AttemptsCard, attemptRowId, attemptsShown } from "./attempts-view"
 import { attemptTurns, attemptsOf, foldRepeats, standing, writerOf } from "./kit/attempts"
-import { clockAt, endless, kept, targetText } from "../board/keep"
+import { clockAt, endless, goalOver, kept, targetText } from "../board/keep"
 import { agentMark } from "./kit/marks"
 import { outcomes } from "./kit/derive"
 import { openedRowAlign } from "./transcript"
@@ -697,13 +697,23 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
   // The goal the person set (/goal) is the first thing of the brief: what is to be reached, until when, and what
   // Rogue Scientist did about it last. It is said here and not in the chat.
   const goalSet = kept.get(sessionId)
+  // A goal that ended is not "pending", the word for a row with no value yet: it says what the goal was, as the
+  // brief has it, and since when and why it is no longer kept (a run at rest read "Goal pending", 2026-12-15).
+  const goalEnded = goalSet ? undefined : goalOver(items)
   const goalRows = (() => {
-    if (!goalSet) return null
+    if (!goalSet && !goalEnded) return null
     const inner = cardInner(width), label = inner < 50 ? 0 : 11, room = Math.max(8, inner - label)
     const field = (name: string, rows: string[], fg: string, key: string) => <box key={key} flexDirection="row" flexShrink={0}>
       {label ? <text fg={c.faint} wrapMode="none" selectable={false} width={label} flexShrink={0}>{name}</text> : null}
       <box flexGrow={1} flexShrink={1} minWidth={0}>{rows.map((row, i) => <text key={i} fg={fg} wrapMode="none">{row}</text>)}</box>
     </box>
+    if (!goalSet) {
+      const was = briefed?.brief.goal?.objective, how = `no longer kept since ${clockAt(goalEnded!.ts)} · ${goalEnded!.why}`
+      return <box flexShrink={0} marginBottom={briefed && !briefShut ? 1 : 0}>
+        {field("Goal", wrapText(label ? was ?? how : `Goal: ${was ?? how}`, room), was ? c.text : c.muted, "g")}
+        {was ? field("", wrapText(how, room), c.muted, "s") : null}
+      </box>
+    }
     const left = Math.max(0, goalSet.until - Date.now())
     const stands = [...(endless(goalSet.until) ? ["no time limit"] : [`until ${clockAt(goalSet.until)}`, `${span(left)} left`]), goalSet.asked > 1 ? `sent on ${goalSet.asked - 1} ${goalSet.asked === 2 ? "time" : "times"}` : "", goalSet.still ? `${goalSet.still} ${goalSet.still === 1 ? "turn" : "turns"} without real gain` : ""].filter(Boolean).join(" · ")
     return <box flexShrink={0} marginBottom={briefed && !briefShut ? 1 : 0}>

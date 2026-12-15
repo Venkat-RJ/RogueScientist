@@ -25,6 +25,61 @@ by GPT via Codex.
 
 **Not good enough yet**
 
+- **Three hours of research moved the hidden score by nothing, and
+  nothing in the run could see it.** A night on one task of a benchmark
+  for research agents (15 December 2026, led by Claude Opus, ten research
+  paths, 169 attempts): the model as it stood after one hour scored 0.8076
+  on the hidden year, after four hours 0.8067, and one default model with
+  no research 0.8060. The lead's own holdout said 0.828 from the first
+  hour on. Its holdout was rows of the year it trained on, with columns
+  taken out to stand for a later batch, and the year itself costs every
+  model about 0.02. The Board said that the last ten bests were inside
+  the noise of the measure. Nothing said that the measure was the thing
+  to doubt, and no view from outside or path took a held-out year as its
+  question. See "A night on a benchmark task for research agents" in
+  [testing.md](testing.md).
+- **A lead that is done can only say the goal cannot be reached.** In the
+  same run the person had written "whatever is in artifacts/ four hours
+  from now is what gets graded". The lead wrote that into the brief's
+  budget and set a goal with no time, so the message that keeps it at work
+  read "the goal is open, with no time limit" to the end. With 38 minutes
+  left and a checked model it ended its reply with "Cannot be reached:",
+  the one last line that ends a goal by the agent's own word. Another
+  model was asked to check that, answered that running out of time is no
+  limit of the problem, the lead said it again, and the Inbox then read
+  "the agent says the goal cannot be reached". What is true is that the
+  agent says it is done and the time is nearly up. Had it not stopped, it
+  would have been kept working past the fourth hour with no word.
+- **An agent is not told when the person spoke.** The person wrote "four
+  hours from now" at 00:54. The lead reckoned its four hours from 00:46,
+  the date of the folder in the output of its first `ls -l`, the only time
+  it had seen. A message carries its time in the record and the model is
+  not given it. After a restart, or once the oldest part of a long
+  conversation is a summary, a time said in words has no start at all.
+- **A job that runs in a container is measured as the program that
+  started it.** 33 of the 177 jobs of that run ended with exit code 137,
+  every one a `docker run`: the paths trained in the grading image, up to
+  eight containers at once, in the 7.75 GB Docker has on this Mac. What a
+  path read was "Command exited with code 137, and the program wrote
+  nothing. It ran for 38s and used about 0.0 of the 15 processor cores
+  here." The Compute pane showed such a job at 0% of a core and 30 MB,
+  `roguescientist compute resources` said 24 GB of memory, which is the
+  Mac's and not what a container gets, and that 137 is a kill is said
+  nowhere. The paths worked it out at the cost of those jobs.
+- **Some replies of Claude are asked for a second time.** 23 of some 860
+  in that run. Seven were a command as bare text, which is read since. The
+  other sixteen held no request and no answer: text the command could not
+  read as JSON (a command with quoted words inside it, the quotes written
+  as they are), or an empty reply. Such a reply is refused with what was
+  wrong, asked for once more, and the second request now reads the
+  conversation from the cache. Whether the count of them falls with what
+  Claude is told then has not been seen.
+- **Views asked through Antigravity come back as the person's recent
+  work.** Each view Rogue Scientist asks of Antigravity is a conversation
+  in Antigravity's own history. The welcome screen lists the histories of
+  other tools, and after a night of two rounds of views six of the eleven
+  rows of "Recent" read "/plan A view from outside is wanted, and only
+  that" (2026-12-15).
 - **Nine lines of work landed on one score, and nothing said so.** Read
   from the record of a run on Santa 2026 (11 December 13:36 to 22:00, led
   by Claude): 30 research paths in 9 lines of work, the attempts spread as
@@ -65,8 +120,11 @@ by GPT via Codex.
   - Of Claude replies from before the tokens were counted as numbers, what
     was sent is read from the activity log and what came back is not
     known. Their list price is of what was sent.
-  - Where a Claude reply is cut at a call of a tool, what came back is the
-    count the service had said by then.
+  - Of Claude replies from before 15 December 2026, what came back is
+    counted far too small, and their list price with it: the count was
+    taken as it stood when the reply began, 158 tokens for some 15,000
+    written in a run of that night. Since then it is taken from the
+    closing line of Claude's command, which is waited for a moment.
   - A model with no row in the price table costs nothing in the sum, and
     the pane says how many there are. The table has Claude and GPT models;
     the models of Hugging Face, NVIDIA, OpenRouter, Groq, Google, Grok and
@@ -81,7 +139,16 @@ by GPT via Codex.
     usage limit or for the person counts as work.
   - Jobs are those of the project folder, also ones another conversation
     in that folder started.
-  - Not seen in a real run.
+  - The time a run was worked on is counted from its goal, and the time
+    of its agents from the first message. A run whose brief came eight
+    minutes late read "worked on for 1m 34s" beside "Agents: 17 min in 13
+    turns" (2026-12-15).
+  - An answer through OpenRouter's free router can come with no count of
+    tokens: the model behind the router sent none, once of two answers in
+    a run of 15 December 2026.
+  - Read in two real runs on 15 December 2026, the pane and the command:
+    see "A night on a benchmark task for research agents" in
+    [testing.md](testing.md).
 
 - **A run that gains a little every hour.** The same run, a day on: its
   own best went from 153,220 to 132,614 in 357 steps, half of them 14 or
