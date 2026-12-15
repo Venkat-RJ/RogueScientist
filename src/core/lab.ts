@@ -8,7 +8,8 @@ import type {
   PermissionRequest, Provider, SessionRecord, Source, Space, Target,
 } from "./types"
 import { SPACE_NAME, cut, defaultModelId, short, uid } from "./types"
-import { clockAt, clockLine } from "./format"
+import { clockAt, clockLine, dollars } from "./format"
+import { priceOf } from "./prices"
 import { spentBefore } from "./spent"
 import { Bus } from "./bus"
 import { mergeLimits, namedATime, stillReached } from "./limits"
@@ -302,19 +303,24 @@ export class Lab {
     const from = choices.length ? turn % choices.length : 0
     // of an agent some of whose models the person keeps from paths, only the others are named
     const partly = choices.filter(p => this.modelsFor(p.id, "paths").length < (this.models.get(p.id) ?? []).length).map(p => `${p.id} (${p.name})`)
-    const providers = [...choices.slice(from), ...choices.slice(0, from)].map(p => {
+    let priced = false
+    const providers =[...choices.slice(from), ...choices.slice(0, from)].map(p => {
       const ids = this.modelsFor(p.id, "paths")
       // a fact the agent said of itself, and no advice: an agent whose allowance is used up cannot take a task now
       const l = this.limits.get(p.id), now = Date.now()
       const back = l?.windows.filter(w => w.usedPercent >= 100 && w.resetsAt !== undefined && w.resetsAt > now).map(w => w.resetsAt!).sort((a, b) => a - b)[0]
       const when = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
       const used = l && stillReached(l, now) ? `; it said on ${when(l.at)} that a usage limit of its is reached (${l.reached})${back ? `, back ${when(back)}` : namedATime(l, now) ? "" : ", and named no time: whether that holds now is not known"}` : ""
-      return `${p.id} (${p.name}; ${p.note ? p.note + "; " : ""}${ids.length ? "models: " + ids.join(", ") : "provider default"}${used})`
+      // A lead told to begin with the light models of each family and to know them "from what is said of each in the
+      // list" read "sonnet, opus, haiku, fable" and started fable as a light one, the heaviest of the four by its maker's
+      // price (a live run, 2026-12-16). The price is a fact Rogue Scientist holds (prices.ts); which model to take stays the lead's.
+      const named = ids.map(id => { const at = priceOf(id); if (!at) return id; priced = true; return `${id} (${dollars(at.input)} in, ${dollars(at.output)} out)` })
+      return `${p.id} (${p.name}; ${p.note ? p.note + "; " : ""}${ids.length ? "models: " + named.join(", ") : "provider default"}${used})`
     })
     // what this agent was offered, for roguescientist goal: it names the ones that have had no path yet
     try { this.store.set(`offered:${s.record.id}`, choices.map(p => { const ids = this.modelsFor(p.id, "paths"); return { id: p.id, name: p.name, ...(ids.length > 1 ? { models: ids } : {}), ...(p.note ? { router: true } : {}) } })) } catch { /* said without it */ }
     const most = Math.max(1, this.config.limits.max_concurrent_agents)
-    const catalog = `Rogue Scientist lead session ID: ${s.record.id}. Agents available here: ${providers.join(", ") || "none"}. Use these provider and model IDs when discussing model choices. Availability and quota can change. ${most} agents may work at the same time here, you included: one asked for beyond that waits for a free place.${partly.length ? ` Of ${partly.join(", ")} only the models listed are given a path, by the person's setting: a path asked for on another model of ${partly.length > 1 ? "theirs" : "its"} is not started.` : ""}${keptOnes.length ? ` Not on that list, and given no path: ${keptOnes.join(", ")}, which the person keeps for thinking. Rogue Scientist asks them for the view from outside when the best score has hardly moved, and roguescientist think AGENT "question" puts one question to one of them at any time and prints its answer. An agent asked so has no tools and sees nothing of this work: the question has to hold all it needs.` : ""}`
+    const catalog = `Rogue Scientist lead session ID: ${s.record.id}. Agents available here: ${providers.join(", ") || "none"}.${priced ? " Beside a model is its list price where Rogue Scientist knows one: dollars for a million tokens sent to it and for a million it writes, through its maker's paid service, as the maker lists them. A subscription is not billed by the token, so on one this is not what a path costs." : ""} Use these provider and model IDs when discussing model choices. Availability and quota can change. ${most} agents may work at the same time here, you included: one asked for beyond that waits for a free place.${partly.length ? ` Of ${partly.join(", ")} only the models listed are given a path, by the person's setting: a path asked for on another model of ${partly.length > 1 ? "theirs" : "its"} is not started.` : ""}${keptOnes.length ? ` Not on that list, and given no path: ${keptOnes.join(", ")}, which the person keeps for thinking. Rogue Scientist asks them for the view from outside when the best score has hardly moved, and roguescientist think AGENT "question" puts one question to one of them at any time and prints its answer. An agent asked so has no tools and sees nothing of this work: the question has to hold all it needs.` : ""}`
     if (this.config.helpers === "off") return catalog
     return [
       catalog,

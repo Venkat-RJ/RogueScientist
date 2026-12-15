@@ -294,7 +294,10 @@ this page:
 - The swarm grows: the fast and light models of each agent begin, several side
   by side, and the stronger models of the same families come in when there are
   results to build on. Each new path is given the attempts so far. The agent
-  that leads judges the moment from the results.
+  that leads judges the moment from the results. Which models are light it
+  reads from its list of agents, where each model with a known list price has
+  it beside its name (dollars for a million tokens in and out): a lead given
+  the names alone took fable for a light model.
 
 ### Say an idea before running it
 

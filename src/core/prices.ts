@@ -10,7 +10,7 @@
 import { readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { homeWhere } from "../store/paths"
-import type { Spent } from "../core/types"
+import type { Spent } from "./types"
 
 export interface Price {
   /** The model's name, or a part of it: the row is for every model whose name holds it. An exact name wins. */

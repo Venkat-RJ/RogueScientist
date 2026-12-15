@@ -8,7 +8,7 @@
  * conversation its tokens, the goal its time, and the sum of a run of a day was made by hand, twice.
  *
  * Money is two figures and never one. `paid` left an account: what jobs on a machine that is paid for came to.
- * `list` is what the tokens would cost through each service's paid API (src/board/prices.ts): a run on a person's
+ * `list` is what the tokens would cost through each service's paid API (src/core/prices.ts): a run on a person's
  * plans is not billed by the token, and this is still what it used. What a run took of a plan's allowance no
  * service says for a conversation, and it is not here.
  *
@@ -18,7 +18,7 @@
 import type { SessionRecord, Spent } from "../core/types"
 import type { ComputeJob, ComputeResource } from "../compute/types"
 import { spentBefore } from "../core/spent"
-import { listCost, priceOf, type Price } from "./prices"
+import { listCost, priceOf, type Price } from "../core/prices"
 import { dollars, hours, span, tokens } from "../core/format"
 
 /** What the sums are read from: the store, as far as it is needed. */

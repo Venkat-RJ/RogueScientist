@@ -1282,9 +1282,11 @@ counts by the reply says what the reply used (`used` on the usage event;
 Claude's does). A conversation from before the sum was kept is read from
 what its record holds (`src/core/spent.ts`): its service's last sum, or,
 for Claude, the sentence of the activity log each reply wrote. List prices
-are one table, `src/board/prices.ts`, each row with its source and the day
+are one table, `src/core/prices.ts`, each row with its source and the day
 it was read; `prices.json` in the home folder holds a person's own rows,
-which are looked at first. The Spent pane (`src/ui/spent-pane.tsx`, pane
+which are looked at first. The same prices stand beside each model in the
+list the agent that leads is given (`leadCatalog` in `src/core/lab.ts`), so
+it can tell a light model from a heavy one. The Spent pane (`src/ui/spent-pane.tsx`, pane
 kind `spent`, rows in `src/ui/kit/spent.ts`) reads the sums every second,
 and `src/boot.ts` opens it under the sub agents, and gives the two
 columns their rows once for a conversation (`rowsOnce`). `roguescientist spent` prints

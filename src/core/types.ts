@@ -229,7 +229,7 @@ export interface Usage {
 /**
  * Tokens a conversation used, summed: all that was sent (`input`, what was read from the cache included), what of
  * it was read from the cache and what was written to it, and what came back. Kept apart because each has a price
- * of its own (src/board/prices.ts).
+ * of its own (src/core/prices.ts).
  */
 export interface Spent { input: number; cached: number; written: number; output: number }
 

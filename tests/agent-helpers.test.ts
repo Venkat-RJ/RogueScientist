@@ -1462,6 +1462,25 @@ describe("what agents are told", () => {
     expect(rec.seen[0]!.instructions).not.toContain("<roguescientist-delegate")
     expect(rec.seen[0]!.instructions).not.toContain("Pick an individual model")
   })
+  test("each model in the lead's list carries its list price where one is known, so a light model is told from a heavy one", async () => {
+    // a lead read "sonnet, opus, haiku, fable" with nothing beside them and started fable as a light model (2026-12-16)
+    const rec = recording()
+    const priced: Provider = { ...rec.providers[0]!, async listModels() { return [{ id: "haiku", label: "haiku", default: true }, { id: "fable", label: "fable" }, { id: "sim-1", label: "sim-1" }] } }
+    const t = await setup({}, [priced])
+    const a = t.start("summarise")
+    await until(() => t.idle(a) && t.answers(a).length > 0)
+    const told = rec.seen[0]!.instructions!
+    expect(told).toContain("models: haiku ($0.10 in, $0.50 out), fable ($8.00 in, $40.00 out), sim-1)")
+    expect(told).toContain("Beside a model is its list price where Rogue Scientist knows one")
+    expect(told).toContain("A subscription is not billed by the token")
+    // where no model has a price, nothing is said of prices
+    const plain = recording()
+    const u = await setup({}, [plain.providers[0]!])
+    const b = u.start("summarise")
+    await until(() => u.idle(b) && u.answers(b).length > 0)
+    expect(plain.seen[0]!.instructions).toContain("models: sim-1, sim-2)")
+    expect(plain.seen[0]!.instructions).not.toContain("list price")
+  })
   test("a lead learns every model, then receives catalog changes on the same connection", async () => {
     let ids = Array.from({ length: 12 }, (_, i) => `choice-${i + 1}`)
     const models = () => ids.map(id => ({ id, label: id }))
