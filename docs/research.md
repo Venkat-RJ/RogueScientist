@@ -725,7 +725,9 @@ Rogue Scientist ends a goal in these cases:
    project. The best result known of others is no such score: it is a fact,
    kept with the goal as "known", it ends nothing, and Rogue Scientist uses it
    only to tell a gain worth the name from one that is not.
-3. **The person stops a turn**, or asks the agent to pause.
+3. **The person stops a turn or its research paths**, or asks the agent to
+   pause. The stop key ends the goal whatever the agent was doing: at work in
+   a turn, or waiting on its paths.
 4. **The agent says the goal cannot be reached, or that the work is finished**
    ("Cannot be reached:" or "Finished:" as the last line of a reply; "Finished:"
    only where the person named no score to stop at), and says so again after

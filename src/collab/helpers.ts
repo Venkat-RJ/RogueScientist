@@ -25,7 +25,7 @@ import type { Store } from "../store/db"
 import { titleFrom } from "../core/lab"
 import { uid, type PermissionRequest, type Provider } from "../core/types"
 import { distinct, precise, span } from "../core/format"
-import { KEEP_OPENING, KEEP_TOGETHER, kept } from "../board/keep"
+import { KEEP_OPENING, KEEP_TOGETHER, keeping, kept } from "../board/keep"
 import { KNOWN_OF_A_PATH } from "./drawbacks"
 import { readScoreFile } from "../board/judge"
 import { stillReached } from "../core/limits"
@@ -980,13 +980,20 @@ export class Helpers {
     return parts.join("\n\n")
   }
 
-  /** Stop everything a conversation asked for: an open request is closed, working helpers are stopped. */
+  /**
+   * Stop everything a conversation asked for: an open request is closed, working helpers are stopped. Only the person
+   * stops them this way (the stop key while the conversation waits on its paths, or "stop all").
+   */
   async stop(leadId: string) {
     const batch = this.batches.get(leadId)
     if (!batch) return
     if (batch.state === "asking") { this.withdraw(batch, "You closed the request for help. Nothing was started."); return }
     batch.stopped = true
     this.log(leadId, "helpers.stopped", "user", "Stopped the agents this conversation asked for")
+    // A goal it was kept at ends with them, as when the person stops its turn: the stop key does one thing whatever
+    // the agent was doing. Kept, the goal sent it on nine minutes later, and it started six more paths and spent a
+    // service's usage limit, though the person had been told it waits for their word (Kaggle Titanic, 2026-12-15).
+    keeping.keeper?.stop(leadId, "you stopped its research paths")
     // a helper's own helpers end with it
     await Promise.all(batch.helpers.filter(h => h.status === "running").flatMap(h => [this.stop(h.sessionId), this.lab.cancel(h.sessionId)]))
   }

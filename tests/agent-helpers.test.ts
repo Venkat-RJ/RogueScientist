@@ -13,7 +13,7 @@ import { ORCHESTRATE } from "../src/collab/prompts"
 import { pathOf } from "../src/core/name"
 import { PATH_MINUTES, parseDelegates, presentHandoff, presentable, type HelperAsk } from "../src/core/handoff"
 import { writeFileSync } from "node:fs"
-import { kept, restartNote } from "../src/board/keep"
+import { KEEP_OPENING, Keeper, keeping, kept, restartNote } from "../src/board/keep"
 import { clockAt } from "../src/core/format"
 import { readScoreFile } from "../src/board/judge"
 import { CROSS, chooseFresh, chooseFreshAll, chooseSecond, freshAsk, freshAsks, freshTask, lastThought } from "../src/collab/second"
@@ -196,6 +196,32 @@ describe("helpers on request", () => {
     expect(t.notices(lead).join("\n")).toContain("You stopped the agents this conversation asked for")
     await settle(150)
     expect(t.reports(lead)).toEqual([]) // and nothing arrives late
+  })
+
+  test("stopping the paths ends the goal the conversation was kept at, so nothing sends it on after", async () => {
+    const t = await setup()
+    const was = keeping.keeper, keeper = new Keeper(t.lab, 20, 60)
+    keeping.keeper = keeper
+    try {
+      const lead = t.start('delegate @codex "slow one" @claude "slow two"')
+      await t.asked(lead)
+      await t.answer(lead, "allow")
+      await until(() => t.helpers.running(lead.record.id).length === 2)
+      keeper.start(lead.record.id, { minutes: 50, turns: 50 })
+      expect(kept.has(lead.record.id)).toBe(true)
+      const sentOn = () => lead.items.filter(i => i.kind === "user" && i.text.includes(KEEP_OPENING)).length
+      await t.helpers.stop(lead.record.id)
+      // the same stop key that ends the goal when it stops a turn ends it here too
+      expect(kept.has(lead.record.id)).toBe(false)
+      await until(() => !t.helpers.active(lead.record.id), 8000)
+      const said = t.notices(lead).join("\n")
+      expect(said).toMatch(/Rogue Scientist no longer keeps this agent working: you stopped its research paths\. It was asked to go on/)
+      expect(said).toContain("You stopped the agents this conversation asked for. Nothing was sent back; reply to tell the agent how to go on.")
+      const n = sentOn()
+      await settle(400)
+      expect(sentOn()).toBe(n) // and it waits for the person's word, as it was said
+      expect(lead.record.status).toBe("idle")
+    } finally { keeper.dispose(); keeping.keeper = was }
   })
 
   test("stopping one helper in its own pane lets the other finish; the agent is told which was stopped", async () => {
