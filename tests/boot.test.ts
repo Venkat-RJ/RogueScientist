@@ -369,8 +369,9 @@ describe("the literature survey, when the one that leads asks for it", () => {
       const rows = readFileSync(join(cwd, ".roguescientist-research/prior-work/record.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { kind: string; state: string; lead: string; by: string; file?: string })
       expect(rows.map(r => `${r.kind} ${r.state}`)).toEqual(["survey started", "survey ended"])
       // the survey as it was written is kept as a file beside the record, and the row of its end says where
-      expect(rows[1]!.file).toBe(".roguescientist-research/prior-work/survey.md")
+      expect(rows[1]!.file).toMatch(/^\.roguescientist-research\/prior-work\/survey-\d{8}-\d{6}\.md$/)
       const kept = readFileSync(join(cwd, ".roguescientist-research/prior-work/survey.md"), "utf8")
+      expect(readFileSync(join(cwd, rows[1]!.file!), "utf8")).toBe(kept)
       expect(kept.trim().length).toBeGreaterThan(0); expect(told[0]).toContain(kept.trim())
       expect(rows[0]!.lead).toBe(id); expect(rows[0]!.by).toBe(surveys()[0]!.id)
       // a later turn starts no second survey for the same ask; a new ask, later in the work, does

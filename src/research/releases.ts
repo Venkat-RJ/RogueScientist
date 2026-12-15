@@ -9,7 +9,7 @@ import { evidence } from "./evidence"
 
 import { releaseDir as dir, releaseRecord as record, releaseRoot as root, type Release } from "./release-state"
 
-export async function prepareRelease(kind: string, destination: string, jobId: string, artifact: string, remotePath?: string, project = process.cwd(), sample?: string, note?: string) {
+export async function prepareRelease(kind: string, destination: string, jobId: string, artifact: string, remotePath?: string, project = process.cwd(), sample?: string, note?: string, /** The noise of the measure of the project's score file now, where it says one (Release.noise). */ noise?: number) {
   if (kind !== "kaggle" && kind !== "model" && kind !== "dataset") throw new Error("Choose kaggle, model or dataset.")
   if (!(kind === "kaggle" ? /^[a-z\d][a-z\d_-]*$/i : /^[\w.-]+\/[\w.-]+$/).test(destination)) throw new Error("Invalid destination.")
   const proof = await evidence(jobId)
@@ -49,7 +49,8 @@ export async function prepareRelease(kind: string, destination: string, jobId: s
     }
     const request: Release = { id, project: proof.job.project, jobId, kind, destination, artifact, remotePath: path,
       visibility, parent, validation, sha256, bytes: statSync(payload).size, status: "pending",
-      ...(note?.trim() ? { note: note.replace(/\s+/g, " ").trim().slice(0, 160) } : {}) }
+      ...(note?.trim() ? { note: note.replace(/\s+/g, " ").trim().slice(0, 160) } : {}),
+      ...(typeof noise === "number" && Number.isFinite(noise) && noise >= 0 ? { noise } : {}) }
     writeState(join(dir(id), "evidence.json"), proof)
     // One request waits for a destination, the newest: those that waited for it are withdrawn in the same step
     // that writes this one, so that no moment holds two and none is lost where the writing fails.

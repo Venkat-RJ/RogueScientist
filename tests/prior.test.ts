@@ -482,14 +482,20 @@ describe("the literature survey, in words", () => {
     expect(surveySaid(project, { who: "x", report: "a".repeat(41_000) }).includes("… (cut here; 1,000 more characters are in the survey's own conversation)")).toBe(true)
     // one as long as a real one was (16,227 characters) is given whole
     expect(surveySaid(project, { who: "x", report: "a".repeat(16_227) })).not.toContain("cut here")
-    const file = keepSurvey(project, "a".repeat(41_000))
-    expect(file).toBe(".roguescientist-research/prior-work/survey.md"); expect(readSurvey(project)).toBe("a".repeat(41_000) + "\n"); expect(readSurvey(tempDir())).toBeUndefined()
+    // a survey is kept in a file of its own, named by when it ended, and the latest is at survey.md as well: a second
+    // survey leaves the file of the first as it was written (an outside review, 2026-12-15)
+    const at = Date.UTC(2026, 11, 15, 9, 5, 7)
+    const earlier = keepSurvey(project, "the first survey", at)
+    expect(earlier).toBe(".roguescientist-research/prior-work/survey-20261215-090507.md"); expect(readSurvey(project)).toBe("the first survey\n")
+    const file = keepSurvey(project, "a".repeat(41_000), at)
+    expect(file).toBe(".roguescientist-research/prior-work/survey-20261215-090507-2.md"); expect(readSurvey(project)).toBe("a".repeat(41_000) + "\n"); expect(readSurvey(tempDir())).toBeUndefined()
+    expect(readFileSync(join(project, earlier), "utf8")).toBe("the first survey\n"); expect(readFileSync(join(project, file), "utf8")).toBe("a".repeat(41_000) + "\n")
     const kept = surveySaid(project, { who: "x", report: "a".repeat(41_000), file })
     // the lines of work are said in the order the survey wrote them
     const two: PriorRow[] = [...rows, { kind: "note", at: 7000, url: "https://example.org/a", authors: "Roth", year: 1978, line: "Bounds", does: "A bound." }, { kind: "note", at: 7100, url: "https://example.org/b", authors: "Okafor", year: 2003, line: "Bounds", does: "A proof." }]
     expect(recordSaid(two, true).split("\n\n")[2]).toBe("The noted works by line of work, the earliest of each line first:\n- Bounds (2): Roth 1978 · Okafor 2003\n- Packings built by hand (1): Friedman 2009\n- No line of work named (1): squarepack")
     expect(recordSaid(two, true, false, ["Packings built by hand", "Bounds"]).split("\n\n")[2]).toBe("The noted works by line of work, the earliest of each line first:\n- Packings built by hand (1): Friedman 2009\n- Bounds (2): Roth 1978 · Okafor 2003\n- No line of work named (1): squarepack")
-    expect(kept).toContain("… (cut here; 1,000 more characters are in .roguescientist-research/prior-work/survey.md)"); expect(kept).toContain("The survey as it was written is kept at .roguescientist-research/prior-work/survey.md.")
+    expect(kept).toContain("… (cut here; 1,000 more characters are in .roguescientist-research/prior-work/survey-20261215-090507-2.md)"); expect(kept).toContain("The survey as it was written is kept at .roguescientist-research/prior-work/survey.md.")
   })
   test("how it stands is read from its rows", () => {
     expect(surveyOf([])).toBeUndefined()

@@ -21,7 +21,7 @@ import { readScoreFile } from "../board/judge"
 import { kept } from "../board/keep"
 import { targetText } from "../board/goal"
 import { NO_END, type SecondLevel } from "../board/plateau"
-import { stillReached } from "../core/limits"
+import { namedATime, stillReached } from "../core/limits"
 import { ideasOf } from "./ideas"
 import { lastAssistantText } from "../core/reduce"
 import { DIRECTION_FORM } from "../board/directions"
@@ -44,7 +44,11 @@ export function familyOf(p: { id: string; name: string }): string {
  * limit held until January: both looks were "(no reply)", and the goal ended on the agent's word (2026-12-15).
  */
 export function chooseSecond(lab: Lab, lead: LiveSession, prefer = process.env.ROGUESCIENTIST_SECOND, now = Date.now()): { provider: Provider; model?: string; same: boolean } | undefined {
-  const all = lab.pathChoices().filter(p => p.id === lead.record.provider || !stillReached(lab.limits.get(p.id), now))
+  // The service of the one that leads is held to a limit that names its time: a window that is full, with the time
+  // it starts afresh still ahead. With that one service signed in and at its limit, the look at the record was
+  // asked of it all the same and could bring nothing (an outside review, 2026-12-15). A limit that names no time is
+  // not held against it: it has just answered a turn.
+  const all = lab.pathChoices().filter(p => { const l = lab.limits.get(p.id); return p.id === lead.record.provider ? !(l && stillReached(l, now) && namedATime(l, now)) : !stillReached(l, now) })
   if (!all.length) return undefined
   const wanted = prefer?.trim().toLowerCase()
   const named = wanted ? all.find(p => p.id.toLowerCase() === wanted || p.name.toLowerCase() === wanted) : undefined

@@ -365,6 +365,9 @@ describe("keeping an agent working", () => {
     expect(missingBeforePaths({ goal: true, rows: 1, looked: true, brief: brief({ measure: "m" }) })).toEqual([NOISE_MISSING])
     expect(missingBeforePaths({ goal: true, rows: 1, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
     expect(missingBeforePaths({ goal: true, rows: 1, noise: 0.0004, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
+    // a baseline is an attempt that was measured: a note that the baseline crashed, with a noise beside it, is none
+    expect(missingBeforePaths({ goal: true, rows: 1, scored: 0, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual(["a baseline (no attempt in the score file has a score that counts yet)"])
+    expect(missingBeforePaths({ goal: true, rows: 2, scored: 1, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
     // rows in the score file are a measure, whether or not the brief names one
     expect(missingBeforePaths({ goal: true, rows: 3, looked: true, brief: brief() })).toEqual([NOISE_MISSING])
     expect(NOISE_MISSING).not.toContain("—")
@@ -650,6 +653,17 @@ test("a goal is what should be reached, a score that reaches it when one is name
   expect(reached({ value: 805, way: "min", strict: true }, 805, "min")).toBe(false); expect(reached({ value: 805, way: "min", strict: true }, 804.99, "min")).toBe(true)
   expect(reached({ value: 0.92 }, 0.92, "max")).toBe(true); expect(reached({ value: 0.92 }, 0.93, "min")).toBe(false)
   expect(targetText({ value: 805, way: "min", strict: true })).toBe("below 805"); expect(targetText({ value: 0.92 }, "max")).toBe("at least 0.92")
+  // Three readings that were wrong (an outside review, 2026-12-15). What the work may use is no score:
+  expect(parseGoal("maximize AUC using under 8 GB")).not.toHaveProperty("target"); expect(parseGoal("train in under 30 minutes and get above 0.9")).toMatchObject({ target: { value: 0.9, way: "max", strict: true } })
+  expect(parseGoal("with at most 4 GPUs reach 0.8")).toMatchObject({ target: { value: 0.8 } })
+  // a score that has a unit, with no word before it that says it is what the work may use, is a score
+  expect(parseGoal("get the runtime under 22 seconds")).toMatchObject({ target: { value: 22, way: "min", strict: true } }); expect(parseGoal("get the model below 8 GB")).toMatchObject({ target: { value: 8, way: "min" } })
+  // of two phrases that match, the one that begins first is the one that was written
+  expect(parseGoal("maximize AUC with no less than 0.85")).toMatchObject({ target: { value: 0.85, way: "max", strict: false } }); expect(parseGoal("keep the error to no more than 5")).toMatchObject({ target: { value: 5, way: "min", strict: false } })
+  // a percent is kept as one, and is a part of one for a score that is
+  const pct = parseGoal("get accuracy above 90%")!.target!
+  expect(pct).toEqual({ value: 90, way: "max", strict: true, percent: true }); expect(targetText(pct)).toBe("above 90%")
+  expect([0.91, 0.89, 91, 89].map(best => reached(pct, best, "max"))).toEqual([true, false, true, false])
   // the command: /goal alone, with words, and never a word that only begins like it
   expect(goalArg("/goal")).toBe(""); expect(goalArg("/goal  below 5 ")).toBe("below 5"); expect(goalArg("/goalie")).toBeUndefined(); expect(goalArg("say /goal")).toBeUndefined()
 })
@@ -670,6 +684,9 @@ test("a time of day the person named, and a time counted from when they wrote it
   const items = [{ kind: "user", id: "u1", ts: at(14, 9), text: "You have until 15:09 today (one hour from now).", source: "user" }, { kind: "user", id: "u2", ts: at(14, 20), text: "The literature survey has ended.", source: "collab" }] as Item[]
   expect(deadlineOf({ minutes: 60 }, items, at(14, 38))).toBe(at(15, 9)); expect(deadlineOf({ until: "15:09" }, items, at(14, 38))).toBe(at(15, 9))
   expect(deadlineOf({}, items, at(14, 38))).toBeUndefined(); expect(deadlineOf({ minutes: 10 }, [], at(14, 0))).toBe(at(14, 10))
+  // a message that waited for a turn to end counts from when it was written, not from when it was sent on
+  const queued = [{ kind: "user", id: "u1", ts: at(14, 31), wrote: at(14, 9), text: "Work for one hour.", source: "user" }] as Item[]
+  expect(deadlineOf({ minutes: 60 }, queued, at(14, 38))).toBe(at(15, 9)); expect(deadlineOf({ until: "15:00" }, queued, at(14, 38))).toBe(at(15, 0))
   expect(goalOfBrief({ objective: "Highest accuracy", until: "15:09" })).toMatchObject({ until: "15:09", timed: true })
 })
 

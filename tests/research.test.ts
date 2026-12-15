@@ -8,7 +8,7 @@ import { ComputeService } from "../src/compute/service"
 import { evidence, verifyRun } from "../src/research/evidence"
 import { dispatchFromWorkspace, prepareRelease, sendApproved } from "../src/research/releases"
 import { APPROVAL, approvalSaid, preparedAt, releaseDir, releaseFacts, releaseRecord, releases, gapSaid, requestFacts, requestRow, scoreSaid, scoreStep, shownOf, type Release } from "../src/research/release-state"
-import { readState } from "../src/compute/state"
+import { readState, writeState } from "../src/compute/state"
 
 let root: string
 const priorHome = process.env.ROGUESCIENTIST_HOME
@@ -47,6 +47,38 @@ test("verified scores require separate jobs and matching artifact bytes", async 
   writeFileSync(join(subject.outputDir, "predictions.csv"), "changed")
   expect(await scoreForRun(root, subject.createdAt, observed)).toBeUndefined()
   await expect(prepareRelease("kaggle", "titanic", subject.id, "predictions.csv", undefined, root)).rejects.toThrow("Verified artifacts changed")
+})
+test("a request shows the score of its own bytes: a check of another file of the job is no score of it", async () => {
+  // One job wrote two files of opposite predictions. A check staged only the first and gave it 1. The request for
+  // the second showed 1 as its score, where the same check would have given it 0 (an outside review, 2026-12-15).
+  const revision = "a".repeat(64), sample = "id,label\n1,0\n", download = join(root, ".roguescientist-research", "kaggle", "fixture")
+  mkdirSync(join(download, revision), { recursive: true })
+  writeFileSync(join(download, "latest.json"), JSON.stringify(revision)); writeFileSync(join(download, revision, "sample_submission.csv"), sample)
+  writeFileSync(join(download, revision, "manifest.json"), JSON.stringify({ competition: "fixture", archiveSha256: revision, files: [{ path: "sample_submission.csv", sha256: createHash("sha256").update(sample).digest("hex") }] }))
+  const two = await run("two predictions", [], 'const d=process.env.ROGUESCIENTIST_ARTIFACT_DIR; await Bun.write(d+"/a.csv","id,label\\n1,1\\n"); await Bun.write(d+"/b.csv","id,label\\n1,0\\n"); await Bun.write(d+"/a-again.csv","id,label\\n1,1\\n")')
+  const staged = ".roguescientist-compute/" + two.id + "/a.csv"
+  const check = await run("check a", [staged], 'await Bun.write(process.env.ROGUESCIENTIST_METRICS_FILE,' + JSON.stringify(JSON.stringify({ subjectJob: two.id, scoreKind: "verified_local", score: 1 })) + ')')
+  // the check is of the bytes it was given: the first file, and the same bytes under another name
+  expect(Object.keys((await verifyRun(two.id, check.id)).evidence).sort()).toEqual(["a-again.csv", "a.csv"])
+  const a = await prepareRelease("kaggle", "fixture", two.id, "a.csv", undefined, root, undefined, undefined, 0.004)
+  expect(requestFacts(a)).toMatchObject({ score: 1, scoreOf: "check" }); expect(a.noise).toBe(0.004)
+  const again = await prepareRelease("kaggle", "fixture", two.id, "a-again.csv", undefined, root)
+  expect(requestFacts(again)).toMatchObject({ score: 1, scoreOf: "check" }); expect(again.noise).toBeUndefined()
+  // the other file was checked by nobody, and the job wrote no score of its own: no score is shown for it
+  const b = await prepareRelease("kaggle", "fixture", two.id, "b.csv", undefined, root)
+  expect(b.sha256).not.toBe(a.sha256); expect(requestFacts(b).score).toBeUndefined(); expect(requestFacts(b).scoreOf).toBeUndefined()
+  // sent and scored by the provider: what is news for the one that leads holds no score here for it, so no gap is said
+  writeState(releaseRecord(b.id), { ...readState<Release>(releaseRecord(b.id))!, status: "sent", sentAt: Date.now(), remote: { ref: 7 } })
+  writeFileSync(join(releaseDir(b.id), "scores.json"), JSON.stringify({ status: "COMPLETE", publicScore: "0.75" }))
+  writeState(releaseRecord(a.id), { ...readState<Release>(releaseRecord(a.id))!, status: "sent", sentAt: Date.now(), remote: { ref: 8 } })
+  writeFileSync(join(releaseDir(a.id), "scores.json"), JSON.stringify({ status: "COMPLETE", publicScore: "0.75" }))
+  const news = scoreStep(root, () => false).say
+  expect(news.find(x => x.id === b.id)).toMatchObject({ given: 0.75 }); expect(news.find(x => x.id === b.id)!.here).toBeUndefined()
+  // the checked file's news holds its own score, what that is a score of, and the noise kept when it was prepared
+  expect(news.find(x => x.id === a.id)).toMatchObject({ given: 0.75, here: 1, hereOf: "check", noise: 0.004 })
+  // a job that wrote a score of its own and one file: the number is the job's, and is given as that
+  const own = await run("train", [], 'await Bun.write(process.env.ROGUESCIENTIST_ARTIFACT_DIR+"/c.csv","id,label\\n1,0\\n"); await Bun.write(process.env.ROGUESCIENTIST_METRICS_FILE, JSON.stringify({score:0.8492}))')
+  expect(requestFacts(await prepareRelease("kaggle", "fixture", own.id, "c.csv", undefined, root))).toMatchObject({ score: 0.8492, scoreOf: "job" })
 })
 test("approval binds immutable file bytes, one destination and one provider receipt", async () => {
   const revision = "a".repeat(64)
@@ -112,10 +144,13 @@ test("approval binds immutable file bytes, one destination and one provider rece
   expect(step.ask).toEqual([]); expect(step.say).toEqual([{ id: r.id, text: `Kaggle has scored the submission the person sent to titanic (request ${r.id.slice(-6)}, submission.csv of the job "train"): public 0.91424, private 0.91523. These are scores Kaggle gave that file, not local scores.`, given: 0.91424 }])
   // How far that is from the score the file had here, with the noise of the measure here: a fact. On Kaggle Titanic
   // the agent's cross-validation said 0.8492 and Kaggle 0.79904 (2026-12-15).
-  expect(gapSaid(0.79904, 0.8492, 0.004)).toBe("The file scored 0.8492 here when it was prepared: Kaggle's public score is 0.05016 below that, 13 times the noise of the measure here (0.004).")
-  expect(gapSaid(0.86, 0.85, 0.004)).toBe("The file scored 0.85 here when it was prepared: Kaggle's public score is 0.01 above that, 2.5 times the noise of the measure here (0.004).")
+  expect(gapSaid(0.79904, 0.8492, 0.004)).toBe("The file scored 0.8492 here when it was prepared: Kaggle's public score is 0.05016 below that, 13 times the noise of the measure here when the file was prepared (0.004).")
+  expect(gapSaid(0.86, 0.85, 0.004)).toBe("The file scored 0.85 here when it was prepared: Kaggle's public score is 0.01 above that, 2.5 times the noise of the measure here when the file was prepared (0.004).")
   expect(gapSaid(0.85, 0.85)).toBe("The file scored 0.85 here when it was prepared, the same as Kaggle's public score.")
   expect(gapSaid(0.8, 0.85)).toBe("The file scored 0.85 here when it was prepared: Kaggle's public score is 0.05 below that.")
+  // the last score of the job that made the file is the job's, and is said as that
+  expect(gapSaid(0.79904, 0.8492, 0.004, "job")).toBe("The job that made the file wrote 0.8492 as its score here: Kaggle's public score is 0.05016 below that, 13 times the noise of the measure here when the file was prepared (0.004).")
+  expect(gapSaid(0.85, 0.85, undefined, "job")).toBe("The job that made the file wrote 0.85 as its score here, the same as Kaggle's public score.")
   told.add(r.id); expect(scoreStep(root, said)).toEqual({ say: [], ask: [] })
   expect(requestFacts(releases(root).find(x => x.id === r.id)!).given).toEqual({ final: true, public: "0.91424", private: "0.91523" })
   // a competition still open shows no private score, and a file Kaggle could not score is said as that

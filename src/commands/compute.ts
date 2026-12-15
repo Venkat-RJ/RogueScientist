@@ -325,7 +325,15 @@ export async function runComputeCli(args: string[]): Promise<number> {
           const before = service.priorOperation(project, opt("operation-id"))
           if (before) { runtimeId = before.runtimeId; if (trial && before.decision) trial.machineReason = before.decision.machineReason }
         }
-        const stands = (() => { const store = new Store(); try { return standing(store, opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID) } catch { return {} } finally { store.close() } })() as ReturnType<typeof standing>
+        // Where the conversation is known and where it stands cannot be read, nothing is started: read as standing
+        // nowhere, a path's job was given the ordinary choice of machine, outside its share (an outside review, 2026-12-15).
+        const asked = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID
+        const stands = (() => {
+          let store: Store | undefined
+          try { store = new Store(); return standing(store, asked) }
+          catch (err) { if (asked) throw new Error(`Rogue Scientist could not read which share of compute this conversation works in (${(err as Error)?.message?.replace(/[.\s]+$/, "") || "no reason was given"}). Nothing was started. Send the job again.`); return {} }
+          finally { store?.close() }
+        })() as ReturnType<typeof standing>
         if (stands.held) {
           const { share } = stands.held
           if (!share.machines.length) throw new Error(`This path ("${share.path}") was given no compute. roguescientist compute ask "what you need and why" asks the agent that leads. Nothing was started.`)

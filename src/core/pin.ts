@@ -6,9 +6,11 @@
  * Anthropic and OpenAI, 2026-12-15; both pin the version an agent runs).
  *
  * The copy holds `bin/`, `src/` (with its scripts and skill files), `package.json` and `tsconfig.json`, in
- * `ROGUESCIENTIST_HOME/code/<hash of those files>/`, with `node_modules` a link to the checkout's. A start whose
- * code is the same takes the copy there is. A copy that no start has taken for a week is removed: a job's worker
- * started from it has ended long before.
+ * `ROGUESCIENTIST_HOME/code/<hash>/`, with `node_modules` a link to the checkout's. The hash is of those files,
+ * of the lock file of the packages and of the version of Bun: the packages are the checkout's own, so a copy is
+ * one code with one set of packages on one Bun, and packages installed anew or another Bun make another copy. A
+ * start whose code is the same takes the copy there is. A copy is removed when no start has taken it and no open
+ * window has run on it for a week (`touchPin`): a job's worker started from it has ended long before.
  */
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from "node:fs"
@@ -18,6 +20,8 @@ import { join, relative } from "node:path"
 /** The checkout this code runs from. */
 export const CHECKOUT = join(import.meta.dir, "../..")
 const PARTS = ["bin", "src", "package.json", "tsconfig.json"]
+/** What says which packages `node_modules` holds: part of the name of a copy, not of the copy. */
+const LOCKS = ["bun.lock", "bun.lockb"]
 /** How long a copy no start has taken is kept. */
 const KEPT_MS = 7 * 24 * 3_600_000
 const DONE = ".complete"
@@ -34,11 +38,18 @@ function filesOf(root: string): string[] {
   return out
 }
 
-/** The name of a copy: a hash of every file and its path. */
-export function codeHash(root = CHECKOUT): string {
+/** The name of a copy: a hash of every file and its path, of the lock file of the packages and of the version of Bun. */
+export function codeHash(root = CHECKOUT, bun: string = Bun.version): string {
   const h = createHash("sha256")
   for (const file of filesOf(root)) { h.update(file); h.update("\0"); h.update(readFileSync(join(root, file))); h.update("\0") }
+  for (const lock of LOCKS) { try { const held = readFileSync(join(root, lock)); h.update(lock); h.update("\0"); h.update(held); h.update("\0") } catch { /* this checkout has none of that name */ } }
+  h.update(`bun ${bun}`)
   return h.digest("hex").slice(0, 16)
+}
+
+/** Says of the copy a window runs on that it is in use now, so that it is not a week old while the window is open. */
+export function touchPin(bin: string, now = Date.now()) {
+  try { utimesSync(join(bin, "..", DONE), new Date(now), new Date(now)) } catch { /* it is kept a week from when it was last taken */ }
 }
 
 /**
@@ -55,9 +66,20 @@ export function pinCode(home = process.env.ROGUESCIENTIST_HOME || join(homedir()
     for (const part of PARTS) if (existsSync(join(root, part))) cpSync(join(root, part), join(making, part), { recursive: true })
     if (existsSync(join(root, "node_modules"))) symlinkSync(join(root, "node_modules"), join(making, "node_modules"))
     writeFileSync(join(making, DONE), `${root}\n`)
-    try { renameSync(making, dir) } catch { rmSync(making, { recursive: true, force: true }) } // another start put it there first
+    // That another start put it there first is known only where the whole copy is there. A move that failed for
+    // another reason was taken for that, and agents were given a folder with no program in it (an outside review,
+    // 2026-12-15). A copy is moved into place whole, so what stands there without its mark is what a removal that
+    // was cut left behind: it is taken away and the move is made once more.
+    let moved: unknown
+    const whole = () => existsSync(join(dir, DONE)) && existsSync(join(dir, "bin"))
+    try { renameSync(making, dir) } catch (err) {
+      moved = err
+      if (!whole()) { try { rmSync(dir, { recursive: true, force: true }); renameSync(making, dir); moved = undefined } catch (again) { moved = again } }
+    }
+    rmSync(making, { recursive: true, force: true })
+    if (!whole()) throw new Error(`the copy at ${dir} is not whole${moved instanceof Error ? ` (${moved.message})` : ""}`)
   }
-  try { utimesSync(join(dir, DONE), new Date(now), new Date(now)) } catch { /* it is kept a week from when it was made */ }
+  touchPin(join(dir, "bin"), now)
   for (const name of readdirSync(all)) {
     if (name === hash) continue
     const at = join(all, name)

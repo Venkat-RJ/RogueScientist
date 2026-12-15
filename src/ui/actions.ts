@@ -11,7 +11,7 @@ import { chordLabel } from "./context"
 import { toMarkdown } from "./transcript"
 import { lastAssistantText } from "../core/reduce"
 import { latestBoard } from "../core/blocks"
-import { goalCommand, keeping } from "../board/keep"
+import { goalCommand, keeping, kept } from "../board/keep"
 import { parseKeep } from "../board/goal"
 import { bestRow, judgeFor, judgedLine, judging, runJudge, setJudge } from "../board/judge"
 
@@ -172,7 +172,7 @@ export function buildActions(app: App): Action[] {
         if (!limits) return "Write a time such as 2h, 45m or 1h 30m (a day at most), and if you like a number of turns: 2h 20 turns"
         return keeper!.start(s.record.id, limits)
       } }) },
-    { id: "keep-stop", group: "Conversation", title: "Stop keeping this agent working", when: !!s && !!keptNow, detail: "The turn that is running goes on to its end; Rogue Scientist does not ask for another.", run: () => s && keeper?.stop(s.record.id, "you ended it") },
+    { id: "keep-stop", group: "Conversation", title: "Stop keeping this agent working", when: !!s && !!keptNow, detail: "The turn that is running goes on to its end; Rogue Scientist does not ask for another, ends the sub agents at work for the goal and stops their jobs.", run: () => s && keeper?.stop(s.record.id, "you ended it", undefined, "person") },
     // the judge belongs to a directory, so it can be set before there is a conversation there: on the tab's directory
     { id: "judge-set", group: "Conversation", title: judge ? "Change or remove the judge of this directory" : "Set a judge for this directory", when: !s?.record.parentId && !s?.record.runId,
       detail: judge ? `Now: ${judge.command}` : "A command of yours that prints a score. Rogue Scientist runs it on the best attempt in roguescientist-score.jsonl and says whether the agent's number is the judge's.",
@@ -186,7 +186,8 @@ export function buildActions(app: App): Action[] {
       const id = s?.record.id
       if (!bestRow(judgeDir)) { app.toast("There is no row with a score in roguescientist-score.jsonl to judge", "error"); return }
       app.toast("The judge is running")
-      void runJudge(judgeDir).then(j => { if (!j) return; if (id) lab.addNotice(id, j.failed || !j.same ? "warn" : "info", `The judge: ${judgedLine(j)}.`); else app.toast(`The judge: ${judgedLine(j)}`, j.failed || !j.same ? "error" : "good") })
+      // a goal that waits for the judge's word on the row that reaches its score is told what the judge printed (Keeper.judgedNow)
+      void runJudge(judgeDir, undefined, id ? kept.get(id)?.judging : undefined).then(j => { if (j && id) lab.addNotice(id, j.failed || !j.same ? "warn" : "info", `The judge: ${judgedLine(j)}.`); else if (j) app.toast(`The judge: ${judgedLine(j)}`, j.failed || !j.same ? "error" : "good"); if (id) keeping.keeper?.judgedNow(id, j) })
     } },
     { id: "retry", group: "Conversation", title: "Retry last message", keys: "Ctrl+R", when: !!s && !busy, run: () => { const last = s?.items.findLast(i => i.kind === "user" && i.source === "user"); if (s && last && "text" in last) void lab.send(s.record.id, last.text) } },
     { id: "search", group: "Conversation", title: "Search this conversation", keys: "Ctrl+F", when: !!s, run: () => app.toast("Press Ctrl+F in the conversation pane") },

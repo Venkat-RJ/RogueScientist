@@ -49,6 +49,10 @@ describe("a request to send a file out, as a card", () => {
     const lost: Release = { ...base, status: "unknown", error: "Error: the connection\nclosed" }
     expect(requestTitle(lost)).toBe("Kaggle did not confirm it")
     expect(text(lost, { score: 5 })).toEqual(["5                ? sent    not confirmed", "score here", "", "Error: the connection closed"])
+    // whose score it is: a check of these bytes is the file's score here, and the job's own last number is the job's
+    expect(text(base, { at, score: 0.8492, scoreOf: "check" }).slice(0, 2)).toEqual(["0.8492           ◷ ready   17:26", "score here"])
+    expect(text(base, { at, score: 0.8492, scoreOf: "job", rows: 418 }).slice(0, 2)).toEqual(["0.8492           ✓ rows    418", "score of its job ◷ ready   17:26"])
+    expect(text(base, { at, score: 0.8492, scoreOf: "job" }, 30).slice(0, 2)).toEqual(["0.8492", "score of its job"])
     expect(requestCard(lost, {}, 52, now).actions).toEqual([])
   })
   test("in a narrow card the figure stands above its marks, and nothing is wider than the card", () => {

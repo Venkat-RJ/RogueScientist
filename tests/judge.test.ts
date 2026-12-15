@@ -9,9 +9,10 @@ import { rowHash } from "../src/board/row-identity"
 import { scorePanel } from "../src/ui/kit/board"
 import { SCORE_FILE } from "../src/core/name"
 import { scoreCount } from "../src/board/score"
+import { keeping, kept, targetMet } from "../src/board/keep"
 import { tempDir, until } from "./helpers"
 
-const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK"]
+const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK", "ROGUESCIENTIST_KEEP_WAIT_MS"]
 const before = Object.fromEntries(NAMES.map(n => [n, process.env[n]]))
 const cores: Array<{ shutdown(): Promise<number> }> = []
 afterEach(async () => { for (const c of cores.splice(0)) await c.shutdown(); for (const n of NAMES) { if (before[n] === undefined) delete process.env[n]; else process.env[n] = before[n] } })
@@ -203,4 +204,62 @@ describe("the judge", () => {
     await until(() => judged.get(cwd)?.value === 2.6, 8000)
     expect(judged.get(cwd)).toMatchObject({ n: 1, same: false })
   }, 40_000)
+  test("a score the person named is reached when the judge printed the same for that row, and never on the row's own number", async () => {
+    // A goal of 0.90 ended as reached on a row that said 0.95; the judge printed 0.70 a moment later, the best went
+    // back to 0.70 and the goal stayed ended (an outside review, 2026-12-15).
+    Object.assign(process.env, { ROGUESCIENTIST_HOME: tempDir("roguescientist-judge-home-"), ROGUESCIENTIST_PROVIDERS: "sim", ROGUESCIENTIST_DISCOVERY: "off", ROGUESCIENTIST_SIM_SPEED: "400", ROGUESCIENTIST_BOARD_FEEDBACK: "off", ROGUESCIENTIST_KEEP_WAIT_MS: "60" })
+    const cwd = tempDir("roguescientist-judge-work-")
+    writeFileSync(join(cwd, "judge.ts"), JUDGE); writeFileSync(join(cwd, "m.txt"), "val: 0.7\n"); writeFileSync(join(cwd, "won.txt"), "val: 0.93\n");
+    setJudge(cwd, `${process.execPath} judge.ts {model}`)
+    const core = boot({ cwd, ui: true }); cores.push(core)
+    core.workspace.bounds = { x: 0, y: 0, w: 200, h: 50 }
+    const lab = core.lab, keeper = keeping.keeper!, target = { value: 0.9, way: "max" as const }
+    const notices = (id: string) => lab.session(id)!.items.flatMap(i => (i.kind === "notice" ? [i.text] : []))
+    const told = (id: string) => lab.session(id)!.items.filter(i => i.kind === "user" && i.text.startsWith(JUDGE_OPENING))
+    const begin = (mode: "allow-all" | "ask") => { const s = lab.createSession({ target: { provider: "sim" }, cwd, permissionMode: mode }); expect(keeper.start(s.record.id, { minutes: 10, turns: 50 }, Date.now(), { objective: "reach 0.9", target, quiet: true })).toBeUndefined(); return s.record.id }
+    // a goal that ends, however it ends, ends what was at work for it (onEnded, wired in src/boot.ts to the sub agents and their jobs), and says how it ended
+    const endedFor: string[] = [], wired = keeper.onEnded
+    expect(wired).toBeDefined()
+    keeper.onEnded = (id, how) => { endedFor.push(`${id === a ? "a" : id === b ? "b" : "c"} ${how}`); wired?.(id, how) }
+    let a = "", b = "", c = ""
+    a = begin("allow-all")
+    writeFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.7, goal: "max", model: "m.txt" }, { score: 0.95, model: "m.txt" }]))
+    // on paper the score is reached, and nothing has confirmed the row
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: false })
+    await lab.send(a, "hello")
+    await until(() => told(a).length === 1, 8000)
+    // the judge printed 0.7 for the row that says 0.95: the row is out, the goal is open, and the agent was told
+    expect(readScoreFile(cwd)!.best!.score).toBe(0.7); expect(targetMet(cwd, target)).toBeUndefined()
+    expect(kept.has(a)).toBe(true); expect(notices(a).some(n => n.includes("the goal is reached"))).toBe(false)
+    // a row the judge confirms ends the goal, and the end says whose word it was
+    appendFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.93, model: "won.txt" }]))
+    await until(() => !kept.has(a), 12_000)
+    expect(notices(a).some(n => n.includes("the goal is reached: the best score is 0.93, and at least 0.9 was asked for; the judge printed the same for row 3"))).toBe(true)
+    expect(judged.get(cwd)).toMatchObject({ n: 3, same: true })
+    expect(endedFor).toEqual(["a reached"])
+    await until(() => lab.session(a)!.record.status === "idle", 8000)
+    // no verdict (the row names nothing for the judge to run on): the goal is neither ended nor is the agent asked to go on, and that is said once
+    writeFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.7, goal: "max", model: "m.txt" }, { score: 0.96 }]))
+    b = begin("allow-all")
+    await lab.send(b, "hello")
+    await until(() => !!kept.get(b)?.waiting, 8000)
+    expect(kept.get(b)).toMatchObject({ waiting: "the judge's word on row 2", judging: 2 })
+    expect(notices(b).filter(n => n.includes("the judge has not confirmed row 2"))).toHaveLength(1); expect(notices(b).some(n => n.includes("the goal is reached"))).toBe(false)
+    expect(notices(b).find(n => n.includes("the judge has not confirmed row 2"))).toContain("The best score, 0.96, is at least 0.9, as was asked for, and the judge has not confirmed row 2 of roguescientist-score.jsonl: the judge gave no verdict: the best row of roguescientist-score.jsonl has nothing in \"model\", which the judge's command needs. The goal stays open, and Rogue Scientist does not ask this agent to go on.")
+    keeper.stop(b, "the test ended it"); await until(() => lab.session(b)!.record.status === "idle", 8000)
+    expect(endedFor).toEqual(["a reached", "b ended"])
+    // where the agent has to ask, the judge does not run by itself: the goal waits for the person, in the Inbox
+    writeFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.7, goal: "max", model: "m.txt" }, { score: 0.93, model: "won.txt" }, { score: 0.97, model: "won.txt" }]))
+    c = begin("ask")
+    await lab.send(c, "hello")
+    await until(() => !!kept.get(c)?.waiting, 8000)
+    expect(notices(c).some(n => n.includes("the judge does not run by itself in a conversation that is not allowed everything: run it from the commands"))).toBe(true)
+    expect(lab.attention.some(x => x.sessionId === c && x.kind === "question" && x.title.endsWith("the judge has not confirmed the score asked for"))).toBe(true)
+    // the person runs the judge: it prints 0.93 where row 3 says 0.97, that row is out, and row 2 is the one judged next
+    keeper.judgedNow(c, await runJudge(cwd, undefined, kept.get(c)!.judging))
+    expect(kept.get(c)).toMatchObject({ judging: 2 })
+    keeper.judgedNow(c, await runJudge(cwd, undefined, kept.get(c)!.judging))
+    expect(kept.has(c)).toBe(false); expect(notices(c).at(-1)).toContain("the goal is reached: the best score is 0.93, and at least 0.9 was asked for; the judge printed the same for row 2")
+    expect(endedFor).toEqual(["a reached", "b ended", "c reached"])
+  }, 60_000)
 })

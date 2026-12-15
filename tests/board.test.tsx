@@ -944,6 +944,28 @@ describe("the score file: a score that is drawn without a board", () => {
     const none = file([{ score: 22.3, goal: "min" }, { score: 22.1 }])
     expect(scoreView(scorePanel(none)!, none).plot.notes.join("\n")).not.toContain("noise")
   })
+  test("a row that does not count says nothing of the file: not the way that is better, the baseline or the name", () => {
+    // two accuracies of the one that leads, 0.80 the best of them (an outside review of the reader, 2026-12-15)
+    const base: Array<Record<string, number | string>> = [{ score: 0.7, goal: "max", name: "accuracy", baseline: 0.7, noise: 0.01 }, { score: 0.8, name: "accuracy" }]
+    const read = (...more: Array<Record<string, unknown>>) => readScore([...base, ...more].map((row, i) => ({ n: i + 1, row: row as Record<string, unknown> })))
+    // a path's row of another measure, with the way of that measure: read for its "goal", it made 0.70 the best
+    const path = read({ path: "x", name: "loss", score: 0.1, goal: "min", baseline: 0.1 })
+    expect(path).toMatchObject({ goal: "max", name: "accuracy", baseline: 0.7, best: { n: 2, score: 0.8 } }); expect(path.rows[2]!.out).toEqual({ by: "measure", why: "loss" })
+    // a row of another measure that was taken back: it named the measure of the file, and no accuracy counted
+    const taken = read({ name: "loss", score: 1, goal: "min", baseline: 1 }, { retracts: 3, note: "wrong" })
+    expect(taken).toMatchObject({ goal: "max", name: "accuracy", baseline: 0.7, best: { n: 2, score: 0.8 } }); expect(taken.rows.filter(r => r.out).map(r => [r.n, r.out!.by])).toEqual([[3, "file"]])
+    // a number that was only reported outside, under a name of its own
+    const reported = read({ name: "loss", score: 0.2, goal: "min", origin: "reference", source: "a paper" })
+    expect(reported).toMatchObject({ goal: "max", name: "accuracy", best: { n: 2, score: 0.8 } }); expect(reported.rows.filter(r => r.out).map(r => [r.n, r.out!.by])).toEqual([[3, "reference"]])
+    // the Board reads the same: its heading, its way and its baseline are the reader's
+    for (const more of [[{ path: "x", name: "loss", score: 0.1, goal: "min", baseline: 0.1 }], [{ name: "loss", score: 0.2, goal: "min", origin: "reference", source: "a paper" }]] as Array<Array<Record<string, number | string>>>)
+      expect(scorePanel(file([...base, ...more]))).toMatchObject({ title: "accuracy", goal: "max", baseline: 0.7 })
+    // a first row that held the only "goal" and was taken back for its number: the way it said still stands
+    const only = readScore([{ score: 9, goal: "min" }, { score: 5 }, { retracts: 1, note: "wrong file" }, { score: 4 }].map((row, i) => ({ n: i + 1, row })))
+    expect(only).toMatchObject({ goal: "min", best: { n: 4, score: 4 } })
+    // one who works alone and begins to measure another way says the way of the new measure, as before
+    expect(read({ name: "loss", score: 0.3, goal: "min", baseline: 0.3 }, { name: "loss", score: 0.2 })).toMatchObject({ goal: "min", name: "loss", baseline: 0.3, best: { n: 4, score: 0.2 } })
+  })
   test("one file, measured more than one way: the rows of another measure stay in the record and count toward nothing", () => {
     // a holdout first, with higher numbers, then a later window of the same data: the best is of the measure the file names last
     const list: Array<Record<string, number | string>> = [

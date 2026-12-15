@@ -1177,8 +1177,9 @@ describe("the inbox", () => {
       const screen = t.text()
       expect(screen).toContain("1 open")
       expect(screen).toMatch(/▲ Sent\s+124,546 · Kaggle scored it 124,546/)
-      // the card: what is asked and where the file goes, the score here, what was checked, and the agent's line
-      expect(screen).toMatch(/Send to Kaggle\?\s+santa-2026/); expect(screen).toMatch(/124,542\s+✓ valid\s+1,000 of 1,000/); expect(screen).toMatch(/score here\s+◷ ready/)
+      // the card: what is asked and where the file goes, the score and whose it is (the job's own number here: no
+      // check of the file's bytes is in the request), what was checked, and the agent's line
+      expect(screen).toMatch(/Send to Kaggle\?\s+santa-2026/); expect(screen).toMatch(/124,542\s+✓ valid\s+1,000 of 1,000/); expect(screen).toMatch(/score of its job\s+◷ ready/)
       expect(screen).toContain("998 public programs as they are, 2 of our own"); expect(screen).toMatch(/▶ Send\s+✕ Remove/)
       expect(t.footer()).toBe("S send · X remove · ⏎ go to conversation · Esc close")
       // S asks once more, and says what goes where; nothing is sent by the key alone

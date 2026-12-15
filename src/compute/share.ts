@@ -19,6 +19,7 @@
  * the numbers when asked.
  */
 import type { Store } from "../store/db"
+import { pathName } from "../core/handoff"
 
 export interface ShareMachine {
   /** "local", "kaggle", "colab" or "hf". */
@@ -142,7 +143,8 @@ export function refusal(share: Share, runtimeId: string): string | undefined {
  */
 export function standing(store: Store, sessionId: string | undefined): { held?: { share: Share; owner: string }; leads?: string; path?: string } {
   if (!sessionId) return {}
-  const rows = store.sessions(1000), me = rows.find(r => r.id === sessionId)
+  // read by its id: looked for among the latest 1,000 conversations, a path of a long run was not found, and stood nowhere
+  const me = store.session(sessionId)
   if (!me) return {}
   const held = shareOf(store, sessionId)
   if (held) return { held }
@@ -157,7 +159,9 @@ export interface PathEnded { at: number; why?: string }
 
 /** The path of a lead by the name it was given: the one at work now, or the latest. */
 export function pathNamed(store: Store, leadId: string, name: string): { sessionId: string; share: Share } | undefined {
-  const all = sharesOf(store, leadId).filter(x => x.share.path === name.trim().toLowerCase())
+  // by the name as it is kept (pathName), so that the name as the one that leads wrote it finds its path too
+  const kept = pathName(name) ?? name.trim().toLowerCase()
+  const all = sharesOf(store, leadId).filter(x => x.share.path === kept || x.share.path === name.trim().toLowerCase())
   return all.findLast(x => x.status === "working" || x.status === "waiting") ?? all.at(-1)
 }
 

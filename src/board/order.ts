@@ -28,6 +28,13 @@ export interface OrderFacts {
   /** Rows in the score file of the directory. */
   rows: number
   /**
+   * Of those, the rows that count and hold a number: an attempt that was measured. Where it is not given, `rows`
+   * stands for it. A baseline was any row: a note that said "baseline crashed", with "noise": 0 beside it, passed
+   * for a baseline with its noise, and paths could start with no score to hold a result against (an outside
+   * review, 2026-12-15).
+   */
+  scored?: number
+  /**
    * The noise of the measure the score file has now, where a row says it ("noise": the difference below which two
    * scores cannot be told apart, 0 only where no sample is in the score). The second wording asked how far one
    * score differs on another sample, and the lead wrote the standard error of each ROC-AUC, 0.0013, while its own
@@ -70,6 +77,7 @@ export function missingBeforePaths(f: OrderFacts): string[] {
   if (!f.goal && !f.brief.goal) missing.push('the goal ("goal" in the brief)')
   const scored = !!f.brief.measure || f.brief.goal?.target !== undefined
   if (scored && f.rows < 1) missing.push("a baseline (no attempt is in the score file yet)")
+  else if (scored && (f.scored ?? f.rows) < 1) missing.push("a baseline (no attempt in the score file has a score that counts yet)")
   // asked of every run that writes a score, whether or not its brief names a measure: the rows are the measure
   if ((scored || f.rows > 0) && f.noise === undefined) missing.push(NOISE_MISSING)
   if (!f.looked) missing.push("a look at what compute is available (roguescientist compute resources)")

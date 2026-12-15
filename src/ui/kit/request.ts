@@ -75,7 +75,8 @@ export function requestCard(r: Release, f: RequestFacts, width: number, now = Da
   else if (r.status !== "withdrawn") marks.push(mark("?", "sent", "not confirmed", "warn"))
 
   const top: RequestCell = f.score !== undefined ? { t: figure(f.score), tone: "good", bold: true } : { t: r.artifact, tone: "text", bold: true }
-  const under: RequestCell = f.score !== undefined ? { t: "score here", tone: "muted" } : { t: "no score here", tone: "faint" }
+  // whose score it is: a check of these bytes is the file's score here, the job's own last number is the job's (RequestFacts.scoreOf)
+  const under: RequestCell = f.score !== undefined ? { t: f.scoreOf === "job" ? "score of its job" : "score here", tone: "muted" } : { t: "no score here", tone: "faint" }
   const lines: RequestCell[][] = []
   // side by side where the card has the room: the figure and its label at the left, a mark beside each
   const beside = w >= LEFT + 2 + 24 && Bun.stringWidth(top.t) <= LEFT

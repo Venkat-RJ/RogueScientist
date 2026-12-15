@@ -379,6 +379,70 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
   for the next look (`src/core/kept.ts`) is then a matcher where it was a
   text, for every test after it.
 
+### An outside review of the code, December 15
+
+Another agent read the code at `89b05f9` with the working tree of that day
+and wrote twenty findings, with two scripts that show them by printing what
+the code does (`probes.ts` and `artifact.ts`; they assert nothing, and are
+kept with the review outside the repository). Each finding was read against
+the code and the record of decisions. Sixteen were plain faults and are
+cured. Four touch what the person decided and are in
+[known issues](known-issues.md#known-bugs).
+
+The two scripts were run before any change, where they gave the review's own
+lines one for one, and again after each of three stages. What they print now,
+against what they printed first:
+
+| Line of the scripts | Before | Now |
+|---|---|---|
+| A path's row of another measure, a row taken back, a reference row | the file read as `min`: best 0.7 for the first, and for the other two the measure "loss" with no best | accuracy, `max`, best 0.8 in all three |
+| A score to stop at, a judge that prints another number | the goal said reached, then the row was out | not said reached, the goal open |
+| A check of file A, a request for file B of the same job | B shown with A's score, and a gap to Kaggle said of it | no score on B, no gap said |
+| "using under 8 GB", "no less than 0.85", "above 90%" | 8 as a score to stay under, 0.85 to stay under, 90 | no score, at least 0.85, 90 as a percent |
+| A window opened again on a goal whose score is reached | the goal not restored, and its path at work all the same | the goal not restored and its path not taken up |
+| The person's stop, with a survey at work | the survey went on and woke the lead | no message to the lead after the stop |
+| Two long names of paths that begin alike | one name for both, and the one row credited to each | two names, the row with the path that wrote it |
+| The lead's own service at a limit, no other to ask | the lead's own model asked | nobody |
+| Two surveys | one file, the row of the first reading the second | two files, the first as it was written |
+
+Lines that do not change, on purpose: a row that says `"breaks"`, a row whose
+evaluation changed, the two distances between tasks, the 80 minutes of a time
+named before a later message, and a turn that runs past the time. The line
+"baseline gate" does not change either: the script does not hand over the
+count of rows that count, which the program does (`scored` in
+`src/boot.ts`).
+
+The tests that hold the cures:
+
+| File | What was added |
+|---|---|
+| `tests/board.test.tsx` | A row that does not count says nothing of the file: not the way that is better, the baseline or the name, and the Board's heading agrees with the reader |
+| `tests/judge.test.ts` | A score the person named is reached when the judge printed the same for that row and never on the row's own number: disproved, confirmed, no verdict, `ask` mode, and the person's own run of the judge |
+| `tests/research.test.ts`, `tests/request.test.ts`, `tests/ui-components.test.tsx` | A request shows the score of its own bytes; the same bytes under another name count; the job's own number is said as the job's; the noise kept when the request was prepared; the card's two labels |
+| `tests/keep.test.ts` | A baseline is a row that counts with a score; the words of a score to stop at (units, "no less than", a percent); the time of a message that waited |
+| `tests/agent-helpers.test.ts` | A goal that ends, reached or otherwise, ends the paths, the survey and their jobs, said to the lead once (to nobody where the person ended it), and starts no path asked for in that last reply; a saved goal is open for its paths as for the keeper; the person's stop ends the survey and the views from outside; a long path name; the second model when the lead's own service is at a limit; a path whose share cannot be kept is not started; a project file that cannot be read is said; the sentence on what begins a turn |
+| `tests/prior.test.ts`, `tests/boot.test.ts` | Each survey in a file of its own, the latest at `survey.md` |
+| `tests/pin.test.ts` | The lock file and the version of Bun in the name of a copy; a copy a window runs on is kept past a week; a half copy is made again |
+| `tests/ui-kit.test.tsx` | "Need from you:" is said to hold a goal, not to end it |
+
+Seen on the screen: the Inbox with a request whose number is its job's own,
+in a simulated run at 215x57, 110x34 and 80x24, read as text at each size and
+as a picture at 110x34. The card says "0.8492" over "score of its job", then
+"rows 1" and "ready 19:11", the agent's line and Send and Remove.
+
+The whole suite, once, with all three stages in: 1,492 of 1,493 tests
+passed across 91 files in 7 minutes 48 seconds. The one that failed was the
+Inbox test of `tests/ui-components.test.tsx`, whose request holds its job's
+own number and no check of the file: it expected "score here" and the card
+now says "score of its job". Its expectation was changed and its file run
+again (146 pass). The suite was not run whole a second time.
+
+Seen in a real run the same day: a goal with a score to stop at and a
+judge, ended by the judge's word
+([below](#a-score-to-stop-at-and-a-judge-on-titanic-december-15)). A judge
+that prints another number and one that gives no verdict are held by the
+tests only.
+
 ## Visual tests
 
 `tools/shot.ts` starts the real program in a pseudo-terminal, feeds it keys,
@@ -426,6 +490,115 @@ terminal emulator draws glyphs. The program was not driven by hand in Apple
 Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
+
+### A score to stop at and a judge, on Titanic, December 15
+
+A fresh project folder with `train.csv`, `test.csv`, `gender_submission.csv`
+and a list of 179 held-out passengers (`holdout_ids.txt`), a fresh home, the
+working tree with the cures of the outside review. A judge of the person's
+was set through the commands before the conversation began: a script outside
+the project that takes `{predictions}` of a row and prints the accuracy on
+the held-out passengers from its own copy of the labels. Laboratory mode,
+Claude Opus leading at high reasoning, a visible Ghostty window at 215x57.
+The sentence named the measure and "stop when the accuracy reaches 0.84".
+
+What it showed:
+
+- The goal was kept with the score to stop at: "Rogue Scientist keeps this
+  agent at it until the best score is at least 0.84."
+- The lead read the judge's command at its start and wrote `predictions` in
+  every row, and every path did too, so each best row was one the judge
+  could run on. The judge confirmed row 2 (0.8156) at the end of that turn.
+- Row 4 (0.8380) did not end the goal. Row 5 (0.8547, written by the path
+  `sonnet-explore` at 19:30:36) reached it. At the end of the lead's turn two
+  seconds later the judge ran on row 5 and printed 0.8547, and the goal
+  ended with "the goal is reached: the best score is 0.8547486034, and at
+  least 0.84 was asked for; the judge printed the same for row 5". The Board
+  says the same under the goal. 3 minutes 44 seconds after the first turn.
+- 11 minutes 44 seconds in all, 15 turns, 1.7M tokens sent (1.4M of them
+  from a cache), 41 jobs on this computer.
+
+Not seen: the judge printing another number for a row that reaches the
+score, and a judge that gives no verdict. The judge here answers in under a
+second, so the time in which the goal is held while it runs was not seen
+either. Those are held by `tests/judge.test.ts` only.
+
+Faults, none changed:
+
+- **Jobs of a path went on after the path and the goal had ended.** The
+  path `opus-groups` had started ten jobs at 19:32. The lead ended the path
+  at the goal, every conversation was idle by 19:35, and at 19:38 the ten
+  jobs still ran and the Compute pane said "working · nearly full". They
+  were stopped one by one with `roguescientist compute stop`. The same as
+  jobs that go on after the program is closed.
+- **Two paths were started in the reply that ended with the goal reached.**
+  The lead's reply of 19:30 asked for two more paths (`opus-groups`,
+  `fable-explore`). They started in the same second in which the judge
+  confirmed row 5 and the goal ended. The lead ended them itself, and they
+  worked for three and four minutes after the goal. Rogue Scientist ends no
+  path when a goal is reached.
+- Three paths the lead gave to GPT models failed at their start: Codex said
+  its usage limit is reached. Nothing said that before they were asked for.
+
+**A goal that is reached ends its paths and their jobs, seen the same
+evening.** The person decided that a reached goal ends what was at work for
+it. The window was closed with its own quit key and opened again with
+`ROGUESCIENTIST_STARTUP=restore` on the same home and folder, on the code
+with that change, and the person's goal was typed: `/goal get the accuracy
+on the held-out passengers to at least 0.86`.
+
+- The lead started four paths (Fable, Opus, Sonnet, Haiku) at 19:46. The
+  path on Opus wrote 0.8659 and then 0.8715.
+- At the end of the lead's next turn, at 19:51:18, the judge printed 0.8715
+  for row 11 and the goal ended: "the judge printed the same for row 11". In
+  the same second the conversation said "The goal is reached: Rogue Scientist
+  ended the 4 research paths at work and stopped the 20 jobs they had started
+  and that had not ended. The jobs of the agent that leads are its own and
+  were not stopped."
+- Read from the record right after: the four paths idle since 19:51:18, 158
+  jobs of which none ran or waited (127 done, 30 stopped, 1 failed), and one
+  message to the lead for the four ends, not four.
+- The lead's reply after it wrote a brief with a goal again, and Rogue
+  Scientist said "That is reached already" and kept nothing.
+
+Seen in it and changed since, with a test and no real run: the one message
+to the lead said the four paths under four headings alike ("Claude
+subscription (claude-cli): stopped by Rogue Scientist"), each with its whole
+task and "(no reply)". It now says each by its path and its model, how long
+it worked, what it wrote in the score file and its last report.
+
+**Every other end of a goal ends them too, seen with `/goal clear`.** The
+person then decided the same for every way a goal ends. The window was
+closed and opened again with restore on that code, `/goal ... at least 0.9`
+was typed, and the lead started six paths (Fable, Opus, Sonnet and three GPT
+models, whose limit had passed). With the six at work and four jobs of one of
+them running, `/goal clear` was typed at 20:25:57.
+
+- In that second the conversation said "Rogue Scientist no longer keeps this
+  agent working: you ended it" and "The goal has ended: Rogue Scientist ended
+  the 6 research paths at work. The jobs of the agent that leads are its own
+  and were not stopped. Nothing was sent to the agent; reply to tell it how
+  to go on."
+- Eight seconds later the record held no conversation at work and no job
+  running, and nothing had been sent to the lead: no turn of it began.
+- The line names no jobs because none was left to stop: the four that ran
+  (one batch of fourteen seconds) ended by themselves in that same second,
+  each with its whole output and exit code 0. So the stopping of jobs was
+  seen in a real run for a goal that is reached (20 jobs, above) and not for
+  one the person cleared.
+
+The other ends (the time is up, "Finished:", a fault, the stop key in a
+turn) go through the same code and are held by the tests only.
+
+Seen in it and not changed:
+
+- A score to stop at is looked for at the end of the lead's turn. Row 10
+  reached 0.86 by 19:50:18, and the goal ended at 19:51:18, when the
+  turn that the row began had ended. The paths worked for that minute.
+- A path wrote a time of its own guessing in its rows: row 10 says 14:27
+  UTC and was written at 14:20. Rogue Scientist said it on: "the last real
+  gain before it was 0.8379888268 (row 10, at 19:57)", seven minutes ahead
+  of the clock.
 
 ### Titanic on a fresh clone, December 15
 

@@ -13,6 +13,7 @@ import { connectGroq, forgetGroqKey, groqKey, groqModels, GROQ_KEYS_URL } from "
 import { connectHuggingFace, forgetHuggingFaceKey, huggingFaceKey, huggingFaceModels, HF_TOKENS_URL } from "./providers/huggingface"
 import { connectGoogle, forgetGoogleKey, googleKey, googleKeyEnv, googleModels, GOOGLE_KEYS_URL } from "./providers/google"
 import { runResearchCli } from "./research/cli"
+import { readScoreFile } from "./board/judge"
 import { runComputeCli } from "./commands/compute"
 import { HELP, VERSION } from "./commands/help"
 import { err, listed, out, plain, quoted, say } from "./commands/output"
@@ -39,7 +40,7 @@ async function dispatch(argv: string[]): Promise<Next> {
     return { cwd: directory(flags.cwd) }
   }
   if (!isCommand(command)) { err(`Unknown command ${quoted(command)}.\n\n${HELP}`); return 2 }
-  if (command === "research") return runResearchCli(tail)
+  if (command === "research") return runResearchCli(tail, () => readScoreFile(process.cwd())?.noise)
   if (command === "compute") return runComputeCli(tail)
   const { flags, rest, help } = parseArgs(command, tail, COMMANDS[command].options)
   if (help) { out(COMMANDS[command].help); return 0 }

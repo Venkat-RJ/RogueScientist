@@ -20,7 +20,7 @@ import type { LoadedConfig } from "../config/config"
 import { realpath } from "node:fs/promises"
 import { dirname, relative, sep } from "node:path"
 import { sleptBetween } from "./awake"
-import { projectFile, projectFileLogged, projectFileSaid } from "./project-file"
+import { projectFile, projectFileLogged, projectFileSaid, projectFileUnreadLogged } from "./project-file"
 import { FILES_KEPT, editedPaths, listDirectory, listingChanges, writtenSummary, type Listing } from "./listing"
 import { ENDED_BADLY, jobName, lasted, settleBackground, type RunningJob, type Tool } from "./background"
 import { standingScope } from "./permissions"
@@ -608,7 +608,7 @@ export class Lab {
       history = history.slice(-40)
     }
     // the person's own word about this project, where the folder holds one (project-file.ts)
-    const project = s.thinks ? undefined : projectFile(s.record.cwd)
+    const found = s.thinks ? undefined : projectFile(s.record.cwd), project = found && "text" in found ? found : undefined, unread = found && "error" in found ? found : undefined
     const conn = provider.open({
       history, sessionId: s.record.id, cwd: s.record.cwd, model: s.record.model, effort: s.effort, resume: s.record.nativeId, permissionMode: s.permissionMode,
       // one that only thinks is told nothing of the project, the Laboratory or the other agents: its question holds all it needs
@@ -618,8 +618,11 @@ export class Lab {
     })
     s.conn = conn
     // said in the activity log once for a conversation, and again only where the file has changed since
-    if (project && s.connProject !== project.text) this.log(s, "instructions.project", "roguescientist", projectFileLogged(project), { path: project.path, characters: project.text.length })
-    s.connProject = project?.text
+    if (project && s.connProject !== project.text) this.log(s, "instructions.project", "roguescientist", projectFileLogged(project), { path: project.path, characters: project.text.length, sha256: project.sha256 })
+    // a file that is there and could not be read is said as that, once, and again where the reason changed
+    const unreadMark = unread ? `\0unread: ${unread.error}` : undefined
+    if (unread && s.connProject !== unreadMark) this.log(s, "instructions.unread", "roguescientist", projectFileUnreadLogged(unread), { path: unread.path, error: unread.error })
+    s.connProject = project?.text ?? unreadMark
     s.connCatalog = catalog
     s.connFrom = s.items.length // whatever came before is from an earlier connection, whose ids this one may use again
     s.unsubscribe = conn.subscribe(e => {
@@ -686,7 +689,7 @@ export class Lab {
       if (!more) this.setItems(s, reduceItems(s.items, { type: "notice", level: "info", text: `Queued for when this turn ends: ${brief(text, 80)}${source === "collab" ? " (and what else Rogue Scientist has to report by then)" : ""}` }))
       return
     }
-    const input: Item = { kind: "user", id: uid("u"), ts: Date.now(), text, source, from: opts.from }
+    const input: Item = { kind: "user", id: uid("u"), ts: Date.now(), text, source, from: opts.from, ...(opts.at !== undefined ? { wrote: opts.at } : {}) }
     let claim: SessionRecord | undefined
     let sequence: number | undefined
     let failed: string | undefined

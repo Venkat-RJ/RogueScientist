@@ -240,7 +240,7 @@ request stands in the lead's reply:
 
 | Part | What it is |
 |---|---|
-| `path` | The name the person follows it by. The sub agent adds it to every row it writes to the score file and keeps its files in a folder of that name. |
+| `path` | The name the person follows it by. The sub agent adds it to every row it writes to the score file and keeps its files in a folder of that name. A name is kept as written up to 24 letters. A longer one is its first 19 letters, a hyphen and four letters made from the whole name, so two long names that begin alike stay two paths, and the same long name asked for again is the same path. |
 | `compute` | The path's share of the machines. A request for a path with no share is not started. |
 | `minutes="N"` | Optional: it gives a path less than its hour, never more. Rogue Scientist ends a path at its time, with what it brought. |
 | `from="NAME"` | Takes up a direction of that name. See [Directions](#directions). |
@@ -264,8 +264,11 @@ ideas that can run side by side; those cannot bring in others.
 A request for research paths starts when the record shows:
 
 1. a brief with its goal on the Board,
-2. a measured baseline in the score file with the noise of its measure,
-3. a look at the compute.
+2. a measured baseline in the score file with the noise of its measure: a row
+   that counts and holds a score. A row that failed, was taken back or holds
+   no number is no baseline,
+3. a look at the compute: `roguescientist compute resources` run and answered.
+   A command that failed or was refused is no look.
 
 Rogue Scientist names whichever prerequisites are missing. Nothing else holds
 the first paths back: no view from outside and no literature survey.
@@ -276,6 +279,7 @@ this page:
 | Case | Where |
 |---|---|
 | The path has no share of compute | [A path's share](#a-paths-share) |
+| Rogue Scientist could not keep the path's share (the database could not be written) | The path is not started, the others of the request are, and the lead is told which and why. A job of a path whose share cannot be read is refused in the same way, with "Send the job again." |
 | Its model may not be given a path | [Which agent does what](#which-agent-does-what) |
 | Directions have no answer, or the best score stands still, and the task reads like the line of work with the most attempts | [Paths that are not started](#paths-that-are-not-started) |
 
@@ -341,7 +345,9 @@ A path ends:
 - when the lead ends it (`roguescientist path end NAME "why"`),
 - when its time is up (every path has 60 minutes,
   `ROGUESCIENTIST_PATH_MINUTES`; the lead may give it fewer and never more),
-- when the goal ends,
+- when the goal ends, however it ends: at once, in the middle of its work,
+  and the jobs it started are stopped (see
+  [What ends a goal](#what-ends-a-goal)),
 - or when it runs nothing in a turn.
 
 Its end is said to the lead with one account: how long it worked, what it
@@ -713,7 +719,8 @@ attempts is not started, whether or not a direction waits for an answer.
 A goal has a deadline when the person names one: a length of time ("one hour
 from now", "in 2h") or a time of day ("until 15:09", "by 5pm", "until 9am
 tomorrow"). The time counts from the person's message, not from when the lead
-wrote its brief: the brief gives `"minutes"` or `"until"` as `"HH:MM"`, and a
+wrote its brief, and for a message that waited while a turn ran from when the
+person wrote it, not from when it was sent on: the brief gives `"minutes"` or `"until"` as `"HH:MM"`, and a
 brief written after the time is up starts no goal. Every message a model is
 sent begins with a line that says the time (`Now: Tuesday 2026-12-15 14:09
 (Asia/Kolkata).`), so the lead can read "four hours from now" itself.
@@ -725,16 +732,35 @@ Rogue Scientist ends a goal in these cases:
    project. The best result known of others is no such score: it is a fact,
    kept with the goal as "known", it ends nothing, and Rogue Scientist uses it
    only to tell a gain worth the name from one that is not.
+   - Where the person set a judge for the directory, the row's own number does
+     not end the goal: the judge is run on that row first. While it runs the
+     goal is neither ended nor is the agent asked to go on. The judge prints
+     the same number: the goal ends, and its end says "the judge printed the
+     same for row N". It prints another: the row is out, the agent is told
+     with what the judge printed, and the goal goes on.
+   - The judge gives no verdict (it failed, it ran out of time, or the
+     conversation is not in `allow-all`, where the judge does not start by
+     itself): the goal waits for the person, with one row in the Inbox. "Run
+     the judge now" in commands judges the row the goal waits on.
+   - A score written in words is read like this: "no less than 0.85" is at
+     least 0.85, a number with a unit of size, time or count after "using"
+     and the like ("using under 8 GB") is no score, and "above 90%" is kept
+     as a percent and read as 0.90 where the scores of the file lie between
+     0 and 1.
 3. **The person stops a turn or its research paths**, or asks the agent to
    pause. The stop key ends the goal whatever the agent was doing: at work in
-   a turn, or waiting on its paths.
+   a turn, or waiting on its paths. A literature survey and a view from
+   outside that the conversation had asked for are stopped with the paths,
+   and what they come to afterwards is kept in the record and begins no turn.
 4. **The agent says the goal cannot be reached, or that the work is finished**
    ("Cannot be reached:" or "Finished:" as the last line of a reply; "Finished:"
    only where the person named no score to stop at), and says so again after
    another model has looked at the record. Rogue Scientist does not take one
    model's word:
    - another model is asked first, never one whose service has said that a
-     usage limit is reached;
+     usage limit is reached. The lead's own service is left out only where
+     its limit names the time it resets and that time is still ahead: a turn
+     it has just ended shows that a limit with no time no longer holds;
    - while research paths are at work, the claim waits until they have ended,
      and that is said once;
    - when no other model can be asked, the goal ends on the agent's word, and
@@ -753,6 +779,32 @@ Rogue Scientist ends a goal in these cases:
    stopped at a limit, or eight turns in a row that Rogue Scientist asked for
    log no attempt.
 
+**What ends with a goal.** When a goal ends, in any of these ways or by
+`/goal clear`, what was at work for it is ended at once:
+
+- the research paths and other sub agents of the conversation, a literature
+  survey, and views from outside that were being written;
+- the jobs those sub agents had started and that had not ended. The jobs of
+  the lead are its own and go on;
+- a request for sub agents that waited for the person's answer is closed.
+
+The conversation says it in one line: "The goal is reached: Rogue Scientist
+ended the 4 research paths at work and stopped the 20 jobs they had started
+and that had not ended." For any other end it begins "The goal has ended".
+
+- The lead is told once, in the report of the round: each path by its name
+  and model, how long it worked, what it wrote in the score file and its
+  last report. The ends begin no turn each.
+- Where the person ended the goal (the stop key, `/goal clear`, "Stop
+  keeping this agent working", or a pause they asked the agent for), nothing
+  is sent to the lead, and the line says so.
+- Sub agents the lead asked for in the reply of the very turn in which the
+  goal ended are not started, and the lead is told. What it asks for after
+  that is started as ever.
+- A goal that the person changes with `/goal` has not ended: its paths go on.
+  Closing Rogue Scientist ends no goal: paths are taken up again at the
+  next start.
+
 ### What keeps the goal
 
 | What happens | What Rogue Scientist does |
@@ -760,7 +812,7 @@ Rogue Scientist ends a goal in these cases:
 | The lead needs an answer from the person | Pauses the lead's next turn and keeps the goal. Its research paths can keep working. |
 | A usage limit | It is waited out until it resets, within any deadline the person set. |
 | Nothing has come from the agent in a turn for `limits.max_quiet_minutes` (20 by default) | The turn is stopped as broken, and the agent is asked to go on. |
-| The person quits with `Ctrl+Q` | The goal is kept: it is restored when the conversation is opened again. |
+| The person quits with `Ctrl+Q` | The goal is kept: it is restored when the conversation is opened again. A goal that waited for the person still waits then, and the agent is not asked to go on before the person has written. |
 
 ### Quitting and opening again
 
@@ -771,7 +823,11 @@ Quitting Rogue Scientist with `Ctrl+Q` keeps the goal.
   Rogue Scientist was closed is not counted. It is told when Rogue Scientist
   was closed, what is left of its time and which of its jobs still run.
 - A path does not go on when the goal has ended, the lead ended the path, or
-  less than a minute of its time was left.
+  less than a minute of its time was left. Whether a saved goal is still open
+  is read in one place for the goal and for its paths (`savedOpen` in
+  `src/board/keep.ts`): its time is not up, it has turns left, and a score
+  the person named is not reached. So no path is taken up again for a goal
+  that is then not restored.
 - A literature survey the lead asked for that was at work starts again, on
   what its record holds. Other sub agents that are not research paths, and
   views from outside, end with the window.
@@ -991,9 +1047,12 @@ It asks for no advice about what the research should try.
 **While it is at work.** Research paths start and work as they would
 without it. A second survey is not asked for while one is at work.
 
-**When it ends.** Rogue Scientist keeps the survey as written in
-`.roguescientist-research/prior-work/survey.md` and tells the lead once. The
-lead gets:
+**When it ends.** Rogue Scientist keeps the survey as written in a file of its
+own, `.roguescientist-research/prior-work/survey-DATE-TIME.md` (the moment it
+ended, in UTC), and the row of the record that says it ended names that file.
+The latest survey is at `.roguescientist-research/prior-work/survey.md` as
+well, where every agent looks for it, so a second survey leaves the first as
+it was written. Rogue Scientist tells the lead once. The lead gets:
 
 - the survey as written, whole (one longer than 40,000 characters by its
   beginning, with the file named),
@@ -1514,6 +1573,13 @@ Under the list the request is a card.
   1,000 of 1,000", or the rows of the file where no check said more), when it
   was made ready, and one line about what the file is: the words the agent
   gave with `--note`, or else the name of the job the file came from.
+- "score here" is the score of a check of these very bytes: the check of the
+  job counts only where its evidence holds the checksum of the file of the
+  request. A job that wrote two files and had one of them checked gives the
+  other no checked score. Where no check was of these bytes, the card says
+  "score of its job" with the number the job itself wrote last. That is the
+  usual case: a request prepared from a job that scored its own file, with
+  no second job that checked it, reads "score of its job".
 
 | Key | What it does |
 |---|---|
@@ -1536,7 +1602,13 @@ The file's byte count, checksum and job are kept with the request
   how far Kaggle's public score is from it, and how many times the noise of
   the project's measure that is: "The file scored 0.8492 here when it was
   prepared: Kaggle's public score is 0.05016 below that, 13 times the noise of
-  the measure here (0.004)." A fact, with no advice.
+  the measure here when the file was prepared (0.004)." A fact, with no
+  advice. The noise is the one the score file held when the request was
+  prepared, kept with the request: where none was kept, the sentence leaves
+  the noise out. Where the number is the job's own and no check of these
+  bytes, the sentence begins "The job that made the file wrote 0.8492 as its
+  score here". A score counts as said once it has been handed to the lead,
+  not before.
 - Use `research scores RELEASE_ID` to refresh public and private scores when
   Kaggle supplies them.
 - Historical submissions have their own provider references.

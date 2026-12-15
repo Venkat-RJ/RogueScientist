@@ -12,8 +12,8 @@ import { type Cell, type SourceData, type Table } from "../../board/feed"
 import { SCORE_FILE } from "../../core/name"
 import { type Board, type Panel } from "../../core/blocks"
 import { oddText, precise } from "../../core/format"
-import { beats, measureSteps } from "../../board/score"
-import { kindOf, panelTitle, sourcesOf, statsOf, timeUnit } from "../../board/panels"
+import { beats, measureSteps, readScore } from "../../board/score"
+import { kindOf, panelTitle, rowsOf, sourcesOf, statsOf, timeUnit } from "../../board/panels"
 
 /**
  * Numbers read side by side, written with the same number of decimals: zeros are added, nothing is rounded. Python
@@ -132,6 +132,24 @@ export const wholeSources = (board: Board | undefined): string[] => [...new Set(
  * A goal written once in the first row of a file of 25,000 rows was gone from the rows held, and the score panel with it.
  */
 const lastOf = (data: SourceData, column: string): Cell | undefined => { for (let k = data.runs.length - 1; k >= 0; k--) { const t = data.runs[k]!.table, v = t.lasts ? t.lasts.get(column) : latest(t, column); if (v !== undefined) return v } return undefined }
+/**
+ * Which way is better and the baseline of a score file, as the one reader of a score reads them (readScore): what a
+ * row that does not count said of the file is not read. Read here from the last value of the column, a path's row
+ * of another measure with "goal":"min" turned the chart of the one that leads round while the judge and the goal
+ * read it the other way. Where no row held says the way (a file too long to hold), the column's last value stands.
+ */
+function saidOf(data: SourceData): { goal?: Cell; baseline?: Cell; name?: string } {
+  let said = saids.get(data)
+  if (said) return said
+  for (let k = data.runs.length - 1; k >= 0 && !said; k--) {
+    const t = data.runs[k]!.table, read = readScore(rowsOf(t), { taken: t.taken })
+    if (read.goal) said = { goal: read.goal, baseline: read.baseline ?? (t.cut ? lastOf(data, "baseline") : undefined), ...(read.name ? { name: read.name } : {}) }
+  }
+  said ??= { goal: lastOf(data, "goal"), baseline: lastOf(data, "baseline") }
+  saids.set(data, said)
+  return said
+}
+const saids = new WeakMap<SourceData, { goal?: Cell; baseline?: Cell; name?: string }>()
 /** The panel the score file asks for by what its rows say: which way is better, the baseline, and a name. Undefined while that cannot be told. */
 export function scorePanel(data: SourceData): Extract<Panel, { type: "score" }> | undefined {
   // the same panel for a source as it was read, so that what is kept by the panel (panelData, scoreCount) stands
@@ -142,7 +160,7 @@ export function scorePanel(data: SourceData): Extract<Panel, { type: "score" }> 
 const autoPanels = new WeakMap<SourceData, Extract<Panel, { type: "score" }> | undefined>()
 function panelOfScore(data: SourceData): Extract<Panel, { type: "score" }> | undefined {
   if (!data.runs.some(r => r.table.rows.length)) return undefined
-  const goal = lastOf(data, "goal"), baseline = lastOf(data, "baseline")
+  const { goal, baseline, name: read } = saidOf(data)
   if (goal !== "min" && goal !== "max") return undefined
   const rows = data.runs.flatMap(r => r.table.rows)
   // the heading is the measure the file has now (measureSteps, as readScore reads it), and where no row with a
@@ -150,7 +168,7 @@ function panelOfScore(data: SourceData): Extract<Panel, { type: "score" }> | und
   const step = measureSteps()
   let called: string | undefined
   for (const row of rows) called = step(row)
-  const name = called ?? lastOf(data, "name")
+  const name = read ?? called ?? lastOf(data, "name")
   const referenceRow = rows.findLast(row => row.baseline !== undefined)
   const measured = referenceRow && referenceRow.baseline === baseline && String(referenceRow.note ?? "").trim().toLowerCase() === "baseline"
   const reference = measured && typeof referenceRow.score === "number" && Number.isFinite(referenceRow.score) ? referenceRow.score : baseline
@@ -164,7 +182,7 @@ function panelOfScore(data: SourceData): Extract<Panel, { type: "score" }> | und
 export function scoreFileFault(data: SourceData): string | undefined {
   if (data.error) return data.error
   if (!data.runs.some(r => r.table.rows.length)) return undefined
-  const goal = lastOf(data, "goal")
+  const { goal } = saidOf(data)
   if (goal !== "min" && goal !== "max") return `${SCORE_FILE} has rows, and none says which way is better: write "goal":"min" or "goal":"max" in a row.`
   // a score that is NaN is a number the program wrote: an attempt that failed, not a file that cannot be drawn
   if (!data.runs.some(r => statsOf(r.table, "score").count)) return `${SCORE_FILE} has rows, and none has a number in "score".`

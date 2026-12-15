@@ -33,7 +33,8 @@ Run in the project directory. Downloads return immutable snapshot paths and chec
 Use roguescientist compute submit to run an experiment with the selected inputs.
 `
 
-export async function runResearchCli(args: string[]): Promise<number> {
+/** `noise`: the noise of the measure of this directory's score file now, read by what calls this (the score file is not read from here). */
+export async function runResearchCli(args: string[], noise?: () => number | undefined): Promise<number> {
   if (!args.length || args[0] === "--help") { console.log(RESEARCH_HELP); return 0 }
   const [provider, ...tail] = args
   try {
@@ -41,7 +42,7 @@ export async function runResearchCli(args: string[]): Promise<number> {
       // the options of prepare may stand anywhere after the action: each is taken out with its value
       const take = (name: string) => { const i = provider === "prepare" ? tail.indexOf(name) : -1; return i < 0 ? undefined : tail.splice(i, 2)[1] }
       const sample = take("--sample"), note = take("--note")
-      const value = provider === "prepare" ? await prepareRelease(tail[0] ?? "",tail[1] ?? "",tail[2] ?? "",tail[3] ?? "",tail[4], process.cwd(), sample, note) :
+      const value = provider === "prepare" ? await prepareRelease(tail[0] ?? "",tail[1] ?? "",tail[2] ?? "",tail[3] ?? "",tail[4], process.cwd(), sample, note, (() => { try { return noise?.() } catch { return undefined } })()) :
         provider === "withdraw" ? withdrawRelease(tail[0] ?? "", process.cwd()) :
         provider === "requests" ? projectReceipts(process.cwd()) : await refreshScores(tail[0] ?? "")
       console.log(JSON.stringify(provider === "prepare" ? { ...value, approval: approvalSaid(value as Release) } : value, null, 2))

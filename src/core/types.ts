@@ -142,7 +142,7 @@ export type Source =
  * provider's id, which is what its later events about the entry carry.
  */
 export type Item =
-  | { kind: "user"; id: string; ts: number; text: string; source: "user" | "collab" | "native-history"; from?: string }
+  | { kind: "user"; id: string; ts: number; text: string; source: "user" | "collab" | "native-history"; from?: string; /** When it was written, where it waited for a turn to end before it was sent on: `ts` is when it was sent on. */ wrote?: number }
   | { kind: "assistant"; id: string; ref?: string; ts: number; text: string; streaming?: boolean; model?: string }
   | { kind: "reasoning"; id: string; ref?: string; ts: number; text: string; streaming?: boolean }
   | {

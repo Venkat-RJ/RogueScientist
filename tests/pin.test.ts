@@ -1,8 +1,8 @@
 // The copy of the code agents' commands run (src/core/pin.ts): a change to the checkout does not reach agents at work.
 import { expect, test } from "bun:test"
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { CHECKOUT, codeHash, pinCode } from "../src/core/pin"
+import { CHECKOUT, codeHash, pinCode, touchPin } from "../src/core/pin"
 import { tempDir } from "./helpers"
 
 function checkout() {
@@ -33,6 +33,41 @@ test("the code is copied once for what it is, a change makes a new copy, and the
   // a week after any start took it, the old copy is removed
   pinCode(home, root, now + 8 * 24 * 3_600_000)
   expect(readdirSync(join(home, "code"))).toEqual([codeHash(root)])
+})
+
+test("the packages and the Bun it runs on are part of what a copy is, and a copy a window runs on is kept", () => {
+  const root = checkout(), home = tempDir("roguescientist-pin-home-"), now = Date.now(), week = 7 * 24 * 3_600_000
+  // the packages are the checkout's own, linked: installed anew, the same source is another program
+  writeFileSync(join(root, "bun.lock"), "one\n")
+  const first = codeHash(root)
+  writeFileSync(join(root, "bun.lock"), "two\n")
+  expect(codeHash(root)).not.toBe(first)
+  expect(codeHash(root, "9.9.9")).not.toBe(codeHash(root, "9.9.8")); expect(codeHash(root)).toBe(codeHash(root, Bun.version))
+  // a window open for more than a week says its copy is in use, and the start of another code does not remove it
+  const bin = pinCode(home, root, now)
+  touchPin(bin, now + week + 3_600_000)
+  writeFileSync(join(root, "src", "main.tsx"), "console.log(3)\n")
+  const next = pinCode(home, root, now + week + 2 * 3_600_000)
+  expect(next).not.toBe(bin); expect(existsSync(join(bin, "roguescientist"))).toBe(true)
+  // not said again for a week, it goes
+  pinCode(home, root, now + 2 * week + 2 * 3_600_000)
+  expect(existsSync(bin)).toBe(false)
+})
+
+test("a copy that is not whole is not given to agents: it is made again, and where it cannot be the start says so", () => {
+  const root = checkout(), home = tempDir("roguescientist-pin-home-")
+  // what a start that was cut left in the place of the copy: a folder with something in it and no mark of being whole
+  const half = join(home, "code", codeHash(root))
+  mkdirSync(join(half, "src"), { recursive: true }); writeFileSync(join(half, "src", "main.tsx"), "half\n")
+  const bin = pinCode(home, root)
+  expect(readFileSync(join(bin, "..", "src", "main.tsx"), "utf8")).toBe("console.log(1)\n"); expect(existsSync(join(bin, "roguescientist"))).toBe(true)
+  // nothing of the attempt is left beside it
+  expect(readdirSync(join(home, "code"))).toEqual([codeHash(root)])
+  // where no copy can stand there at all (a file is in its place), nothing is handed out as one
+  const other = tempDir("roguescientist-pin-home-")
+  mkdirSync(join(other, "code"), { recursive: true }); writeFileSync(join(other, "code", codeHash(root)), "not a folder\n")
+  chmodSync(join(other, "code"), 0o555)
+  try { expect(() => pinCode(other, root)).toThrow() } finally { chmodSync(join(other, "code"), 0o755) }
 })
 
 test("the copy of this Rogue Scientist runs", async () => {

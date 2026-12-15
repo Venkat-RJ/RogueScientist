@@ -11,8 +11,12 @@ import { seenTimes } from "./provenance"
 import { keptLast } from "../core/kept"
 import type { Item } from "../core/types"
 
-/** A score to reach: at or beyond `value` (beyond only, when `strict`). `way` is which side counts, when the person's words said; otherwise the score file's own direction does. */
-export interface Target { value: number; way?: "min" | "max"; strict?: boolean } 
+/**
+ * A score to reach: at or beyond `value` (beyond only, when `strict`). `way` is which side counts, when the person's
+ * words said; otherwise the score file's own direction does. `percent`: the person wrote it as a percent ("above
+ * 90%"), which is 0.90 of a score that is kept as a part of one (reached).
+ */
+export interface Target { value: number; way?: "min" | "max"; strict?: boolean; percent?: boolean }
 export interface Goal { objective: string; target?: Target; /** The best result known of others: it ends nothing. */ known?: number; /** For how long, when a time was named: otherwise it is open until it is reached or ended. */ minutes?: number; /** Until what time of day, when the person named one ("15:09"), and whether of the next day. */ until?: string; tomorrow?: boolean; turns: number; /** The person said for how long. */ timed: boolean }
 /**
  * When a clock time the person named comes: the first such time after `from`, when they wrote it, or the one of
@@ -31,10 +35,12 @@ export function untilOf(clock: string, from: number, tomorrow = false): number |
  * When the time of a goal the agent set in its brief is up. A time the person named counts from when they wrote it,
  * their last message, and not from the brief. Counted from the brief, "you have until 15:09 (one hour from now)"
  * was kept until 15:12, and a brief written again after that goal had ended kept the agent at work until 15:38 (a
- * race on Kaggle Titanic, 2026-12-15). Nothing where the goal names no time.
+ * race on Kaggle Titanic, 2026-12-15). A message that waited for a turn to end counts from when it was written
+ * (`wrote`), and not from when it was sent on. Nothing where the goal names no time.
  */
 export function deadlineOf(goal: Pick<Goal, "minutes" | "until" | "tomorrow">, items: readonly Item[], now: number): number | undefined {
-  const wrote = items.findLast(i => i.kind === "user" && i.source === "user")?.ts ?? now
+  const last = items.findLast(i => i.kind === "user" && i.source === "user")
+  const wrote = last?.kind === "user" ? last.wrote ?? last.ts : now
   return goal.until ? untilOf(goal.until, wrote, goal.tomorrow) : goal.minutes ? wrote + goal.minutes * 60_000 : undefined
 }
 /** "5pm", "17:00", "9am", "9:30 am" as "HH:MM" on a 24-hour clock; nothing for what is no clock time. */
@@ -50,6 +56,12 @@ export function clockOf(hour: string, minute: string | undefined, half: string |
  * ("get the tour below 805 in 30m", "reach 0.92 AUC within 2h 20 turns", "lower the loss until 17:30"). A number after "below", "under", "at most",
  * "above", "over", "at least" or "reach" is the score that ends the work when the score file shows it; a goal with
  * no such number ends with the time or the turns the person named, and with neither when the person ends it.
+ *
+ * Three readings were wrong (an outside review, 2026-12-15). "Maximize AUC using under 8 GB" ended at a score
+ * below 8, which the first row had: a number with a unit of size, time or machines, after a word that says what
+ * the work may use ("using", "with", "in"), is a limit on the work and no score. "No less than 0.85" was read as
+ * "less than 0.85": of two phrases that match, the one that begins first is the person's. "Above 90%" was 90 for
+ * an accuracy kept as 0.9: a percent is kept as one.
  */
 export function parseGoal(text: string): Goal | undefined {
   let objective = text.replace(/\s+/g, " ").trim()
@@ -63,27 +75,44 @@ export function parseGoal(text: string): Goal | undefined {
   if (at) { until = clockOf(at[1]!, at[2], at[3]); if (until) { tomorrow = !!at[4]; objective = objective.slice(0, at.index).trim() } }
   if (!objective) return undefined
   const number = "(-?\\d[\\d,]*(?:\\.\\d+)?|-?\\.\\d+)"
-  const low = new RegExp(`(below|under|beneath|less than|lower than|smaller than|at most|no more than|<=|<)\\s*${number}`, "i").exec(objective)
-  const high = new RegExp(`(above|over|beyond|more than|higher than|greater than|at least|no less than|>=|>)\\s*${number}`, "i").exec(objective)
+  // the first place a phrase stands with a number that is not a limit on what the work may use
+  const first = (pattern: string) => {
+    for (const m of objective.matchAll(new RegExp(pattern, "gi"))) if (!(USE_UNIT.test(objective.slice(m.index + m[0].length)) && USE_WORD.test(objective.slice(0, m.index)))) return m
+    return null
+  }
+  const low = first(`(below|under|beneath|less than|lower than|smaller than|at most|no more than|<=|<)\\s*${number}`)
+  const high = first(`(above|over|beyond|more than|higher than|greater than|at least|no less than|>=|>)\\s*${number}`)
   const plain = new RegExp(`(?:reach(?:es|ing)?|hit(?:s|ting)?|get(?:s|ting)? to|down to|up to)\\s*${number}`, "i").exec(objective)
   const value = (m: RegExpExecArray, at: number) => Number(m[at]!.replace(/,/g, ""))
   // "22.035 or lower", "0.92 or better": the number first, then the side that counts
   const after = new RegExp(`${number}\\s*or\\s+(lower|less|below|under|smaller|fewer|higher|more|above|over|greater|better)\\b`, "i").exec(objective)
   const side = after ? (/lower|less|below|under|smaller|fewer/i.test(after[2]!) ? "min" : /better/i.test(after[2]!) ? undefined : "max") : undefined
-  const target: Target | undefined = after ? { value: value(after, 1), ...(side ? { way: side } : {}) } : low ? { value: value(low, 2), way: "min", strict: !/at most|no more|<=/i.test(low[1]!) }
-    : high ? { value: value(high, 2), way: "max", strict: !/at least|no less|>=/i.test(high[1]!) }
-    : plain ? { value: value(plain, 1) } : undefined
+  // "no less than 0.85" holds "less than 0.85", and "no more than 5" holds "more than 5": the phrase that begins first is the one written
+  const sided = low && high ? (high.index < low.index ? high : low) : low ?? high
+  const percent = (m: RegExpExecArray) => (/^\s*(?:%|percent\b)/i.test(objective.slice(m.index + m[0].length)) ? { percent: true } : {})
+  const target: Target | undefined = after ? { value: value(after, 1), ...(side ? { way: side } : {}) }
+    : sided && sided === low ? { value: value(low, 2), way: "min", strict: !/at most|no more|<=/i.test(low[1]!), ...percent(low) }
+    : sided ? { value: value(sided, 2), way: "max", strict: !/at least|no less|>=/i.test(sided[1]!), ...percent(sided) }
+    : plain ? { value: value(plain, 1), ...percent(plain) } : undefined
   return { objective, ...(target && Number.isFinite(target.value) ? { target } : {}), ...(limits ? { minutes: limits.minutes } : {}), ...(until ? { until, ...(tomorrow ? { tomorrow } : {}) } : {}), turns: limits?.turns ?? KEEP_LIMITS.turns, timed: !!limits || !!until }
 }
-/** Whether a best score reaches a target. Which side counts is the target's own word, or else the direction of the score file. */
+/** A unit of what the work may use, after a number: size, time, machines. */
+const USE_UNIT = /^\s*(?:gb|gib|mb|mib|kb|tb|bytes?|ms|msec|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|cores?|cpus?|gpus?|threads?|workers?|machines?|nodes?)\b/i
+/** A word that says what follows is what the work may use, at the end of what stands before the phrase. */
+const USE_WORD = /\b(?:using|use|uses|with|within|in|on|inside|taking|spending)\s+(?:only\s+)?$/i
+/**
+ * Whether a best score reaches a target. Which side counts is the target's own word, or else the direction of the
+ * score file. A target written as a percent is held as a part of one against a score that is one (between -1 and
+ * 1): "above 90%" is reached by an accuracy of 0.91, and by 91 where the file keeps percents.
+ */
 export function reached(t: Target, best: number, goal: "min" | "max"): boolean {
-  const way = t.way ?? goal
-  return way === "min" ? (t.strict ? best < t.value : best <= t.value) : (t.strict ? best > t.value : best >= t.value)
+  const way = t.way ?? goal, value = t.percent && Math.abs(best) <= 1 ? t.value / 100 : t.value
+  return way === "min" ? (t.strict ? best < value : best <= value) : (t.strict ? best > value : best >= value)
 }
-/** A target in a few words: "below 805", "at least 0.92", "805". */
+/** A target in a few words: "below 805", "at least 0.92", "above 90%", "805". */
 export function targetText(t: Target, goal?: "min" | "max"): string {
   const way = t.way ?? goal
-  return `${way === "min" ? (t.strict ? "below " : "at most ") : way === "max" ? (t.strict ? "above " : "at least ") : ""}${precise(t.value)}`
+  return `${way === "min" ? (t.strict ? "below " : "at most ") : way === "max" ? (t.strict ? "above " : "at least ") : ""}${precise(t.value)}${t.percent ? "%" : ""}`
 }
 /** The words that clear a goal, as in the tools people know: /goal clear, stop, off, reset, none, cancel. */
 export const GOAL_CLEAR = /^(clear|stop|off|reset|none|cancel)$/i

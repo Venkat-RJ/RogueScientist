@@ -246,11 +246,17 @@ export const judged: Map<string, Judged> = new Verdicts()
 const running = new Set<string>()
 export const judging = (cwd: string) => running.has(cwd)
 
-/** Run the judge of a directory on the best row of its score file. Undefined when there is no judge, no row, or one is running there already. */
-export async function runJudge(cwd: string, timeoutMs = 10 * 60_000): Promise<Judged | undefined> {
-  const setting = judgeFor(cwd), found = bestRow(cwd)
+/**
+ * Run the judge of a directory on the best row of its score file, or on the row `of` where one is named and counts:
+ * the best that was made here is another row than the best where the best is a result from outside, and it is the
+ * one a score the person named is reached by (targetMet in keep.ts). Undefined when there is no judge, no such row,
+ * or one is running there already.
+ */
+export async function runJudge(cwd: string, timeoutMs = 10 * 60_000, of?: number): Promise<Judged | undefined> {
+  const setting = judgeFor(cwd)
+  const found = of === undefined ? bestRow(cwd)?.best : readScoreFile(cwd)?.rows.find(r => r.n === of && !r.out && Number.isFinite(r.score))
   if (!setting || !found || running.has(cwd)) return undefined
-  const { n, score, row } = found.best
+  const { n, score, row } = found
   const hash = rowHash(row)
   const base = { at: Date.now(), n, claimed: score, hash, command: setting.command }
   const done = (j: Judged) => {
@@ -262,7 +268,7 @@ export async function runJudge(cwd: string, timeoutMs = 10 * 60_000): Promise<Ju
     judged.set(cwd, j)
     return j
   }
-  const built = judgeArgv(setting.command, found.best.row)
+  const built = judgeArgv(setting.command, row)
   if ("error" in built) return done({ ...base, ms: 0, failed: built.error, tail: "" })
   running.add(cwd)
   const started = Date.now()

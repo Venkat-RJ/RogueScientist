@@ -12,26 +12,40 @@
  * holds from the next start. A research path works in the folder of the one that leads and is given the same file.
  * One that only thinks is told nothing of the project and is not given it.
  */
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 export const PROJECT_FILE = "AGENTS.md"
 
-export interface ProjectFile { path: string; text: string }
+/** The file as it was given: where it stands, its text, and the SHA-256 of that text, which says which file it was. */
+export interface ProjectFile { path: string; text: string; sha256: string }
+/** A file that is there and could not be read, and why. */
+export interface ProjectFileUnread { path: string; error: string }
 
-/** The file of the folder, where there is one with something in it. One that cannot be read is taken as none. */
-export function projectFile(cwd: string): ProjectFile | undefined {
+/**
+ * The file of the folder, where there is one with something in it. One that is there and cannot be read is said
+ * as that, and not taken as none: an agent that worked without the person's rules for the project looked the same
+ * in the record as one in a project that has none (an outside review, 2026-12-15).
+ */
+export function projectFile(cwd: string): ProjectFile | ProjectFileUnread | undefined {
+  const path = join(cwd, PROJECT_FILE)
   try {
-    const path = join(cwd, PROJECT_FILE)
     const text = readFileSync(path, "utf8").trim()
-    return text ? { path, text } : undefined
-  } catch { return undefined }
+    return text ? { path, text, sha256: createHash("sha256").update(text).digest("hex") } : undefined
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    return code === "ENOENT" || code === "ENOTDIR" ? undefined : { path, error: code ?? ((err as Error).message || "it could not be read") }
+  }
 }
 
 /** How it is given to an agent: whose words these are and where they stand, and then the file as it is. */
 export const projectFileSaid = (file: ProjectFile): string =>
   `The person keeps instructions for the agents that work in this project in ${PROJECT_FILE}, in the working directory. They hold for all your work here. The file reads:\n\n${file.text}`
 
-/** The row of the activity log for it: what was given, and how much. */
+/** The row of the activity log for it: what was given, how much, and the beginning of its SHA-256, which tells one text of the file from another. */
 export const projectFileLogged = (file: ProjectFile): string =>
-  `${PROJECT_FILE} of the project given to the agent, ${file.text.length.toLocaleString("en-US")} characters`
+  `${PROJECT_FILE} of the project given to the agent, ${file.text.length.toLocaleString("en-US")} characters (SHA-256 ${file.sha256.slice(0, 12)})`
+/** The row of the activity log for a file that is there and was not given. */
+export const projectFileUnreadLogged = (file: ProjectFileUnread): string =>
+  `${PROJECT_FILE} of the project could not be read (${file.error}) and was not given to the agent`

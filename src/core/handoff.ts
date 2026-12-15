@@ -32,8 +32,22 @@ export interface HelperAsk {
 export const PATH_MINUTES = Number(process.env.ROGUESCIENTIST_PATH_MINUTES) || 60
 /** The minutes a path has, from those its request named: its budget where none was named or more was asked for. */
 export const pathMinutes = (asked: number) => (asked > 0 && asked < PATH_MINUTES ? asked : PATH_MINUTES)
-/** A path's name as it is kept: what a person can read in a title and a program can put in a row. */
-export const pathName = (text: string | undefined) => text?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || undefined
+/**
+ * A path's name as it is kept: what a person can read in a title and a program can put in a row, at most 24
+ * letters. A longer name keeps its beginning and ends in four letters worked out from the whole of it, so that two
+ * names stay two. Cut at 24 letters, "gradient-boosted-trees-with-folds" and "gradient-boosted-trees-with-groups"
+ * were one name: one path's rows were counted for both, and both were given the same folder to work in (an outside
+ * review, 2026-12-15). The same name gives the same letters every time, so a name the one that leads uses again
+ * is the same path's line of work, as before.
+ */
+export const pathName = (text: string | undefined) => {
+  const clean = text?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+  if (!clean) return undefined
+  if (clean.length <= 24) return clean
+  let h = 0x811c9dc5
+  for (let i = 0; i < clean.length; i++) { h ^= clean.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+  return `${clean.slice(0, 19).replace(/-+$/, "")}-${(h >>> 0).toString(36).padStart(4, "0").slice(-4)}`
+}
 /** How much of a task the asking conversation shows, and how much of a reply its results message shows. */
 export const ASK_SHOWN = 240, REPLY_SHOWN = 200, TASK_LABEL = 72
 export function parseDelegates(text: string): HelperAsk[] {

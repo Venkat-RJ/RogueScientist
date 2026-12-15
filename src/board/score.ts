@@ -140,7 +140,8 @@ export function measureSteps(column = "score"): (row: Record<string, unknown>) =
 /**
  * The one reader of a score file, given its rows with the row of the file each is. A row that says
  * `{"retracts": N, "note": "why"}` takes back row N of the file, an earlier one: its score no longer counts, and the
- * best is the best of the rest. So does a row the judge disproved (`disproved`, kept in the Rogue Scientist home), as long
+ * best is the best of the rest. What a row that does not count said of the file (which way is better, the baseline,
+ * what the number is called) is not read either. So does a row the judge disproved (`disproved`, kept in the Rogue Scientist home), as long
  * as it is the same attempt. A score that is NaN or infinite is an attempt that was made
  * and failed: tried, and never the best. `goal` is the board's, when it says; otherwise the file's. `taken`: the rows
  * taken back as a feed counted them over every row it read (src/board/feed.ts), the rows it no longer holds and the
@@ -150,6 +151,9 @@ export function readScore(rows: Iterable<{ n: number; row: Record<string, unknow
   const column = o.column ?? "score", tried: ScoreRow[] = [], back = new Map<number, string>()
   if (o.taken) for (const [k, why] of o.taken) back.set(k, wordsOf(why))
   let goal: "min" | "max" | undefined, baseline: number | undefined, name: string | undefined
+  // The way a row that does not count said is better: it stands only where no row that counts says one. A first
+  // row that held the only "goal" of a file and was taken back for its number leaves the way it said.
+  let saidAnyway: "min" | "max" | undefined
   // What the number is called by the last row that had a number, of the one that leads where it has said
   // (measureSteps). A row with a note and no score may carry a name of its own, and names nothing that is measured:
   // paths wrote 31 such rows under 18 names beside 399 scores all called "Full score", the last row of the file
@@ -160,18 +164,32 @@ export function readScore(rows: Iterable<{ n: number; row: Record<string, unknow
   // it: one that was taken back says nothing. A row with no score says the noise of the measure there is then,
   // or of one it names that a row with a score has named before.
   const noised: Array<{ n: number; of: string; noise: number; own: boolean }> = [], named = new Set<string>()
-  for (const { n, row } of rows) {
-    if (row.goal === "min" || row.goal === "max") goal = row.goal
-    if (typeof row.baseline === "number" && Number.isFinite(row.baseline)) baseline = row.baseline
+  // What was taken back is known before any row is read for what it says of the file: the row that takes one back
+  // stands after it. Only an earlier row can be taken back, and the first row that takes one back says why.
+  const all = Array.isArray(rows) ? rows as Array<{ n: number; row: Record<string, unknown> }> : [...rows]
+  if (!o.taken) for (const { n, row } of all) for (const k of Array.isArray(row.retracts) ? row.retracts as unknown[] : [row.retracts]) if (typeof k === "number" && Number.isInteger(k) && k >= 1 && k < n && !back.has(k)) back.set(k, wordsOf(row.note))
+  for (const { n, row } of all) {
     const own = typeof row.name === "string" && row.name.trim() ? row.name.trim() : undefined
-    if (own) name = own
-    // only an earlier row can be taken back, and the first row that takes one back says why
-    if (!o.taken) for (const k of Array.isArray(row.retracts) ? row.retracts as unknown[] : [row.retracts]) if (typeof k === "number" && Number.isInteger(k) && k >= 1 && k < n && !back.has(k)) back.set(k, wordsOf(row.note))
     const v = row[column]
-    measure = step(row)
-    if (typeof v === "number" && own) named.add(own)
+    // A row that does not count says nothing of the file: one that was taken back, and a number that was only
+    // reported outside. Each was read for the way that is better, the baseline and the name before it was known
+    // not to count: a loss written by mistake and taken back left two accuracies with no best at all, and a number
+    // reported from a paper under its own name did the same (an outside review of the reader, 2026-12-15).
+    const silent = back.has(n) || row.origin === "reference"
+    if (!silent) {
+      measure = step(row)
+      if (typeof v === "number" && own) named.add(own)
+    }
     // a row is of the measure it names itself, where a number was given that name; otherwise of the measure there is
     const of = own && named.has(own) ? own : measure
+    // Nor does a number of another measure than the file has after it, which is the row of a path under a name of
+    // its own (measureSteps): its "goal":"min" turned the accuracies of the one that leads round, and the worst of
+    // them was the best (the same review). A row with no number says the way and the baseline as before.
+    if (!silent && (typeof v !== "number" || !of || of === measure)) {
+      if (row.goal === "min" || row.goal === "max") goal = row.goal
+      if (typeof row.baseline === "number" && Number.isFinite(row.baseline)) baseline = row.baseline
+    } else if (row.goal === "min" || row.goal === "max") saidAnyway = row.goal
+    if (!silent && own) name = own
     if (typeof row.noise === "number" && Number.isFinite(row.noise) && row.noise >= 0) noised.push({ n, of: of ?? "", noise: row.noise, own: typeof v === "number" })
     if (typeof v === "number") { tried.push({ n, score: v, row, ...(of ? { of } : {}) }) }
     // An attempt that ended without a score is still an attempt: an agent wrote such a row with a note and no
@@ -194,7 +212,7 @@ export function readScore(rows: Iterable<{ n: number; row: Record<string, unknow
       else if (column === "score" && !t.none && measure && t.of && t.of !== measure) t.out = { by: "measure", why: t.of }
     }
   }
-  goal = o.goal ?? goal
+  goal = o.goal ?? goal ?? saidAnyway
   let best: ScoreRow | undefined, own: ScoreRow | undefined
   if (goal) for (const t of tried) if (!t.out && Number.isFinite(t.score)) {
     if (!best || beats(t.score, best.score, goal)) best = t

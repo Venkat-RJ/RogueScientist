@@ -25,7 +25,7 @@ import type { Store } from "../store/db"
 import { titleFrom } from "../core/lab"
 import { uid, type PermissionRequest, type Provider } from "../core/types"
 import { distinct, precise, span } from "../core/format"
-import { KEEP_OPENING, KEEP_TOGETHER, keeping, kept } from "../board/keep"
+import { KEEP_OPENING, KEEP_TOGETHER, keeping, kept, savedOpen, type KeptSaved } from "../board/keep"
 import { KNOWN_OF_A_PATH } from "./drawbacks"
 import { readScoreFile } from "../board/judge"
 import { stillReached } from "../core/limits"
@@ -43,7 +43,7 @@ import { PATH_GO_ON, PATH_RAN_NOTHING, PATH_RESUMED, QUIET_GO_ON, ROUNDS_GO_ON }
 export interface Helper { /** When it began, and how many reports of it are kept in the record (collab/reports.ts). */ started?: number; reports?: number; /** Its end was said to the one that leads when it happened, with its report. */ told?: boolean; /** How many attempts of its own stood in the score file when it last reported and went on. */ rows?: number; sessionId: string; agent: string; name: string; task: string; status: "running" | "completed" | "failed" | "stopped"; output?: string; error?: string; path?: string; minutes?: number; /** The minutes it was given in all, where it went on after a restart with what was left of them (`minutes`). */ of?: number; /** Rogue Scientist ended it at the time its task gave it. */ ended?: string }
 type TurnResult = { reason: string; error?: string; output: string }
 
-export interface Batch { id: string; leadId: string; startedAt: number; userSelected?: boolean; /** Rogue Scientist brought the helper in by itself, and why: the score stood still (src/collab/second.ts). */ byRogueScientist?: string; /** Rogue Scientist ended it at its time limit: what the helper had said by then still goes back. */ timedOut?: string; state: "asking" | "running"; helpers: Helper[]; requestId?: string; /** The conversation the person is asked in: their own, also when a helper of it asks. */ askedIn?: string; stopped?: boolean; unknown: string[]; /** One entry for each helper at work: more are added when the one that leads starts further paths beside them. */ work?: Promise<void>[] }
+export interface Batch { id: string; leadId: string; startedAt: number; userSelected?: boolean; /** Rogue Scientist brought the helper in by itself, and why: the score stood still (src/collab/second.ts). */ byRogueScientist?: string; /** Rogue Scientist ended it at its time limit: what the helper had said by then still goes back. */ timedOut?: string; state: "asking" | "running"; helpers: Helper[]; requestId?: string; /** The conversation the person is asked in: their own, also when a helper of it asks. */ askedIn?: string; stopped?: boolean; unknown: string[]; /** Paths asked for and not started, each with why: Rogue Scientist could not keep its share of compute. */ unkept?: string[]; /** Asked for in the reply of the turn in which the goal ended, and not started; and whether the goal was reached. */ unstarted?: string[]; unstartedAt?: "reached" | "ended"; /** Ended with a goal the person ended: nothing is sent back to the one that leads. */ quiet?: boolean; /** One entry for each helper at work: more are added when the one that leads starts further paths beside them. */ work?: Promise<void>[] }
 
 /** How many times in a row an agent is told that its request came before the steps it needs. */
 export const MAX_REFUSALS_TOLD = 3
@@ -52,6 +52,9 @@ export const MAX_HELPERS_PER_REQUEST = 4
 /** How long a request for helpers waits for an answer in a conversation kept working while the person is away. */
 export const KEPT_ASK_MS = 10 * 60_000
 const MAX_RESULT_CHARS = 8000
+/** How a sub agent ended that was at work when the goal was reached, or ended in another way (endAtGoal). */
+const GOAL_REACHED = "Rogue Scientist ended it because the goal is reached", GOAL_OVER = "Rogue Scientist ended it because the goal has ended"
+const atGoal = (h: { ended?: string }) => h.ended === GOAL_REACHED || h.ended === GOAL_OVER
 const MAX_TASK_SHOWN = 6000
 export const HELPER_TOOL = "roguescientist:helpers"
 
@@ -87,6 +90,16 @@ export class Helpers {
   private heldFor = new Map<string, string[]>()
   /** The conversations for which a fresh mind thinks now (askFresh). */
   private thinking = new Set<string>()
+  /** The conversations of the minds that think for a conversation now, so that the person's stop ends them too (stop). */
+  private thinkers = new Map<string, Set<string>>()
+  /**
+   * How many times the person stopped everything a conversation had asked for (stop). What was started before a
+   * stop and ends after it is kept in the record and begins no turn: the survey and the views from outside are
+   * conversations of their own beside the research paths, the stop did not reach them, and a survey that ended
+   * minutes later woke the one that leads after its goal had been ended (an outside review, 2026-12-15).
+   */
+  private stops = new Map<string, number>()
+  private stopsOf(leadId: string) { return this.stops.get(leadId) ?? 0 }
   /**
    * Fresh minds, brought in by Rogue Scientist when the score has hardly moved (board/second.ts): each a conversation of its
    * own that has seen nothing of the run, nor what the others say, may change nothing, and brings one answer. They
@@ -105,6 +118,8 @@ export class Helpers {
     if (!can.length) return asks.length ? `${asks.map(a => a.ask.agent).join(", ")} ${asks.length === 1 ? "is" : "are"} not available` : "no agent can be asked"
     if (this.thinking.has(leadId)) return "a fresh mind is thinking already"
     this.thinking.add(leadId)
+    const stopsThen = this.stopsOf(leadId), minds = new Set<string>()
+    this.thinkers.set(leadId, minds)
     const minutes = Math.max(1, Math.round(limitMs / 60_000))
     const told = can.some(a => a.before) ? ` ${can.length === 1 ? "It" : "Each"} was told how the answers of minds asked before began, a line each.` : ""
     const whos = can.map(a => a.who), all = whos.length === 1 ? whos[0]! : `${whos.slice(0, -1).join(", ")} and ${whos.at(-1)}`
@@ -117,6 +132,7 @@ export class Helpers {
         target: { provider: a.provider.id, ...(a.ask.model ? { model: a.ask.model } : {}), ...(a.ask.effort ? { effort: a.ask.effort } : {}) }, cwd: lead.record.cwd,
         title: `↳ ${name} · What has not been looked at`, parentId: leadId, role: "helper", permissionMode: "read-only", thinks: true,
       })
+      minds.add(session.record.id)
       let late = false
       // its minutes are minutes awake, as a path's are: three views were ended as late in a night the computer slept
       const timer = awakeTimeout(() => { late = true; void this.lab.cancel(session.record.id) }, limitMs)
@@ -133,6 +149,8 @@ export class Helpers {
     // two models of one service are told apart by the model
     const names = can.map(a => can.length === 1 ? "fresh-mind" : `fresh-mind-${slug(agentMark(a.provider.name).short)}${a.ask.model && can.filter(b => b.provider.id === a.provider.id).length > 1 ? `-${slug(a.ask.model.split("/").at(-1)!)}` : ""}`)
     void Promise.all(can.map((a, i) => one(a, names[i]!))).then(got => {
+      // the person stopped everything meanwhile: what came is in each mind's own conversation, and begins no turn
+      if (this.stopsOf(leadId) !== stopsThen) { this.log(leadId, "fresh.kept", "roguescientist", "The views from outside ended after you stopped what the agent had asked for: said to nobody"); return }
       // with the answers: that what they named is kept as rows, and how the rows stand
       const withRows = (text: string) => { let rows = ""; try { rows = directionsSaid(this.lab.store, leadId) } catch { /* said without it */ } return this.wake(leadId, rows ? `${text}\n\n${rows}` : text) }
       if (got.length === 1) {
@@ -145,7 +163,7 @@ export class Helpers {
       const missing = not.map(g => `From ${g.who} ${g.none}.`).join(" ")
       if (!came.length) return this.wake(leadId, `${fact} Rogue Scientist asked ${all} for a view from outside this work. ${missing}`)
       withRows(`${fact}\n\nRogue Scientist asked ${all} what has not been looked at. Each has seen nothing of this work, nor what ${got.length > 2 ? "the others say" : "the other says"}, and ran nothing: they only thought.${told} What ${came.length === 1 ? "one says" : "they say"}, as written and not checked by anyone:\n\n${came.map(g => `From ${g.who}:\n\n${g.answer}`).join("\n\n")}${missing ? `\n\n${missing}` : ""}`)
-    }).catch(() => { if (fact) this.wake(leadId, fact) }).finally(() => { this.thinking.delete(leadId) })
+    }).catch(() => { if (fact && this.stopsOf(leadId) === stopsThen) this.wake(leadId, fact) }).finally(() => { this.thinking.delete(leadId); if (this.thinkers.get(leadId) === minds) this.thinkers.delete(leadId) })
     return undefined
   }
   /** Whether minds from outside think for this conversation now. */
@@ -171,7 +189,7 @@ export class Helpers {
       target: { provider: provider.id, ...(ask.model ? { model: ask.model } : {}), ...(ask.effort ? { effort: ask.effort } : {}) }, cwd: lead.record.cwd,
       title: SURVEY_TITLE, parentId: leadId, role: "helper", permissionMode: lead.permissionMode,
     })
-    const id = session.record.id, ends = Date.now() + limitMs, minutes = Math.max(1, Math.round(limitMs / 60_000))
+    const id = session.record.id, ends = Date.now() + limitMs, minutes = Math.max(1, Math.round(limitMs / 60_000)), stopsThen = this.stopsOf(leadId)
     this.surveying.set(leadId, { sessionId: id, ends })
     try { started(id, ends) } catch { /* it surveys, unrecorded */ }
     this.onHelper?.(leadId, id, 0, 1)
@@ -197,8 +215,10 @@ export class Helpers {
       try { said = ended({ who, sessionId: id, ...got }) } catch { /* said in a sentence */ }
       // nothing to say: Rogue Scientist is closing, and the survey is started again when it is opened
       if (said === undefined) return
-      this.log(leadId, "survey.ended", "roguescientist", got.report ? "The literature survey ended and was given to the agent" : `The literature survey brought no survey: ${got.none}`, { sessionId: id })
-      if (this.lab.session(leadId)) this.wake(leadId, said || `The literature survey you asked for has ended${got.none ? ` and brought no survey: ${got.none}` : ""}.`)
+      // The person stopped everything meanwhile: the survey as far as it came is in the project's record, and it begins no turn.
+      const stopped = this.stopsOf(leadId) !== stopsThen
+      this.log(leadId, "survey.ended", "roguescientist", stopped ? `The literature survey ended after ${this.stoppedBy.get(leadId) === "goal" ? "the goal had ended" : "you stopped what the agent had asked for"}: kept in the record, said to nobody` : got.report ? "The literature survey ended and was given to the agent" : `The literature survey brought no survey: ${got.none}`, { sessionId: id })
+      if (!stopped && this.lab.session(leadId)) this.wake(leadId, said || `The literature survey you asked for has ended${got.none ? ` and brought no survey: ${got.none}` : ""}.`)
     })
     return undefined
   }
@@ -607,8 +627,8 @@ export class Helpers {
     // the round ended while the person was asked: these are a round of their own
     if (this.batches.get(leadId) !== batch || batch.stopped) { if (!this.batches.has(leadId) && !batch.stopped) await this.request(lead, asks); return }
     this.spent.set(leadId, (this.spent.get(leadId) ?? 0) + valid.length)
-    this.launch(lead, batch, valid)
-    try { this.saidStarted(lead, batch, valid.length) } catch { /* it goes on when the report comes */ }
+    const begun = this.launch(lead, batch, valid)
+    if (begun) { try { this.saidStarted(lead, batch, begun) } catch { /* it goes on when the report comes */ } }
   }
 
   private brief(lead: LiveSession, ask: HelperAsk, selfId: string): string {
@@ -682,29 +702,62 @@ export class Helpers {
   }
 
   /** Start the helpers of a request and follow each to its end. They are added to the batch, which may be at work already. */
-  private launch(lead: LiveSession, batch: Batch, asks: Array<{ ask: HelperAsk; provider: Provider }>) {
+  private launch(lead: LiveSession, batch: Batch, asks: Array<{ ask: HelperAsk; provider: Provider }>): number {
     const leadId = lead.record.id
     const asker = this.lab.providers.get(lead.record.provider)?.name ?? lead.record.provider
     const first = batch.helpers.length
     const own = distinct(asks.map(a => a.ask.task))
+    // The goal ended in the turn whose reply asked for these, and nothing has been said to the one that leads since:
+    // they are not started. Two paths began so in the second a goal was reached (Kaggle Titanic, 2026-12-15).
+    const over = this.goalOver.get(leadId)
+    if (!batch.byRogueScientist && !batch.userSelected && over && over.heard === this.heard(lead)) {
+      const names = asks.map(a => (a.ask.path ? `"${a.ask.path}"` : a.provider.name))
+      ;(batch.unstarted ??= []).push(...names); batch.unstartedAt = over.reached ? "reached" : "ended"
+      const said = `The agent asked for ${names.length === 1 ? "a sub agent" : `${names.length} sub agents`} (${list(names)}) in the reply of the turn in which the goal ${over.reached ? "was reached" : "ended"}. ${names.length === 1 ? "It was" : "They were"} not started.`
+      this.lab.addNotice(leadId, "info", said)
+      this.log(leadId, "helpers.not-started", "roguescientist", said)
+      this.changed(leadId)
+      return 0
+    }
+    const unkept: string[] = [], begun: HelperAsk[] = []
     for (const [i, { ask, provider }] of asks.entries()) {
       const session = this.lab.createSession({
         target: { provider: provider.id, model: ask.model ?? this.lab.usualFor(provider.id, "paths") ?? (provider.kind === "model" ? this.defaultModel(provider.id) : undefined), ...(ask.effort ? { effort: ask.effort } : {}) }, cwd: lead.record.cwd, title: `↳ ${ask.path ? `${ask.path} · ` : ""}${titleFrom(own[i]!.startsWith("… ") ? own[i]! : ask.task)}`, parentId: leadId, role: "helper", permissionMode: lead.permissionMode,
       })
       // the share of a path is kept where its jobs are checked against it (roguescientist compute submit reads it)
       const read = ask.path && !lead.record.parentId ? parseShare(ask.compute) : undefined
-      if (read && !("error" in read)) { try { setShare(this.lab.store, session.record.id, { lead: leadId, path: ask.path!, machines: read.machines, at: Date.now(), ...(ask.from ? { from: ask.from } : {}) }) } catch { /* the path runs, unchecked */ } }
+      // A path whose share could not be kept is not started: started all the same, its jobs were checked against
+      // nothing and went to whatever machine was free (an outside review, 2026-12-15). The one that leads is told.
+      if (read && !("error" in read)) {
+        try { setShare(this.lab.store, session.record.id, { lead: leadId, path: ask.path!, machines: read.machines, at: Date.now(), ...(ask.from ? { from: ask.from } : {}) }) }
+        catch (err) {
+          unkept.push(`"${ask.path}" (${((err as Error)?.message || "no reason was given").replace(/\s+/g, " ").replace(/[.\s]+$/, "")})`)
+          try { this.lab.deleteSession(session.record.id) } catch { /* it stays, with nothing asked of it */ }
+          continue
+        }
+      }
+      begun.push(ask)
       batch.helpers.push({ sessionId: session.record.id, agent: provider.id, name: provider.name, task: ask.task, status: "running", started: Date.now(), ...(ask.path ? { path: ask.path } : {}), ...(ask.minutes ? { minutes: ask.minutes } : {}) })
       if (ask.path) { try { this.lab.store.set(pathTimeKey(session.record.id), { started: Date.now(), ...(ask.minutes ? { minutes: ask.minutes } : {}) }) } catch { /* roguescientist paths says it without its time */ } }
       // what it was asked, so that it goes on after a restart where it was at work (resume)
       if (ask.path && !lead.record.parentId && !batch.byRogueScientist && !batch.userSelected) { try { this.lab.store.set(pathAskKey(session.record.id), { lead: leadId, ask, started: Date.now(), ...(ask.minutes ? { minutes: ask.minutes } : {}) } satisfies PathAsk) } catch { /* it ends with the window, as before */ } }
-      this.onHelper?.(leadId, session.record.id, first + i, first + asks.length)
+      this.onHelper?.(leadId, session.record.id, batch.helpers.length - 1, first + asks.length)
     }
     const mine = batch.helpers.slice(first)
+    if (unkept.length) {
+      const said = `${unkept.length === 1 ? `Path ${unkept[0]} was` : `Paths ${list(unkept)} were`} not started: Rogue Scientist could not keep ${unkept.length === 1 ? "its share" : "their shares"} of compute, and a path is not started with a share that is not kept. Nothing else of the request changed. Ask for ${unkept.length === 1 ? "it" : "them"} again.`
+      this.log(leadId, "helpers.refused", "roguescientist", said)
+      // Where other paths are at work it is said with the next thing the one that leads has to act on. Where none
+      // is, the round ends at once and says it in place of a report (finish).
+      ;(batch.unkept ??= []).push(...unkept)
+      if (batch.helpers.length) this.later(leadId, said)
+    }
+    if (!mine.length) { this.changed(leadId); return 0 }
     this.log(leadId, "helpers.started", "roguescientist", `Started ${list(mine.map(h => h.name))} for "${lead.record.title}"`, { helpers: mine.map(h => ({ sessionId: h.sessionId, agent: h.agent, task: h.task })) })
     this.changed(leadId)
     batch.work ??= []
-    for (const [i, h] of mine.entries()) batch.work.push(this.work(lead, batch, h, asks[i]!.ask, this.brief(lead, asks[i]!.ask, h.sessionId)))
+    for (const [i, h] of mine.entries()) batch.work.push(this.work(lead, batch, h, begun[i]!, this.brief(lead, begun[i]!, h.sessionId)))
+    return mine.length
   }
 
   /**
@@ -808,9 +861,10 @@ export class Helpers {
       if (!asked?.ask?.path) continue
       const drop = () => { try { this.lab.store.set(pathAskKey(r.id), null); this.lab.store.set(pathPausedKey(r.id), null) } catch { /* looked at again at the next start */ } }
       const lead = this.lab.session(asked.lead), path = this.lab.session(r.id)
-      const goal = (() => { try { return this.lab.store.get<{ objective?: string; until?: number; owner?: string } | null>(`kept:${asked.lead}`, null) } catch { return null } })()
+      const goal = (() => { try { return this.lab.store.get<KeptSaved | null>(`kept:${asked.lead}`, null) } catch { return null } })()
       const ended = (() => { try { return this.lab.store.get<PathEnded | null>(pathEndedKey(r.id), null) } catch { return null } })()
-      if (!lead || !path || ended || !goal?.objective || (goal.until ?? 0) <= now + 60_000 || this.lab.spaceOf(lead) !== "laboratory") { drop(); continue }
+      // the goal is open as the keeper reads it when it takes the goal up (savedOpen): time left, turns left, its score not reached
+      if (!lead || !path || ended || !goal?.objective || !savedOpen(goal, lead.record.cwd, now) || this.lab.spaceOf(lead) !== "laboratory") { drop(); continue }
       if (goal.owner && goal.owner !== this.lab.store.mark() && this.lab.store.live(goal.owner)) continue // another Rogue Scientist keeps it
       if (path.record.status === "working" || path.record.status === "waiting" || this.batches.get(asked.lead)?.helpers.some(h => h.sessionId === r.id)) continue
       let paused: number | undefined
@@ -864,7 +918,9 @@ export class Helpers {
    */
   private goesOn(lead: LiveSession, batch: Batch, h: Helper, end: TurnResult, did: boolean): boolean {
     if (!h.path || lead.record.parentId || batch.stopped || h.ended || this.closing || end.reason !== "completed" || !did) return false
-    if (this.lab.spaceOf(lead) !== "laboratory" || !kept.get(lead.record.id)?.objective) return false
+    const goal = kept.get(lead.record.id)
+    // the goal's time is up where its turn has not ended yet to say so: a path begins no further turn under it
+    if (this.lab.spaceOf(lead) !== "laboratory" || !goal?.objective || Date.now() >= goal.until) return false
     try { if (this.lab.store.get<PathEnded | null>(pathEndedKey(h.sessionId), null)) return false } catch { /* it goes on */ }
     return true
   }
@@ -896,7 +952,8 @@ export class Helpers {
   }
 
   private endedBeside(lead: LiveSession, batch: Batch, h: Helper) {
-    if (h.status === "running" || !h.path || lead.record.parentId || batch.stopped || !batch.helpers.some(x => x.status === "running")) return
+    // ended with the goal: all of them end together, and the report of the round says each
+    if (h.status === "running" || !h.path || lead.record.parentId || batch.stopped || atGoal(h) || !batch.helpers.some(x => x.status === "running")) return
     let had = ""
     try {
       const share = shareOf(this.lab.store, h.sessionId)?.share
@@ -935,11 +992,11 @@ export class Helpers {
     this.spent.set(leadId, (this.spent.get(leadId) ?? 0) + asks.length)
     // tasks that begin alike are titled by where they differ: two panes both headed "Try one idea of your own in
     // the…" could not be told apart (Experiment 010)
-    this.launch(lead, batch, asks)
+    const begun = this.launch(lead, batch, asks)
     // Research paths run beside the one that leads, not in its place: its turn ended with the request, and where a
     // goal is open its next turn begins with the keeper's one line (src/board/keep.ts), once for this round. Nothing
     // is said about what to do in it.
-    if (!batch.byRogueScientist && !batch.userSelected && !lead.record.parentId && batch.helpers.every(h => h.path)) { try { this.saidStarted(lead, batch, asks.length) } catch { /* it goes on when the report comes */ } }
+    if (begun && !batch.byRogueScientist && !batch.userSelected && !lead.record.parentId && batch.helpers.every(h => h.path)) { try { this.saidStarted(lead, batch, begun) } catch { /* it goes on when the report comes */ } }
     return this.finish(lead, batch, dropped)
   }
 
@@ -956,6 +1013,8 @@ export class Helpers {
     this.log(leadId, "helpers.finished", "roguescientist", batch.helpers.map(h => `${h.name}: ${h.status}`).join(", "))
     if (!this.lab.session(leadId)) return undefined // the asking conversation was removed in the meantime
     if (batch.stopped) { this.lab.addNotice(leadId, "info", "You stopped the agents this conversation asked for. Nothing was sent back; reply to tell the agent how to go on."); return undefined }
+    // ended with a goal the person ended: what was ended is said in the conversation (endAtGoal), and no turn begins
+    if (batch.quiet) return undefined
     this.unreported.set(leadId, batch)
     this.changed(leadId)
     try { return await this.lab.ask(leadId, this.report(batch, dropped), { source: "collab", from: "Rogue Scientist" }) }
@@ -964,38 +1023,112 @@ export class Helpers {
 
   /** What the asking agent receives: each helper's own words, marked with how it ended. Nothing is summarised or judged here. */
   private report(batch: Batch, dropped: number): string {
-    const parts = [batch.byRogueScientist && batch.timedOut ? `Rogue Scientist brought in another model because ${batch.byRogueScientist}, and it did not answer in time.`
+    const none = !batch.helpers.length && !!(batch.unkept?.length || batch.unstarted?.length)
+    const over = batch.helpers.find(atGoal)?.ended
+    const parts = [none ? "Nothing of what you asked for was started."
+      : over ? `The goal ${over === GOAL_REACHED ? "is reached" : "has ended"}, and Rogue Scientist ended the agents you had asked for that were at work for it. How each stands:`
+      : batch.byRogueScientist && batch.timedOut ? `Rogue Scientist brought in another model because ${batch.byRogueScientist}, and it did not answer in time.`
       : batch.byRogueScientist ? `Rogue Scientist brought in another model because ${batch.byRogueScientist}. It has finished.`
       : batch.userSelected ? "The helper selected by the user has finished." : batch.helpers.length === 1 ? "The agent you asked for has finished." : "The agents you asked for have finished."]
     for (const h of batch.helpers) {
       if (h.told) { parts.push(`## ${h.name} (${h.agent}), path "${h.path}": ${h.status === "completed" ? "finished" : h.status === "stopped" ? "stopped" : `failed: ${h.error}`}. You were given its report when it ended.`); continue }
+      // Ended with the goal, in the middle of its work: said by its path and its model, with what it did and its last
+      // kept report. Four paths ended so read as four headings alike, each with its whole task and "(no reply)"
+      // (Kaggle Titanic, 2026-12-15).
+      if (atGoal(h)) {
+        const lead = this.lab.session(batch.leadId), model = this.lab.session(h.sessionId)?.record.model
+        let words = (h.output ?? "").trim(), from = "What it had written"
+        if (!words) { try { const last = reportsOf(this.lab.store, h.sessionId).at(-1); if (last) { words = last.text.trim(); from = "Its last report before that" } } catch { /* said without it */ } }
+        const kept = words.length > MAX_RESULT_CHARS ? `${words.slice(0, MAX_RESULT_CHARS)}\n… (cut here; ${words.length - MAX_RESULT_CHARS} more characters are in that agent's own conversation)` : words
+        parts.push(`## ${h.path ? `Path "${h.path}"` : h.name} (${h.path ? `${h.name}${model ? `, ${model}` : ""}` : h.agent}) was ended by Rogue Scientist because the goal ${h.ended === GOAL_REACHED ? "is reached" : "has ended"}.${h.path && lead ? this.account(lead, h) : ""} ${kept ? `${from}, not checked by anyone:\n\n${kept}` : "It had written no report."}`)
+        continue
+      }
       const body = (h.output ?? "").trim()
       const cut = body.length > MAX_RESULT_CHARS ? `${body.slice(0, MAX_RESULT_CHARS)}\n… (cut here; ${body.length - MAX_RESULT_CHARS} more characters are in that agent's own conversation)` : body
       parts.push(`## ${h.name} (${h.agent}): ${h.status === "completed" ? "finished" : h.status === "stopped" ? (h.ended ?? batch.timedOut ? `stopped by Rogue Scientist: ${(h.ended ?? batch.timedOut)!.replace(/^Rogue Scientist /, "")}` : "stopped by the person before it finished") : `failed: ${h.error}`}\nTask: ${oneLine(h.task, 300)}\n\n${cut || "(no reply)"}`)
     }
     if (batch.unknown.length) parts.push(`Not available here, so never started: ${batch.unknown.join(", ")}.${this.keptNote(batch.unknown)}`)
+    if (batch.unkept?.length) parts.push(`Not started, because Rogue Scientist could not keep ${batch.unkept.length === 1 ? "its share" : "their shares"} of compute, and a path is not started with a share that is not kept: ${batch.unkept.join(", ")}. Ask for ${batch.unkept.length === 1 ? "it" : "them"} again.`)
+    if (batch.unstarted?.length) parts.push(`Not started, because the goal ${batch.unstartedAt === "ended" ? "ended" : "was reached"} in the turn that asked for ${batch.unstarted.length === 1 ? "it" : "them"}: ${batch.unstarted.join(", ")}.`)
+    if (none) return parts.join("\n\n")
     if (dropped) parts.push(`${dropped} more ${dropped === 1 ? "helper was" : "helpers were"} asked for than may start at once and ${dropped === 1 ? "was" : "were"} not started.`)
     parts.push("These are the helpers' own reports, not checked by anyone. Continue with the person's request.")
     parts.push("Helper session IDs for trial records: " + batch.helpers.map(h => h.name + " " + h.sessionId).join(", "))
     return parts.join("\n\n")
   }
 
+  /** Who stopped what a conversation had asked for last: the person, or the end of its goal. */
+  private stoppedBy = new Map<string, "person" | "goal">()
+  /** How many messages a conversation had been sent when its goal ended, and whether it was reached: a request in the reply before that is not started (launch). */
+  private goalOver = new Map<string, { heard: number; reached: boolean }>()
+  private heard(lead: LiveSession): number { let n = 0; for (const i of lead.items) if (i.kind === "user") n++; return n }
+  /** The conversations whose sub agents the person is stopping right now: the goal that ends with that stop ends nothing a second time. */
+  private stopping = new Set<string>()
+  /** Stops the jobs these conversations and the sub agents below them started and that have not ended, and says how many (src/boot.ts). */
+  endJobs?: (sessionIds: string[]) => Promise<number>
+  /**
+   * The goal of a conversation has ended: what was at work for it is ended. Its research paths and other sub
+   * agents, the literature survey and the views from outside are stopped, a request that waits for the person is
+   * closed, and the jobs the sub agents started are stopped. The jobs of the one that leads are its own and go on.
+   * The person decided it (2026-12-15), first for a goal that is reached and then for every end: in a run on Kaggle
+   * Titanic ten jobs of a path ran on for minutes with every conversation idle, and two paths worked on after the
+   * goal. `how`: the score was reached, the person ended the goal, or it ended in another way (its time, the agent's
+   * word, a fault). What the sub agents had brought is said to the one that leads once, in the report of the round,
+   * and their ends begin no turn each. Where the person ended the goal nothing is sent to it at all, as when they
+   * stop its paths.
+   */
+  async endAtGoal(leadId: string, how: "reached" | "ended" | "person" = "reached") {
+    if (this.stopping.has(leadId)) return
+    const lead = this.lab.session(leadId), reached = how === "reached"
+    if (lead) this.goalOver.set(leadId, { heard: this.heard(lead), reached })
+    const batch = this.batches.get(leadId), goal = reached ? "The goal is reached" : "The goal has ended"
+    if (batch?.state === "asking") { this.withdraw(batch, `${goal}, so the request for help was closed. Nothing was started.`); return }
+    const agents = batch && !batch.stopped ? batch.helpers.filter(h => h.status === "running") : []
+    const survey = this.surveying.get(leadId)?.sessionId, thinkers = [...(this.thinkers.get(leadId) ?? [])].filter(id => { const st = this.lab.session(id)?.record.status; return st === "working" || st === "waiting" })
+    if (!agents.length && !survey && !thinkers.length) return
+    this.stops.set(leadId, this.stopsOf(leadId) + 1); this.stoppedBy.set(leadId, "goal")
+    for (const h of agents) h.ended = reached ? GOAL_REACHED : GOAL_OVER
+    if (batch && how === "person") batch.quiet = true
+    const ids = [...agents.map(h => h.sessionId), ...(survey ? [survey] : []), ...thinkers]
+    // a sub agent's own sub agents end with it
+    await Promise.all([...agents.map(h => this.stop(h.sessionId)), ...ids.map(id => this.lab.cancel(id).catch(() => { /* it ends at its time */ }))])
+    let jobs = 0
+    try { jobs = (await this.endJobs?.(ids)) ?? 0 } catch { /* said without them */ }
+    const paths = agents.filter(h => h.path).length, others = agents.length - paths
+    const what = [
+      paths ? (paths === 1 ? "the research path at work" : `the ${paths} research paths at work`) : "",
+      others ? (others === 1 ? "the sub agent at work" : `the ${others} sub agents at work`) : "",
+      survey ? "the literature survey" : "",
+      thinkers.length ? (thinkers.length === 1 ? "the view from outside that was being written" : `the ${thinkers.length} views from outside that were being written`) : "",
+    ].filter(Boolean)
+    const said = `${goal}: Rogue Scientist ended ${list(what)}${jobs ? ` and stopped the ${jobs === 1 ? "job" : `${jobs} jobs`} ${ids.length === 1 ? "it" : "they"} had started and that had not ended` : ""}. The jobs of the agent that leads are its own and were not stopped.${how === "person" && agents.length ? " Nothing was sent to the agent; reply to tell it how to go on." : ""}`
+    this.lab.addNotice(leadId, "info", said)
+    this.log(leadId, "helpers.ended-at-goal", "roguescientist", said, { ended: ids, jobs, how })
+    this.changed(leadId)
+  }
   /**
    * Stop everything a conversation asked for: an open request is closed, working helpers are stopped. Only the person
    * stops them this way (the stop key while the conversation waits on its paths, or "stop all").
    */
   async stop(leadId: string) {
     const batch = this.batches.get(leadId)
-    if (!batch) return
-    if (batch.state === "asking") { this.withdraw(batch, "You closed the request for help. Nothing was started."); return }
-    batch.stopped = true
+    // The literature survey and the views from outside are conversations of their own beside the paths, and are
+    // stopped with them: what they come to after this is kept and begins no turn (stops).
+    const beside = [this.surveying.get(leadId)?.sessionId, ...(this.thinkers.get(leadId) ?? [])].filter((id): id is string => !!id)
+    if (!batch && !beside.length) return
+    this.stops.set(leadId, this.stopsOf(leadId) + 1); this.stoppedBy.set(leadId, "person")
+    const ending = beside.map(id => this.lab.cancel(id).catch(() => { /* it ends at its time */ }))
+    if (batch?.state === "asking") { this.withdraw(batch, "You closed the request for help. Nothing was started."); await Promise.all(ending); return }
+    if (batch) batch.stopped = true
     this.log(leadId, "helpers.stopped", "user", "Stopped the agents this conversation asked for")
     // A goal it was kept at ends with them, as when the person stops its turn: the stop key does one thing whatever
     // the agent was doing. Kept, the goal sent it on nine minutes later, and it started six more paths and spent a
     // service's usage limit, though the person had been told it waits for their word (Kaggle Titanic, 2026-12-15).
-    keeping.keeper?.stop(leadId, "you stopped its research paths")
+    // the goal that ends here ends nothing a second time: what was at work is being stopped by this very stop
+    this.stopping.add(leadId)
+    try { keeping.keeper?.stop(leadId, batch ? "you stopped its research paths" : "you stopped what it had asked for", undefined, "person") } finally { this.stopping.delete(leadId) }
     // a helper's own helpers end with it
-    await Promise.all(batch.helpers.filter(h => h.status === "running").flatMap(h => [this.stop(h.sessionId), this.lab.cancel(h.sessionId)]))
+    await Promise.all([...ending, ...(batch?.helpers ?? []).filter(h => h.status === "running").flatMap(h => [this.stop(h.sessionId), this.lab.cancel(h.sessionId)])])
   }
   /**
    * A request that started nothing, in a conversation kept working while the person is away: nobody would tell the

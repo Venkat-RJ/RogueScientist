@@ -53,12 +53,20 @@ const { themeByName } = await import("./config/theme")
 
 // Agents' commands run a copy of this code made now, so that a change to the checkout does not reach them while
 // they work (core/pin.ts). Where no copy can be made they run the checkout, as before.
-try { const [{ pinCode }, { useBin }] = await Promise.all([import("./core/pin"), import("./core/process")]); useBin(pinCode()) }
-catch (err) { logError("pin", err) }
+let unpinned: string | undefined
+try {
+  const [{ pinCode, touchPin }, { useBin }] = await Promise.all([import("./core/pin"), import("./core/process")])
+  const bin = pinCode()
+  useBin(bin)
+  // a copy in use is never a week old, however long the window stays open
+  setInterval(() => touchPin(bin), 3_600_000).unref?.()
+} catch (err) { logError("pin", err); unpinned = err instanceof Error ? err.message : String(err) }
 
 let core: ReturnType<typeof start>
 try {
   core = start({ cwd: next.cwd, ui: true })
+  // said where the person reads what Rogue Scientist did: with no copy, a change to the checkout reaches agents at work
+  if (unpinned) { try { core.lab.store.logEvent({ type: "code.unpinned", source: "roguescientist", summary: `Agents' commands run the code of the checkout as it is now, not a copy made at this start: the copy could not be made (${unpinned.replace(/\s+/g, " ").replace(/[.\s]+$/, "")}). A change to the checkout reaches agents at work.` }) } catch (err) { logError("pin", err) } }
   if (next.open) {
     await core.discovery.refresh()
     const record = findSession(core, next.open)

@@ -11,9 +11,10 @@ import { pathAskKey, pathLine, pathPausedKey, pathReports, pathTimeKey, pathsNow
 import { HELPER_TOOL, Helpers, MAX_HELPERS_PER_REQUEST } from "../src/collab/helpers"
 import { ORCHESTRATE } from "../src/collab/prompts"
 import { pathOf } from "../src/core/name"
-import { PATH_MINUTES, parseDelegates, presentHandoff, presentable, type HelperAsk } from "../src/core/handoff"
-import { writeFileSync } from "node:fs"
-import { KEEP_OPENING, Keeper, keeping, kept, restartNote } from "../src/board/keep"
+import { PATH_MINUTES, parseDelegates, pathName, presentHandoff, presentable, type HelperAsk } from "../src/core/handoff"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { KEEP_OPENING, Keeper, keeping, kept, restartNote, savedOpen, type KeptSaved } from "../src/board/keep"
 import { clockAt } from "../src/core/format"
 import { readScoreFile } from "../src/board/judge"
 import { CROSS, chooseFresh, chooseFreshAll, chooseSecond, freshAsk, freshAsks, freshTask, lastThought } from "../src/collab/second"
@@ -57,6 +58,13 @@ describe("what an agent writes to ask for help", () => {
       { agent: "codex", model: undefined, task: "Write the tests." }, { agent: "claude", model: "opus", task: "Review\nthe design." },
     ])
     expect(parseDelegates("no request here")).toEqual([])
+    // A path's name is kept in at most 24 letters, and two names stay two: cut at 24, these were one name, one
+    // path's rows were counted for both, and both were given one folder (an outside review, 2026-12-15).
+    const folds = pathName("Gradient boosted trees with folds")!, groups = pathName("gradient-boosted-trees-with-groups")!
+    expect(folds).not.toBe(groups); expect([folds, groups].every(n => n.length <= 24 && /^gradient-boosted-tr-[a-z0-9]{4}$/.test(n))).toBe(true)
+    // the same name is the same path every time, a short one is kept as it is, and a kept name is kept again as it is
+    expect(pathName("gradient-boosted-trees-with-folds")).toBe(folds); expect(pathName(folds)).toBe(folds); expect(pathName(" Stable Screen ")).toBe("stable-screen"); expect(pathName("  ")).toBeUndefined()
+    expect(parseDelegates('<roguescientist-delegate agent="codex" path="Gradient boosted trees with folds">work</roguescientist-delegate>')[0]!.path).toBe(folds)
     expect(parseDelegates('<roguescientist-delegate agent="codex">   </roguescientist-delegate>')).toEqual([]) // no task
     expect(parseDelegates("<roguescientist-delegate>task without an agent</roguescientist-delegate>")).toEqual([])
     expect(parseDelegates('<roguescientist-delegate agent="codex">never closed')).toEqual([])
@@ -286,6 +294,10 @@ describe("helpers on request", () => {
     expect(ORCHESTRATE).toContain("Every path has 60 minutes and Rogue Scientist ends it then, with what it brought: minutes gives a path less time, never more")
     expect(parseDelegates('<roguescientist-delegate agent="codex" effort="very hard">Try it.</roguescientist-delegate>')).toEqual([{ agent: "codex", model: undefined, task: "Try it." }])
     expect(ORCHESTRATE).toContain('add effort="LEVEL" to its request (low, medium, high, xhigh, max)')
+    // what begins a turn of the one that leads is said as the code does it: the report a path ends with, never what
+    // it reports while it goes on working, which is read with roguescientist paths (an outside review, 2026-12-15)
+    expect(ORCHESTRATE).toContain("What a path reports while it goes on working is kept in the record and begins no turn: roguescientist paths reads it. The report a path ends with comes to you when it ends, while the others go on")
+    expect(ORCHESTRATE).not.toContain("comes to you when it is written")
     expect(pathOf("↳ contact-lp · Try the linear program")).toBe("contact-lp"); expect(pathOf("↳ Try the linear program")).toBeUndefined()
     expect(ORCHESTRATE).toContain('path="short-name" minutes="N"'); expect(ORCHESTRATE).toContain("yours to choose each time, from all that are listed for you, and Rogue Scientist prefers none"); expect(ORCHESTRATE).not.toMatch(/light, fast model|heavy one/)
     const t = await setup()
@@ -524,7 +536,149 @@ describe("helpers on request", () => {
       expect(t.lab.store.get(pathAskKey(after), null)).toBeNull()
       expect(open).toBeTruthy()
     } finally { await t.helpers.stop(leadId) }
+  }, 30_000)
+
+  test("a saved goal is open for its paths as it is for the keeper: a score reached meanwhile takes up neither, and a goal that waited still waits", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const leadId = lead.record.id, now = Date.now(), key = `kept:${leadId}`
+    const was = keeping.keeper, keeper = new Keeper(t.lab, 20, 60)
+    keeping.keeper = keeper
+    const sentOn = () => lead.items.filter(i => i.kind === "user" && i.text.includes(KEEP_OPENING)).length
+    try {
+      // the score the goal names was reached while Rogue Scientist was closed (an outside review, 2026-12-15: the
+      // path was started again, and the keeper dropped the goal a moment later)
+      writeFileSync(join(t.dir, "roguescientist-score.jsonl"), [{ score: 0.7, goal: "max" }, { score: 0.95 }].map(r => JSON.stringify(r)).join("\n") + "\n")
+      const saved: KeptSaved = { since: now - 60_000, until: now + 3_600_000, asked: 1, still: 0, objective: "reach 0.9", target: { value: 0.9, way: "max" } }
+      t.lab.store.set(key, saved)
+      const path = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "↳ done · work", parentId: leadId, role: "helper" }).record.id
+      t.lab.store.set(pathAskKey(path), { lead: leadId, ask: { agent: "codex", task: "work", path: "done", minutes: 30 }, started: now - 5 * 60_000, minutes: 30 } satisfies PathAsk)
+      t.lab.store.set(pathPausedKey(path), { at: now - 60_000 })
+      expect(savedOpen(saved, t.dir, now)).toBe(false); expect(savedOpen({ ...saved, target: { value: 0.99, way: "max" } }, t.dir, now)).toBe(true)
+      expect(t.helpers.resume(now).size).toBe(0); expect(t.lab.store.get(pathAskKey(path), null)).toBeNull()
+      expect(keeper.restore(now)).toBe(0); expect(t.lab.store.get(key, null)).toBeNull(); expect(t.lab.session(path)!.record.status).not.toBe("working")
+      // a goal that waited for the person when Rogue Scientist was closed is taken up waiting, and is not asked to go on
+      t.lab.store.set(key, { since: now - 60_000, until: now + 3_600_000, asked: 1, still: 0, objective: "the best accuracy", waiting: "the name of the account" } satisfies KeptSaved)
+      expect(keeper.restore(now)).toBe(1); expect(kept.get(leadId)).toMatchObject({ waiting: "the name of the account" })
+      await settle(200)
+      expect(sentOn()).toBe(0); expect(t.lab.store.get<KeptSaved | null>(key, null)).toMatchObject({ waiting: "the name of the account" })
+    } finally { keeper.dispose(); keeping.keeper = was; kept.delete(leadId); await t.helpers.stop(leadId) }
+  }, 30_000)
+
+  test("the person's stop ends the literature survey too, and what it comes to afterwards begins no turn", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const leadId = lead.record.id
+    const told = () => lead.items.filter(i => i.kind === "user" && i.source === "collab").map(i => (i.kind === "user" ? i.text : ""))
+    let ended = 0
+    const ask = (task: string) => t.helpers.askSurvey(leadId, { agent: "codex", task }, "Sim Codex", 60_000, () => {}, () => { ended++; return "The literature survey has ended." })
+    // A survey is a conversation of its own beside the paths. The stop did not reach it, and when it ended it woke
+    // the one that leads after its goal had been ended (an outside review, 2026-12-15).
+    expect(ask("slow survey of prior work")).toBeUndefined(); expect(t.helpers.surveys(leadId)).toBeTruthy()
+    await t.helpers.stop(leadId)
+    await until(() => !t.helpers.surveys(leadId), 8000)
+    await settle(200)
+    // its end is kept (the record of the project is written by what was handed in), and nothing is said to the one that leads
+    expect(ended).toBe(1); expect(told()).toEqual([])
+    // one that ends with no stop between is said to it, as before
+    expect(ask("survey of prior work")).toBeUndefined()
+    await until(() => told().length === 1, 8000)
+    expect(told()[0]).toBe("The literature survey has ended.")
   }, 20_000)
+
+  test("a goal that is reached ends what was at work for it: the paths, the survey and their jobs, said to the one that leads once", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    // The person's word (2026-12-15): in a run on Kaggle Titanic ten jobs of a path ran on with every conversation
+    // idle, and two paths asked for in the lead's last reply worked on for minutes after the goal.
+    let asked: string[] = []
+    t.helpers.endJobs = async ids => { asked = ids; return 3 }
+    const lead = t.start('delegate @codex#anneal "slow work on annealing" @claude#tilt "slow work on tilting"')
+    await until(() => t.children(lead).filter(k => k.status === "working").length === 2, 8000)
+    let surveyEnded = 0
+    expect(t.helpers.askSurvey(lead.record.id, { agent: "codex", task: "slow survey of prior work" }, "Sim Codex", 60_000, () => {}, () => { surveyEnded++; return "The literature survey has ended." })).toBeUndefined()
+    await t.helpers.endAtGoal(lead.record.id)
+    await t.reported(lead)
+    await until(() => !t.helpers.surveys(lead.record.id), 8000)
+    // every sub agent is stopped in the middle of its work, not left to run out
+    for (const kid of t.children(lead)) { expect(kid.status).not.toBe("working"); expect(t.answers(t.lab.session(kid.id)!).join(" ")).not.toContain("step 400 of the slow task") }
+    // the jobs asked to be stopped are those of the two paths and the survey
+    expect(asked).toHaveLength(3); expect(asked.slice(0, 2).sort()).toEqual(t.children(lead).filter(k => k.title.startsWith("\u21b3 anneal") || k.title.startsWith("\u21b3 tilt")).map(k => k.id).sort())
+    expect(t.notices(lead)).toContain("The goal is reached: Rogue Scientist ended the 2 research paths at work and the literature survey and stopped the 3 jobs they had started and that had not ended. The jobs of the agent that leads are its own and were not stopped.")
+    // the end of each begins no turn of its own: the report of the round says each, once, and the survey's end is kept and said to nobody
+    const told = t.reports(lead)
+    expect(told.filter(x => x.startsWith('Path "'))).toEqual([])
+    const round = told.filter(x => x.startsWith("The goal is reached, and Rogue Scientist ended the agents you had asked for that were at work for it. How each stands:"))
+    expect(round).toHaveLength(1)
+    // each is said by its path and its model, with what it did, and not by its whole task under a heading like the others'
+    expect(round[0]).toMatch(/## Path "anneal" \(Sim Codex, [\w.-]+\) was ended by Rogue Scientist because the goal is reached\. It worked for [\dhms ]+ of its 60 minutes\. It wrote no row of its own in the score file\. It had written no report\./)
+    expect(round[0]).toMatch(/## Path "tilt" \(Sim Claude, [\w.-]+\) was ended by Rogue Scientist because the goal is reached\./)
+    expect(round[0]).not.toContain("slow work on annealing"); expect(round[0]).not.toContain("(no reply)")
+    expect(surveyEnded).toBe(1); expect(told.join(" ")).not.toContain("The literature survey has ended.")
+    expect(told.join(" ")).not.toContain("\u2014")
+
+    // Paths asked for in the reply of the turn at whose end the goal was reached are not started, and that is said
+    const late = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead" })
+    let once = false
+    t.lab.onReply.push(s => { if (s.record.id === late.record.id && !once) { once = true; void t.helpers.endAtGoal(late.record.id) } })
+    void t.lab.send(late.record.id, 'delegate @codex#grow "say hello" @claude#lean "say hello too"')
+    await t.reported(late)
+    expect(once).toBe(true); expect(t.children(late)).toEqual([])
+    expect(t.reports(late).at(-1)).toBe('Nothing of what you asked for was started.\n\nNot started, because the goal was reached in the turn that asked for them: "grow", "lean".')
+    expect(t.notices(late).join(" ")).toContain('The agent asked for 2 sub agents ("grow" and "lean") in the reply of the turn in which the goal was reached. They were not started.')
+    // what it asks for after it has been told is started as ever
+    void t.lab.send(late.record.id, 'delegate @codex#grow "say hello"')
+    await until(() => t.children(late).length === 1, 8000)
+    await t.reported(late)
+
+    // A goal that ends in another way ends them too (the person, 2026-12-15), and the words say that it ended, not that it was reached
+    const timed = t.start('delegate @codex#drift "slow work on drifting"')
+    await until(() => t.children(timed).filter(k => k.status === "working").length === 1, 8000)
+    await t.helpers.endAtGoal(timed.record.id, "ended")
+    await t.reported(timed)
+    expect(t.notices(timed)).toContain("The goal has ended: Rogue Scientist ended the research path at work and stopped the 3 jobs it had started and that had not ended. The jobs of the agent that leads are its own and were not stopped.")
+    expect(t.reports(timed).at(-1)).toStartWith("The goal has ended, and Rogue Scientist ended the agents you had asked for that were at work for it. How each stands:")
+    expect(t.reports(timed).at(-1)).toMatch(/## Path "drift" \(Sim Codex, [\w.-]+\) was ended by Rogue Scientist because the goal has ended\./)
+    // Where the person ended the goal, the sub agents end and nothing is sent to the one that leads: no turn of it begins
+    const own = t.start('delegate @codex#shore "slow work on the shore"')
+    await until(() => t.children(own).filter(k => k.status === "working").length === 1, 8000)
+    const before = t.reports(own).length
+    await t.helpers.endAtGoal(own.record.id, "person")
+    await until(() => !t.helpers.active(own.record.id) && t.children(own).every(k => k.status !== "working"), 8000)
+    await settle(200)
+    expect(t.reports(own)).toHaveLength(before); expect(t.idle(own)).toBe(true)
+    expect(t.notices(own)).toContain("The goal has ended: Rogue Scientist ended the research path at work and stopped the 3 jobs it had started and that had not ended. The jobs of the agent that leads are its own and were not stopped. Nothing was sent to the agent; reply to tell it how to go on.")
+    // the person's own stop of the paths ends the goal with them, and ends nothing a second time
+    const twice = t.start('delegate @codex#reef "slow work on the reef"')
+    await until(() => t.children(twice).filter(k => k.status === "working").length === 1, 8000)
+    await t.helpers.stop(twice.record.id)
+    await until(() => !t.helpers.active(twice.record.id), 8000)
+    expect(t.notices(twice).filter(n => n.startsWith("The goal"))).toEqual([])
+  }, 60_000)
+
+  test("a path whose share of compute cannot be kept is not started, and the one that leads is told which and why", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    // the share of the first path cannot be written, every later one can
+    const set = t.lab.store.set.bind(t.lab.store)
+    let fails = 1
+    t.lab.store.set = ((key: string, value: unknown) => { if (key.startsWith("compute:share:") && fails-- > 0) throw new Error("database is locked"); return set(key, value) }) as typeof t.lab.store.set
+    const lead = t.start('delegate @codex#anneal "say hello" @claude#tilt "say hello too"')
+    await t.reported(lead)
+    // one path at work, never two: the one with no share kept has no conversation either
+    expect(t.children(lead).map(k => k.title)).toEqual(["↳ tilt · say hello too"])
+    const told = t.reports(lead).join("\n")
+    expect(told).toContain('Not started, because Rogue Scientist could not keep its share of compute, and a path is not started with a share that is not kept: "anneal" (database is locked). Ask for it again.')
+    expect(told).not.toContain("—")
+    // where none of a request could be kept, the report says that nothing was started and no agent is said to have finished
+    fails = 2
+    const none = t.start('delegate @codex#grow "say hello" @claude#lean "say hello too"')
+    await t.reported(none)
+    expect(t.children(none)).toEqual([])
+    const last = t.reports(none).at(-1)!
+    expect(last).toStartWith("Nothing of what you asked for was started.")
+    expect(last).toContain('"grow" (database is locked), "lean" (database is locked). Ask for them again.')
+    expect(last).not.toContain("have finished")
+    t.lab.store.set = set
+  })
 
   test("a fresh mind is asked when the score has hardly moved: another family, the highest effort, nothing to run, and its one answer wakes the one that leads", async () => {
     const t = await setup({ permission_mode: "allow-all" })
@@ -557,6 +711,14 @@ describe("helpers on request", () => {
     // Nor is it asked to check a claim: in the race of 2026-12-15 Codex, at its limit until January, was asked to
     // look at the record twice and gave no answer either time. The other model of the lead's family is taken instead.
     expect(chooseSecond(t.lab, lead)).toMatchObject({ provider: { id: "codex" }, same: true })
+    // The service of the one that leads is held to a limit that names its time too: with every service at such a
+    // limit nobody is asked, where the look at the record was asked of the lead's own all the same (an outside review, 2026-12-15).
+    t.lab.limits.set("codex", { provider: "codex", at: Date.now(), reached: "weekly", windows: [{ label: "weekly", usedPercent: 100, resetsAt: Date.now() + 3_600_000 }] } as never)
+    expect(chooseSecond(t.lab, lead)).toBeUndefined()
+    // a limit that names no time is not held against the one that has just answered a turn
+    t.lab.limits.set("codex", { provider: "codex", at: Date.now(), reached: "request limit", windows: [] } as never)
+    expect(chooseSecond(t.lab, lead)).toMatchObject({ provider: { id: "codex" }, same: true })
+    t.lab.limits.delete("codex")
     t.lab.limits.delete("claude")
     expect(chooseSecond(t.lab, lead)).toMatchObject({ provider: { id: "claude" }, same: false })
   }, 30_000)
@@ -1108,7 +1270,8 @@ describe("what agents are told", () => {
     }
     expect(toLead.instructions!.indexOf("never trained on")).toBeLessThan(toLead.instructions!.indexOf('<roguescientist-delegate agent="ID">'))
     const logged = t.store.events({ type: "instructions.project" })
-    expect(logged.map(e => e.summary)).toEqual(["AGENTS.md of the project given to the agent, 55 characters", "AGENTS.md of the project given to the agent, 55 characters"])
+    // how much was given, and the beginning of its SHA-256: the same text for both, so the same letters
+    expect(logged.map(e => e.summary)).toEqual(Array(2).fill(`AGENTS.md of the project given to the agent, 55 characters (SHA-256 ${createHash("sha256").update("# This project\n\nThe held-out rows are never trained on.").digest("hex").slice(0, 12)})`))
     expect(new Set(logged.map(e => e.sessionId))).toEqual(new Set([lead.record.id, t.children(lead)[0]!.id]))
   })
   test("a folder with no AGENTS.md, or an empty one, adds nothing and logs nothing", async () => {
@@ -1119,6 +1282,17 @@ describe("what agents are told", () => {
     await until(() => t.idle(lead) && lead.items.some(i => i.kind === "assistant"), 6000)
     expect(rec.seen[0]!.instructions).toStartWith("Prefer small changes.")
     expect(rec.seen[0]!.instructions).not.toContain("AGENTS.md")
+    expect(t.store.events({ type: "instructions.project" })).toEqual([])
+    expect(t.store.events({ type: "instructions.unread" })).toEqual([])
+  })
+  test("an AGENTS.md that is there and cannot be read is said in the activity log, and is not taken as none", async () => {
+    const rec = recording()
+    const t = await setup({ instructions: "Prefer small changes." }, rec.providers)
+    mkdirSync(join(t.dir, "AGENTS.md")) // a folder of that name: there, and no file to read
+    const lead = t.start("hello")
+    await until(() => t.idle(lead) && lead.items.some(i => i.kind === "assistant"), 6000)
+    expect(rec.seen[0]!.instructions).not.toContain("AGENTS.md")
+    expect(t.store.events({ type: "instructions.unread" }).map(e => e.summary)).toEqual(["AGENTS.md of the project could not be read (EISDIR) and was not given to the agent"])
     expect(t.store.events({ type: "instructions.project" })).toEqual([])
   })
   test("alone, an agent may still ask for another of its own kind; with helpers off it still knows the available models", async () => {

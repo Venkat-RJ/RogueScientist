@@ -27,7 +27,8 @@ import { beats, noiseOf } from "./score"
 import { latestBrief } from "../core/blocks"
 import { clockAt, precise, preciseAll, span } from "../core/format"
 import { ComputeService } from "../compute/service"
-import { readScoreFile } from "./judge"
+import { judgeFor, judged, readScoreFile, type Judged } from "./judge"
+import { rowHash } from "./row-identity"
 import { paceWords } from "./pace"
 import { KEEP_HANDS, KEEP_IDLE, KEEP_LIMITS, KEEP_LIMIT_WAIT, KEEP_OPINION, KEEP_STALL, KEEP_TRIES, NO_END, endless, realGain, scoreStart, scoreStartOf, stillWords, type SecondLevel } from "./plateau"
 import { atWord, hardly } from "./stood"
@@ -80,6 +81,11 @@ export interface Kept {
    * Rogue Scientist does not ask it to go on until the person has written to it.
    */
   waiting?: string
+  /**
+   * The score the person named is reached by this row of the score file, and the judge set for the directory has
+   * not confirmed it: the goal is not ended on the row's own number, and the agent is not asked to go on meanwhile.
+   */
+  judging?: number
   /** It was told that none of the sub agents it brought in is at work any more (once, until some are again). */
   alone?: boolean
   /** Rows of the score file when the last turn ended. */
@@ -157,7 +163,7 @@ export function cutBy(store: Store, leadId: string): { cut: string[]; own: boole
     return { cut: names(false), own, ...(started.length ? { started } : {}), ...(survey ? { survey: true } : {}) }
   } catch { return { cut: [], own: true } }
 }
-export interface KeptSaved { checkpoint?: GoalCheckpoint; since: number; until: number; /** A score that stands still for KEEP_STALL turns ends it (not where the agent leads). */ stalls?: boolean; turns?: number; asked: number; best?: number; goal?: "min" | "max"; owner?: string; objective?: string; target?: Target; known?: number; byAgent?: boolean; still?: number; crawl?: boolean; noisy?: boolean; opinion?: boolean; hands?: boolean; first?: number; rows0?: number }
+export interface KeptSaved { checkpoint?: GoalCheckpoint; /** It waits for the person, and for what (Kept.waiting): a goal taken up again still waits. */ waiting?: string; since: number; until: number; /** A score that stands still for KEEP_STALL turns ends it (not where the agent leads). */ stalls?: boolean; turns?: number; asked: number; best?: number; goal?: "min" | "max"; owner?: string; objective?: string; target?: Target; known?: number; byAgent?: boolean; still?: number; crawl?: boolean; noisy?: boolean; opinion?: boolean; hands?: boolean; first?: number; rows0?: number }
 
 /** The one that keeps them working, where there is an interface (src/boot.ts makes it). */
 export const keeping: { keeper?: Keeper } = {}
@@ -238,6 +244,42 @@ export function keepText(k: Kept, score?: ReturnType<typeof bestScore>): string 
 }
 
 /**
+ * Whether the score a person named to stop at is reached, and by which row: the best that was made here. Where a
+ * judge is set for the directory (src/board/judge.ts), `judge` says whether it printed the same number for that
+ * very row. The judge is the measure that counts, and a row's own number then ends nothing: a goal of 0.90 ended
+ * as reached on a row that said 0.95, the judge printed 0.70 a moment later, the best went back to 0.70 and the
+ * goal stayed ended (an outside review, 2026-12-15). The keeper read the row at the end of the turn, and the judge
+ * begins there. Undefined where the score is not reached.
+ */
+export function targetMet(cwd: string, target: Target): { score: number; goal: "min" | "max"; n: number; judge?: boolean } | undefined {
+  const read = readScoreFile(cwd), row = read?.own
+  if (!read?.goal || !row || !reached(target, row.score, read.goal)) return undefined
+  const setting = judgeFor(cwd), met = { score: row.score, goal: read.goal, n: row.n }
+  if (!setting) return met
+  const j = judged.get(cwd)
+  return { ...met, judge: !!j && j.same === true && j.command === setting.command && j.n === row.n && j.hash === rowHash(row.row) }
+}
+/**
+ * Whether a goal that was saved is still to be taken up: time is left, turns are left, and the score it names is
+ * not reached. One answer for the keeper that takes the goal up again (Keeper.restore) and for the research paths
+ * that go on under it (Helpers.resume in src/collab/helpers.ts). Each asked in its own words, and a path was started
+ * again under a goal whose score had been reached while Rogue Scientist was closed: the keeper dropped the goal a
+ * moment later, and the path worked on for nobody (an outside review, 2026-12-15).
+ */
+export function savedOpen(saved: Pick<KeptSaved, "until" | "turns" | "target"> | null | undefined, cwd: string, now: number): boolean {
+  if (!saved || !(saved.until > now + 60_000) || (saved.turns !== undefined && saved.turns <= 0)) return false
+  const met = saved.target ? targetMet(cwd, saved.target) : undefined
+  return !(met && met.judge !== false)
+}
+/** The goal as reached, in the words its end is said with. */
+/** How a goal ended: its score was reached, the person ended it (their stop, /goal clear, a pause they asked for), or anything else (its time, the agent's word, a fault). */
+export type GoalEnd = "reached" | "ended" | "person"
+const reachedSaid = (t: Target, met: NonNullable<ReturnType<typeof targetMet>>) =>
+  `the goal is reached: the best score is ${precise(met.score)}, and ${targetText(t, met.goal)} was asked for${met.judge ? `; the judge printed the same for row ${precise(met.n)}` : ""}`
+/** How what a goal waits for begins where it is the judge's word (Keeper.heldForJudge). */
+const JUDGE_WAITS = "the judge's word on row "
+
+/**
  * How a goal stands, in a few lines of fact, for the agent that asks (roguescientist goal) from a shell of its own: read
  * from what the keeper wrote down, so it is the same in another process. No advice is in it.
  */
@@ -285,7 +327,7 @@ export function goalCommand(keeper: Keeper | undefined, lab: Lab, id: string, ar
       : "No goal is set. Write /goal and what should be reached, for example: /goal get the score below 805 in 30m. /goal clear ends one.")
     return {}
   }
-  if (GOAL_CLEAR.test(text)) { if (k) keeper.stop(id, "you ended it"); else lab.addNotice(id, "info", "No goal is set."); return {} }
+  if (GOAL_CLEAR.test(text)) { if (k) keeper.stop(id, "you ended it", undefined, "person"); else lab.addNotice(id, "info", "No goal is set."); return {} }
   const goal = parseGoal(text)
   if (!goal) return { error: "Write what should be reached after /goal, for example: /goal get the score below 805 in 30m" }
   const until = goal.until ? untilOf(goal.until, now, goal.tomorrow) : undefined
@@ -317,6 +359,11 @@ export class Keeper {
   answered?: (id: string) => boolean | undefined
   /** The research paths of this conversation that went on after Rogue Scientist was closed and opened again (Helpers.resume). */
   resumed?: (id: string) => string[]
+  /**
+   * Runs the judge of this conversation's directory on a row of its score file (src/boot.ts), and tells judgedNow
+   * what came of it. False where the judge does not run by itself: the conversation is not allowed everything.
+   */
+  judge?: (id: string, n: number) => boolean
   /** The agent can bring in other agents itself, so what to do about a plateau is its own choice (see the top of this file). */
   private get agentLeads() { return !!this.helping && process.env.ROGUESCIENTIST_PLATEAU_AUTO !== "1" }
   private watch?: ReturnType<typeof setInterval>
@@ -373,7 +420,9 @@ export class Keeper {
     if (!s) return "That conversation is not open."
     if (s.record.parentId || s.record.runId) return "A helper and a step of a collaboration are run by what asked for them."
     const score = bestScore(s.record.cwd)
-    if (goal?.target && score && madeHere(score) !== undefined && reached(goal.target, madeHere(score)!, score.goal)) return `That is reached already: the best score is ${precise(madeHere(score)!)}. Name a score that is still ahead.`
+    // a row the judge has not confirmed has reached nothing yet: the goal begins, and the judge is asked at the turn's end
+    const met = goal?.target ? targetMet(s.record.cwd, goal.target) : undefined
+    if (met && met.judge !== false) return `That is reached already: the best score is ${precise(met.score)}. Name a score that is still ahead.`
     // A goal put in the place of one that is open is the same work under other words: when it began, the score it
     // began at and the rows there were then stay. Begun anew, a goal reworded 11 hours into a run read "open for
     // 12m", took a gain made two minutes after the rewording as the measure of all gains, and so said a plateau of
@@ -445,10 +494,72 @@ export class Keeper {
     this.onChange?.()
   }
   /**
+   * The score asked for is reached by a row the judge has not confirmed. The judge is run on that row, and until
+   * it has printed its number the goal is neither ended nor is the agent asked to go on. Where the judge does not
+   * run by itself, that is said to the person and the goal waits for it.
+   */
+  private judgeFirst(s: LiveSession, k: Kept, met: NonNullable<ReturnType<typeof targetMet>>) {
+    const id = s.record.id
+    if (k.timer) { clearTimeout(k.timer); k.timer = undefined }
+    k.judging = met.n
+    if (this.judge?.(id, met.n)) { this.save(id); this.onChange?.(); return }
+    this.heldForJudge(id, k, met, "the judge does not run by itself in a conversation that is not allowed everything: run it from the commands")
+  }
+  /**
+   * The judge has run for this conversation's directory (by itself, at the keeper's asking, or by the person): what
+   * that means for a goal that waits for it. The same number for the row that reaches the score ends the goal as
+   * reached. A row that no longer counts (the judge printed another number, or it was taken back) reaches nothing,
+   * and the work goes on. No verdict leaves the goal open and waiting, and says so.
+   */
+  judgedNow(id: string, j: Judged | undefined) {
+    const k = kept.get(id), s = this.lab.session(id)
+    if (!k?.target || !s || k.judging === undefined) return
+    const was = k.judging, met = targetMet(s.record.cwd, k.target)
+    if (met && met.judge !== false) return this.reached(id, reachedSaid(k.target, met))
+    if (!met) {
+      k.judging = undefined
+      if (k.waiting?.startsWith(JUDGE_WAITS)) k.waiting = undefined
+      this.save(id)
+      return this.goOn(id)
+    }
+    if (j && j.n === met.n && j.failed) return this.heldForJudge(id, k, met, `the judge gave no verdict: ${j.failed}`, false)
+    // it judged another row (the best, where that one is from outside), or the row that reaches the score is another now
+    if ((j && j.n !== met.n) || met.n !== was) return this.judgeFirst(s, k, met)
+    this.heldForJudge(id, k, met, "the judge gave no verdict on that row")
+  }
+  /** The goal waits for the judge's word on a row, and the person is told once: in the conversation, and in the Inbox where nothing else said it there. */
+  private heldForJudge(id: string, k: Kept, met: NonNullable<ReturnType<typeof targetMet>>, why: string, inbox = true) {
+    if (k.timer) { clearTimeout(k.timer); k.timer = undefined }
+    const need = `${JUDGE_WAITS}${precise(met.n)}`, said = k.waiting === need
+    k.judging = met.n; k.waiting = need
+    this.save(id)
+    if (!said) {
+      const text = `The best score, ${precise(met.score)}, is ${targetText(k.target!, met.goal)}, as was asked for, and the judge has not confirmed row ${precise(met.n)} of ${SCORE_FILE}: ${why}. The goal stays open, and Rogue Scientist does not ask this agent to go on. It ends as reached when the judge prints the same number for that row.`
+      this.lab.addNotice(id, "info", text)
+      if (inbox) this.lab.raise({ sessionId: id, kind: "question", title: `${this.lab.session(id)?.record.title ?? "A conversation"}: the judge has not confirmed the score asked for`, detail: text })
+    }
+    this.onChange?.()
+  }
+  /** Ask it to go on in a moment, where nothing else has begun a turn by then: after the judge, which is no turn of its own. */
+  private goOn(id: string) {
+    const k = kept.get(id)
+    if (!k) return
+    if (k.timer) clearTimeout(k.timer)
+    k.timer = setTimeout(() => {
+      k.timer = undefined
+      const s = this.lab.session(id)
+      if (!s || kept.get(id) !== k || s.record.status === "working" || s.record.status === "waiting" || s.backlog.length) return
+      if (Date.now() >= k.until) return this.stop(id, "the time is up", "completed")
+      if (k.turns <= 0) return this.stop(id, "it has had the turns it was given", "completed")
+      this.wake(id)
+    }, this.wait)
+    k.timer.unref?.()
+  }
+  /**
    * End it, and say why in the conversation. `inbox`: it ended on its own, while the person may be away, so it is
    * also written to the Inbox, as this kind.
    */
-  stop(id: string, why: string, inbox?: AttentionKind) {
+  stop(id: string, why: string, inbox?: AttentionKind, how: GoalEnd = "ended") {
     const k = kept.get(id)
     if (!k) return
     this.clear(id)
@@ -458,12 +569,22 @@ export class Keeper {
     this.lab.addNotice(id, "info", said)
     if (inbox) this.lab.raise({ sessionId: id, kind: inbox, title: `${this.lab.session(id)?.record.title ?? "A conversation"}: no longer kept working`, detail: said })
     this.onChange?.()
+    try { this.onEnded?.(id, how) } catch { /* the goal has ended all the same */ }
   }
+  /**
+   * What works for a goal is ended when the goal ends, however it ends: set where the sub agents and the jobs are
+   * known (src/boot.ts). The person decided it for a goal that is reached, after a run in which ten jobs of a path
+   * ran on and two paths started with the goal reached (Kaggle Titanic, 2026-12-15), and then for every other end.
+   * A goal that is replaced by another (start) has not ended, and Rogue Scientist closing ends no goal (dispose).
+   */
+  onEnded?: (id: string, how: GoalEnd) => void
+  /** The score the person named is reached: the goal ends, and with it what was at work for it. */
+  private reached(id: string, why: string) { this.stop(id, why, "completed", "reached") }
   private clear(id: string) { const k = kept.get(id); if (k?.timer) clearTimeout(k.timer); kept.delete(id); this.save(id) }
   /** Written where `roguescientist status` in another terminal can read it; nothing when it is not kept any more. */
   private save(id: string) {
     const k = kept.get(id)
-    const saved: KeptSaved | null = k ? { since: k.since, until: k.until, ...(this.agentLeads ? {} : { stalls: true }), ...(k.limited ? { turns: k.turns } : {}), asked: k.asked, best: k.best, goal: k.goal, owner: this.lab.store.mark(), ...(k.objective ? { objective: k.objective } : {}), ...(k.target ? { target: k.target } : {}), ...(k.known !== undefined ? { known: k.known } : {}), ...(k.byAgent ? { byAgent: true } : {}), still: k.still, ...(k.crawl ? { crawl: true } : {}), ...(k.noisy ? { noisy: true } : {}), ...(k.opinion ? { opinion: true } : {}), ...(k.hands ? { hands: true } : {}), first: k.first, rows0: k.rows0, ...(k.checkpoint ? { checkpoint: k.checkpoint } : {}) } : null
+    const saved: KeptSaved | null = k ? { since: k.since, until: k.until, ...(this.agentLeads ? {} : { stalls: true }), ...(k.limited ? { turns: k.turns } : {}), asked: k.asked, best: k.best, goal: k.goal, owner: this.lab.store.mark(), ...(k.waiting ? { waiting: k.waiting } : {}), ...(k.objective ? { objective: k.objective } : {}), ...(k.target ? { target: k.target } : {}), ...(k.known !== undefined ? { known: k.known } : {}), ...(k.byAgent ? { byAgent: true } : {}), still: k.still, ...(k.crawl ? { crawl: true } : {}), ...(k.noisy ? { noisy: true } : {}), ...(k.opinion ? { opinion: true } : {}), ...(k.hands ? { hands: true } : {}), first: k.first, rows0: k.rows0, ...(k.checkpoint ? { checkpoint: k.checkpoint } : {}) } : null
     try { this.lab.store.set(`kept:${id}`, saved) } catch { /* said again at the next change */ }
   }
   /** Whether a job belongs to this conversation: started by it, or by a sub agent below it. */
@@ -506,28 +627,36 @@ export class Keeper {
    */
   restore(now = Date.now()): number {
     let n = 0
-    for (const r of this.lab.recentSessions(200)) {
-      if (kept.has(r.id) || r.parentId || r.runId) continue
+    // Every conversation a goal was saved for, however many were opened since: read from the latest 200, a goal
+    // behind them was never taken up, while its research paths, looked for among all, were started again.
+    let saves: string[]
+    try { saves = this.lab.store.keys("kept:").map(key => key.slice("kept:".length)) } catch { saves = this.lab.recentSessions(200).map(r => r.id) }
+    for (const sid of saves) {
+      let r: ReturnType<Store["session"]>
+      try { r = this.lab.store.session(sid) } catch { continue }
+      if (!r || kept.has(r.id) || r.parentId || r.runId) continue
       let saved: KeptSaved | null = null
       try { saved = this.lab.store.get<KeptSaved | null>(`kept:${r.id}`, null) } catch { continue }
       if (!saved) continue
       const mine = this.lab.store.mark()
-      // another Rogue Scientist that is running keeps it; one whose time is over is nothing to take up
+      // another Rogue Scientist that is running keeps it; one whose time is over, or whose score was reached while
+      // Rogue Scientist was closed, is nothing to take up (savedOpen: a row the judge has not confirmed reached nothing yet)
       if (saved.owner && saved.owner !== mine && this.lab.store.live(saved.owner)) continue
-      if (saved.until <= now + 30_000 || (saved.turns !== undefined && saved.turns <= 0)) { try { this.lab.store.set(`kept:${r.id}`, null) } catch { /* left as it is */ } continue }
+      if (!savedOpen(saved, r.cwd, now)) { try { this.lab.store.set(`kept:${r.id}`, null) } catch { /* left as it is */ } continue }
       const s = this.lab.session(r.id)
       if (!s || s.record.status === "working" || s.record.status === "waiting") continue
       const score = bestScore(s.record.cwd), rows = scoreRows(s.record.cwd)
-      if (saved.target && score && madeHere(score) !== undefined && reached(saved.target, madeHere(score)!, score.goal)) { try { this.lab.store.set(`kept:${r.id}`, null) } catch { /* left as it is */ } continue }
       const k: Kept = {
         ...(saved.objective ? { objective: saved.objective, ...(saved.target ? { target: saved.target } : {}), ...(saved.known !== undefined ? { known: saved.known } : {}), ...(saved.byAgent ? { byAgent: true } : {}) } : {}),
         since: saved.since, until: saved.until, turns: saved.turns ?? KEEP_LIMITS.turns, limited: saved.turns !== undefined, asked: saved.asked,
         best: score?.best ?? saved.best, goal: score?.goal ?? saved.goal, still: saved.still ?? 0, ...(saved.crawl ? { crawl: true } : {}), ...(saved.noisy ? { noisy: true } : {}), ...(saved.opinion ? { opinion: true } : {}), ...(saved.hands ? { hands: true } : {}),
-        failed: 0, idle: 0, cut: 0, rows, first: saved.first ?? saved.best, rows0: saved.rows0 ?? rows,
+        failed: 0, idle: 0, cut: 0, rows, first: saved.first ?? saved.best, rows0: saved.rows0 ?? rows, ...(saved.waiting ? { waiting: saved.waiting } : {}),
         note: (() => { const c = cutBy(this.lab.store, r.id), went = this.resumed?.(r.id) ?? []; return restartNote({ ...this.checkpoint(s, saved.checkpoint), ...c, cut: c.cut.filter(n => !went.includes(n)), ...(went.length ? { went } : {}) }) })(),
       }
       kept.set(r.id, k)
-      this.ask(s, k)
+      // It waited for the person when Rogue Scientist was closed, and waits still: asked to go on, it would only
+      // say again what it needs. What it waits for is in the conversation and in the Inbox already.
+      if (k.waiting) this.save(r.id); else this.ask(s, k)
       n++
     }
     if (n) this.onChange?.()
@@ -563,7 +692,7 @@ export class Keeper {
     const id = s.record.id, k = kept.get(id)
     if (!k) return
     const why = (end.error ?? "no reason given").replace(/\s+/g, " ").replace(/\.$/, "").slice(0, 200)
-    if (end.reason === "cancelled") return this.stop(id, "the turn was stopped")
+    if (end.reason === "cancelled") return this.stop(id, "the turn was stopped", undefined, "person")
     // was this a turn Rogue Scientist asked for, or one that what Rogue Scientist said about the board, the judge or the person started?
     const opening = end.items.find(i => i.kind === "user")
     const ours = opening?.kind === "user" && opening.source === "collab" && opening.text.startsWith(KEEP_OPENING)
@@ -621,7 +750,11 @@ export class Keeper {
         if (better) k.idle = 0
         if (real) { k.still = 0; k.crawl = false; k.noisy = false; k.opinion = false; k.hands = false; k.doubted = false; k.looked = false }
         else if (ours && added) { k.still++; if (better) { k.crawl = true; k.noisy = inNoise } }
-        if (k.target && madeHere(score) !== undefined && reached(k.target, madeHere(score)!, score.goal)) return this.stop(id, `the goal is reached: the best score is ${precise(madeHere(score)!)}, and ${targetText(k.target, score.goal)} was asked for`, "completed")
+        const met = k.target ? targetMet(s.record.cwd, k.target) : undefined
+        if (met && met.judge !== false) return this.reached(id, reachedSaid(k.target!, met))
+        // reached by a row the judge has not confirmed: the judge's word ends the goal, and the row's does not
+        if (met) return this.judgeFirst(s, k, met)
+        if (k.judging !== undefined) { k.judging = undefined; if (k.waiting?.startsWith(JUDGE_WAITS)) k.waiting = undefined }
         // where the agent leads, a score that stands still ends nothing: it is a fact the agent reads (roguescientist goal),
         // and the person asked that no count of Rogue Scientist's ends the work (2026-12-07)
         if (!this.agentLeads && k.still >= KEEP_STALL) return this.stop(id, `the best score (${precise(score.best)}) ${stillWords(k)} in ${turnsText(k.still)} in a row`, "completed")
@@ -635,7 +768,7 @@ export class Keeper {
       if (need && /^need from you:/i.test(need) && k.asked > 0) return this.waitsForPerson(id, k, atWord(need.replace(/^need from you:\s*/i, "").replace(/\.$/, "")))
       // The person told the agent to pause, in a message after the goal: sent on again, it would only say so again
       // (seen 2026-12-07: five turns of "the search remains paused as requested" before the idle count ended it).
-      if (need && /^paused by you:/i.test(need)) return this.stop(id, `you asked the agent to pause (${atWord(need.replace(/^paused by you:\s*/i, "").replace(/\.$/, ""))})`, "completed")
+      if (need && /^paused by you:/i.test(need)) return this.stop(id, `you asked the agent to pause (${atWord(need.replace(/^paused by you:\s*/i, "").replace(/\.$/, ""))})`, "completed", "person")
       // The agent says the goal cannot be reached. Rogue Scientist does not take one model's word for that: another model is
       // asked about it first, and only when the agent says it again after that is it put to the person.
       // What is said of the other model is what it did: a look that came back with nothing is said as that.

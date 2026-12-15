@@ -901,8 +901,58 @@ row it takes, so that its best row is one the judge can run on. A row the
 judge did not confirm no longer counts as the best (see below), and the best
 row after it is judged at the end of the agent's next turn.
 
+Where a goal names a score to stop at and a judge is set, the row's own number
+does not end the goal. `targetMet` in `src/board/keep.ts` is the one place
+that says whether the score is reached, for a goal that starts, one that is
+restored and the end of a turn: reached means a row that counts holds it and,
+with a judge set, the judge's last verdict is "the same" for that very row
+(its number in the file and the hash of the whole row). Met and not
+confirmed, the keeper holds the goal (`judgeFirst`): it asks for the judge on
+that row (`runJudge` takes the row, so the row that reaches the score is
+judged also where the best is a result from outside), does not ask the agent
+to go on while the judge runs, and is told the outcome by `judgedNow`, from
+the run that starts by itself and from the person's "Run the judge now" alike.
+The same number ends the goal, another puts the row out and the goal goes on,
+and no verdict makes the goal wait for the person with a row in the Inbox.
+Until 2026-12-15 the goal ended as reached at the end of the turn and the
+judge, started at that moment, could disprove the row after the goal had
+closed (an outside review of the code).
+
+A goal that ends, however it ends, ends what was at work for it. `Keeper.stop`
+calls `onEnded` with how the goal ended (`GoalEnd`: `reached`, `person` for the
+person's own ends, `ended` for the rest), which `src/boot.ts` wires to
+`Helpers.endAtGoal`. A goal replaced by another (`start`) and the closing of
+Rogue Scientist (`dispose`) call nothing. The sub agents of the conversation
+at work, its literature survey and the views from outside being written are
+cancelled, each marked "Rogue Scientist ended it because the goal is reached"
+or "has ended", and `endJobs`
+(set in `src/boot.ts`, over the compute service) stops the jobs that those
+conversations, or a sub agent below one, started and that are still queued or
+running. The lead's own jobs are not touched. The ends begin no turn each
+(`endedBeside` leaves them out): the report of the round says them once, with
+each one's last kept report. Where the person ended the goal the round is
+marked `quiet` and `finish` sends nothing. The person's stop of the paths
+(`Helpers.stop`) ends the goal itself, so `stopping` keeps `endAtGoal` from
+ending the same things twice. `endAtGoal` also notes how many messages the
+lead had been sent (`goalOver`), and `launch` starts no sub agent of the
+lead's own asking while that count stands, so paths asked for in the reply of
+the turn in which the goal ended do not start a second after it. The person
+decided this after a run in which ten jobs of a path ran on with every
+conversation idle, first for a goal that is reached and then for every end. Verdicts are kept in the running
+program only, so after a restart the judge runs again on the row before the
+goal ends.
+
 **One reader of the score file.** `readScore` in `src/board/score.ts` is
-how Rogue Scientist reads `roguescientist-score.jsonl` everywhere: the score panel and its
+how Rogue Scientist reads `roguescientist-score.jsonl` everywhere. Only a row
+that counts speaks for the file: which way is better, the baseline, the name
+of the measure and the step to another measure are taken from rows that were
+not taken back, are no reference from outside and, where they hold a number,
+are of the measure the file has. A row taken back, a reference row or a
+path's row under another name changed the direction of the whole file until
+2026-12-15, and with it which row was the best. A direction said only by a
+row that does not count is still used where no row that counts says one. The
+Board's heading reads the same reading (`saidOf` in `src/ui/kit/board.ts`),
+so it cannot say another direction than the reader. It reads: the score panel and its
 list of attempts, the judge (`readScoreFile` and `bestRow` in
 `src/board/judge.ts`), what the next conversation in the directory is told
 (`src/board/memory.ts`), keeping an agent working, and what a reply claims.
@@ -1337,7 +1387,8 @@ so three entries there reach every agent on every service: `web_search`,
   case and marks do not make another line; the earliest work of a line
   first), `workName` a work as a survey cites it, from the names the note
   gives and with no guessing of family names, `keepSurvey` and `readSurvey`
-  the survey as written (`survey.md` beside the record),
+  the survey as written (each in a file of its own beside the record,
+  `survey-DATE-TIME.md`, and the latest at `survey.md` as well),
   `addressKey` makes two ways of writing one address one
   source, `searchedBefore`, `readBefore` and `nearSearches` are what the
   tools answer from.
@@ -1387,10 +1438,16 @@ nothing back for a view either.
   of tool calls of one turn goes on as the next. `awakeTimeout` ends it
   after `PATH_MINUTES`, counted in minutes awake.
 - While `Helpers.surveys(leadId)` holds it, no second one starts. When it
-  ends, `wake` tells the lead once, with `surveySaid`.
+  ends, `wake` tells the lead once, with `surveySaid`. The person's stop of
+  the conversation's research paths (`Helpers.stop`) stops the survey and
+  the views from outside too, and one that ends after that stop writes its
+  row and its file and begins no turn of the lead (`stops`).
 - A row `survey` is written to the record when it starts and when it ends.
-  At its end `keepSurvey` writes the survey as written to `survey.md`
-  beside the record, and the row names the file. The lead gets it whole,
+  At its end `keepSurvey` writes the survey as written to a file of its
+  own beside the record, named by the moment in UTC
+  (`survey-20261215-090507.md`), and to `survey.md` as the latest. The row
+  names the survey's own file, so a second survey does not change what the
+  row of the first points at. The lead gets it whole,
   and by its first 40,000 characters with the file named where it is
   longer (`MOST`): a real survey was 16,227 characters.
   When Rogue Scientist is closed while it works, no end is written and

@@ -1087,7 +1087,9 @@ by GPT via Codex.
     coloured half blocks, a few dozen to a side: enough to see a shape, not to
     read text in it. A file that is still being written says it cannot be
     read until it is whole.
-  - The judge judges the best row of `roguescientist-score.jsonl` only, one row at a
+  - The judge judges the best row of `roguescientist-score.jsonl`, or the row that
+    reaches a score the person named where the best is a result from
+    outside, one row at a
     time, and takes the last number on the last line its command prints. It
     cannot tell that the files it reads were changed: an agent that may write
     in the directory may also write the judge's script, and Rogue Scientist does not
@@ -1338,6 +1340,62 @@ by GPT via Codex.
   that are left out.
 
 ## Known bugs
+
+- **An outside review of the code, 2026-12-15: what of it stays.** Another
+  agent read the code at `89b05f9` with the working tree of that day and
+  listed twenty findings, with two scripts that show them. Sixteen were plain
+  faults and are cured: what each was and the test that holds it is in
+  [testing](testing.md#an-outside-review-of-the-code-december-15). These are
+  not changed, because each touches something the person decided or needs a
+  design first:
+  - **A row that says `"breaks"` counts as the best.** That is decided: a
+    result that breaks a rule of the task is valid and is labelled. Not
+    decided: whether such a row may end a goal that names a score to stop at,
+    as a result from outside may not. Nothing checks that two rows that are
+    compared were measured the same way: a row that says its evaluation
+    changed is the best when its number is better, and a trial whose check
+    used another measure than its baseline is said to have improved.
+  - **How alike two tasks are is counted in words.** "Evaluate logistic
+    regression with family features" and the same "without family features"
+    read as one task (distance 0), and "Average predictions with equal
+    weights" and "Take the arithmetic mean of outputs" as far apart (distance
+    1). The gate that holds back a path too like the line with the most
+    attempts reads these distances.
+  - **The judge runs outside the fence**, and an agent may write in the whole
+    home, as said under "Behaviour to know about".
+  - **Eight turns in a row with no logged attempt end a goal**, which is a
+    count that ends work, as said there too.
+  - **A time the person named, and a message written after it.** A goal's
+    time is counted from the person's last message before the brief. Where
+    the person wrote "work for 1h" and twenty minutes later "status?", and
+    the brief is read after that, the hour counts from "status?": 80 minutes
+    from the first message. A turn that is running when the time is up is
+    not stopped: the goal ends when that turn does.
+  - **The lead is told two things that a small task cannot both keep**: that
+    how many paths to start is its own choice, and that every connected
+    machine that costs nothing is to be at work. The second is the person's
+    requirement.
+  - **A verdict of the judge is kept in the running program only.** After a
+    restart, a goal with a score to stop at whose best row the judge had
+    confirmed is open again, and the judge runs on that row once more at the
+    end of the next turn before the goal ends.
+  - **Made with the cures, and not judged by the person yet**: a path's name
+    longer than 24 letters ends in four letters made from the whole name
+    (`gradient-boosted-tr-59uw`), which nobody would guess; "above 90%" is
+    read as 0.90 only where the best score of the file lies between 0 and 1;
+    the card of a request says "score of its job" in 16 of the 17 letters of
+    its column, so one space stands before the next column.
+  - **What the end of a goal does not end.** A goal that ends, in any way,
+    ends its sub agents and stops their jobs since 2026-12-15 (the person's
+    word, after a Titanic run in which ten jobs of a path ran on with every
+    conversation idle). The jobs the lead itself started are not stopped. A
+    job a sub agent started outside `roguescientist compute` (a process of
+    its own shell) is not known as a job and is not stopped. A service at
+    its usage limit that ends the lead's goal ends paths on other services
+    with it.
+  - **Not built**: the five things the review says are missing (which
+    attempt came from which, a memory of research across runs, a measure of
+    the harness itself, among them).
 
 - **In a frame the pane with the keyboard is told by a colour only.** A
   pane of 52 columns or more stands in a frame, and of several the one

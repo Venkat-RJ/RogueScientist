@@ -279,6 +279,10 @@ export class Store {
   set(key: string, value: unknown) {
     this.write(() => this.db.query("INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, encode(value)))
   }
+  /** The keys that begin with `prefix`, whatever they hold: what was kept for every conversation under one name. */
+  keys(prefix: string): string[] {
+    return (this.db.query("SELECT key FROM kv WHERE substr(key, 1, ?) = ?").all(prefix.length, prefix) as Array<{ key: string }>).map(r => r.key)
+  }
 
   // ── sessions ────────────────────────────────────────────────────────────
   saveSession(s: SessionRecord) {

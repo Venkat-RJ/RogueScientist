@@ -138,13 +138,23 @@ export function keepPage(project: string, url: string, content: string | Uint8Ar
   return join(PRIOR_DIR, "pages", name)
 }
 
-/** Where the literature survey is kept as it was written, relative to the project's folder. */
+/** Where the latest literature survey is kept as it was written, relative to the project's folder. */
 export const SURVEY_FILE = join(PRIOR_DIR, "survey.md")
-/** Keeps the survey as written, and says where. The latest survey is the one that stands. */
-export function keepSurvey(project: string, text: string): string {
-  mkdirSync(priorDir(project), { recursive: true })
-  writeFileSync(join(project, SURVEY_FILE), text.endsWith("\n") ? text : text + "\n")
-  return SURVEY_FILE
+/**
+ * Keeps the survey as written in a file of its own, named by when it ended (UTC), and says where. The latest survey
+ * is the one that stands, and is at `SURVEY_FILE` as well, where every agent looks for it. A second survey written
+ * over the first left the row of the first in the record pointing at the words of the second (an outside review,
+ * 2026-12-15).
+ */
+export function keepSurvey(project: string, text: string, at = Date.now()): string {
+  const dir = priorDir(project), body = text.endsWith("\n") ? text : text + "\n"
+  mkdirSync(dir, { recursive: true })
+  const stamp = new Date(at).toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")
+  let name = `survey-${stamp}.md`
+  for (let n = 2; existsSync(join(dir, name)); n++) name = `survey-${stamp}-${n}.md`
+  writeFileSync(join(dir, name), body)
+  writeFileSync(join(project, SURVEY_FILE), body)
+  return join(PRIOR_DIR, name)
 }
 /** The survey as it was written, where one was. */
 export function readSurvey(project: string): string | undefined {

@@ -42,7 +42,7 @@ import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, freshAsks, lastThoug
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
 import { namedATime, stillReached } from "./core/limits"
 import { linePaths } from "./collab/lines"
-import { bestRow, judgeFor, judgeText, judged, judgedLine, readScoreFile, runJudge } from "./board/judge"
+import { bestRow, judgeFor, judgeText, judged, judgedLine, judging, readScoreFile, runJudge } from "./board/judge"
 import { rowHash } from "./board/row-identity"
 import { claimProblems, claimText } from "./board/claims"
 import { type Cut, type Writer } from "./board/provenance"
@@ -438,6 +438,16 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     }
     // an agent can be kept at work while the person is away: asked to go on at each turn's end, inside a budget
     keeping.keeper?.dispose(); keeping.keeper = new Keeper(lab, Number(process.env.ROGUESCIENTIST_KEEP_WAIT_MS) || undefined)
+    // A goal that ends, however it ends, ends what was at work for it: the sub agents, and the jobs they had started
+    // (the person, 2026-12-15). A job belongs to a sub agent when it, or a sub agent below it, started the job.
+    keeping.keeper.onEnded = (id, how) => { void helpers?.endAtGoal(id, how).catch(err => lab.addNotice(id, "warn", `The goal has ended, and what was at work for it could not all be ended: ${(err as Error).message}`)) }
+    if (helpers) helpers.endJobs = async ids => {
+      const ended = new Set(ids)
+      const below = (at: string | undefined) => { const seen = new Set<string>(); for (; at && !seen.has(at); at = lab.store.session(at)?.parentId ?? undefined) { if (ended.has(at)) return true; seen.add(at) } return false }
+      const mine = compute.listJobs().filter(j => (j.status === "running" || j.status === "queued") && below(j.sessionId))
+      const stopped = await Promise.all(mine.map(j => compute.stop(j.id).then(() => 1, () => 0)))
+      return stopped.reduce<number>((a, b) => a + b, 0)
+    }
     // what this computer is doing is said with each "go on": the agent decides from it how much to run side by side (compute/now.ts)
     stopUsage?.(); stopUsage = watchUsage(usage => {
       machineUsage = usage
@@ -540,17 +550,18 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         if (lab.spaceOf(lead) !== "laboratory") return []
         const all = [...lead.history, ...lead.items]
         takeGoal({ record: lead.record, items: all }, true)
-        let rows = 0, noise: number | undefined
-        try { const read = readScoreFile(lead.record.cwd); rows = read?.rows.length ?? 0; noise = read?.noise } catch { /* taken as none */ }
+        let rows = 0, scored = 0, noise: number | undefined
+        try { const read = readScoreFile(lead.record.cwd); rows = read?.rows.length ?? 0; scored = read?.rows.filter(r => !r.out && Number.isFinite(r.score)).length ?? 0; noise = read?.noise } catch { /* taken as none */ }
         // the command says itself that it was asked, whatever way it was written; its text is read where it could not
         let said = false
         try { said = !!store.get<number | null>(lookedKey(lead.record.id), null) } catch { /* read from the commands */ }
-        const looked = said || all.some(i => i.kind === "tool" && asksCompute(`${i.command ?? ""}\n${i.title}\n${typeof i.input === "string" ? i.input : JSON.stringify(i.input ?? "")}`))
+        // a command that failed showed the agent no compute: where the command could write that it was asked, it has (above)
+        const looked = said || all.some(i => i.kind === "tool" && i.status !== "error" && i.status !== "denied" && i.status !== "cancelled" && asksCompute(`${i.command ?? ""}\n${i.title}\n${typeof i.input === "string" ? i.input : JSON.stringify(i.input ?? "")}`))
         // Nothing else holds the first paths back. From 2026-12-09 Rogue Scientist asked the minds it asks at a plateau
         // for a view before the first path, and the paths waited for their answers; the literature survey waited
         // with them from 2026-12-12. On 2026-12-15 the person made both the judgement of the one that leads: there is
         // a time to seek an opinion from others, and it asks with roguescientist think and roguescientist survey.
-        return missingBeforePaths({ brief: latestBrief(all)?.brief, goal: kept.has(lead.record.id), rows, ...(noise !== undefined ? { noise } : {}), looked })
+        return missingBeforePaths({ brief: latestBrief(all)?.brief, goal: kept.has(lead.record.id), rows, scored, ...(noise !== undefined ? { noise } : {}), looked })
       }
       // The literature survey (prior/survey.ts), started when the one that leads asks for it (roguescientist survey
       // "what to look for", which writes the ask where this reads it). From 2026-12-12 Rogue Scientist started it
@@ -641,7 +652,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const stoodTold = new Map<string, StoodTold>()
       // and a real gain that a path wrote, when it is seen (gainSaid)
       const gainTold = new Map<string, { n?: number; name?: string }>()
-      const scoring = new Set<string>()
+      const scoring = new Set<string>(), scoreTold = new Set<string>()
       let looks = 0
       // and at once where the score file was written since the last look: a real gain was said up to five minutes
       // after its row, by which time the one that led had read it in a report (the ShareChat run, 2026-12-11)
@@ -714,11 +725,14 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
           try {
             const s = lab.session(id)
             if (s) {
-              const step = scoreStep(s.record.cwd, rid => { try { return store.get<boolean>(`release:said:${rid}`, false) } catch { return true } })
+              const step = scoreStep(s.record.cwd, rid => { if (scoreTold.has(rid)) return true; try { return store.get<boolean>(`release:said:${rid}`, false) } catch { return true } })
               for (const x of step.say) {
-                try { store.set(`release:said:${x.id}`, true) } catch { continue }
-                const gap = x.given !== undefined && x.here !== undefined ? gapSaid(x.given, x.here, bestScore(s.record.cwd)?.noise) : undefined
+                // The noise is the one kept with the request, and the score here is said as what it is of. Marked as
+                // said once it was handed over, and not before: marked first, a score whose telling failed was never told.
+                const gap = x.given !== undefined && x.here !== undefined ? gapSaid(x.given, x.here, x.noise, x.hereOf) : undefined
                 h.wake(id, gap ? `${x.text} ${gap}` : x.text)
+                scoreTold.add(x.id)
+                try { store.set(`release:said:${x.id}`, true) } catch { /* not said again while this Rogue Scientist runs */ }
               }
               for (const rid of step.ask) if (!scoring.has(rid)) { scoring.add(rid); void refreshScores(rid).catch(() => { /* asked again at the next look */ }).finally(() => scoring.delete(rid)) }
             }
@@ -846,20 +860,35 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     // the box the agent works in, so this happens by itself only where the agent is allowed everything already;
     // elsewhere the person runs the judge from the commands.
     const judgeSaid = new Map<string, number>()
+    // One run of the judge for a conversation, on the best row or on the row named, and what is said of it. A goal
+    // that waits for the judge's word is told what came of it, whatever that was (Keeper.judgedNow).
+    const judgeFor1 = (id: string, cwd: string, of?: number) => {
+      void runJudge(cwd, undefined, of).then(j => {
+        if (j && lab.session(id)) {
+          lab.addNotice(id, j.failed || !j.same ? "warn" : "info", `The judge: ${judgedLine(j)}.`)
+          // a best result the judge did not confirm is something the person must know, wherever they are looking
+          if (j.failed || !j.same) lab.raise({ sessionId: id, kind: "failed", title: `${lab.session(id)?.record.title ?? "A conversation"}: the judge did not confirm the best result`, detail: `The judge: ${judgedLine(j)}.` })
+          if ((j.failed || !j.same) && (judgeSaid.get(id) ?? 0) < 3) { judgeSaid.set(id, (judgeSaid.get(id) ?? 0) + 1); void lab.send(id, judgeText(j), { source: "collab", from: "Rogue Scientist" }) }
+        }
+        keeping.keeper?.judgedNow(id, j)
+      }).catch(err => { lab.addNotice(id, "warn", `The judge could not be run: ${(err as Error).message}`); keeping.keeper?.judgedNow(id, undefined) })
+    }
+    // The score a goal names is reached by a row the judge has not confirmed: the keeper asks for the judge on that
+    // row. Where one runs for the directory already, its end is told to the keeper, which asks again if it must.
+    if (keeping.keeper) keeping.keeper.judge = (id, n) => {
+      const s = lab.session(id)
+      if (!s || s.record.parentId || s.record.runId || s.permissionMode !== "allow-all" || !judgeFor(s.record.cwd)) return false
+      if (!judging(s.record.cwd)) judgeFor1(id, s.record.cwd, n)
+      return true
+    }
     lab.onTurnEnd.push((s, end) => {
       if (end.reason !== "completed" || s.record.parentId || s.record.runId || s.permissionMode !== "allow-all") return
       const cwd = s.record.cwd, id = s.record.id
       const setting = judgeFor(cwd)
-      if (!setting) return
+      if (!setting || judging(cwd)) return
       const found = bestRow(cwd), last = judged.get(cwd)
       if (!found || (last && !last.failed && last.command === setting.command && last.n === found.best.n && last.hash === rowHash(found.best.row))) return
-      void runJudge(cwd).then(j => {
-        if (!j || !lab.session(id)) return
-        lab.addNotice(id, j.failed || !j.same ? "warn" : "info", `The judge: ${judgedLine(j)}.`)
-        // a best result the judge did not confirm is something the person must know, wherever they are looking
-        if (j.failed || !j.same) lab.raise({ sessionId: id, kind: "failed", title: `${lab.session(id)?.record.title ?? "A conversation"}: the judge did not confirm the best result`, detail: `The judge: ${judgedLine(j)}.` })
-        if ((j.failed || !j.same) && (judgeSaid.get(id) ?? 0) < 3) { judgeSaid.set(id, (judgeSaid.get(id) ?? 0) + 1); void lab.send(id, judgeText(j), { source: "collab", from: "Rogue Scientist" }) }
-      }).catch(err => lab.addNotice(id, "warn", `The judge could not be run: ${(err as Error).message}`))
+      judgeFor1(id, cwd)
     })
     // What a reply says it found, held against the score file (src/board/claims.ts): a number given as the best or
     // the score that no attempt there backs is said in the conversation, once for each number. One better than every

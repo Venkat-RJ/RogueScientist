@@ -776,6 +776,12 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
 
   test("what a Laboratory conversation is told keeps a local score apart from a leaderboard, forbids submitting, and its example is a valid brief", () => {
     expect(LAB_HINT).toContain("leaderboard"); expect(LAB_HINT).not.toContain("\u2014"); expect(REPLY_HINT).not.toContain("brief")
+    // "Need from you:" holds a goal, as the keeper does it (waitsForPerson), and is not said to end one (an outside review, 2026-12-15)
+    expect(LAB_HINT).toContain('"Need from you:" and what only the person can give holds the goal and does not end it: you are not asked to go on until the person has written, and paths at work go on. Three end it: "Paused by you:"')
+    expect(LAB_HINT).not.toContain("Four last lines end a goal")
+    // what a reached score ends is said as it is done: the keeping, the sub agents at work and their jobs (the person, 2026-12-15)
+    expect(LAB_HINT).toContain("Rogue Scientist stops keeping you at the work, ends the sub agents at work for it and stops the jobs they started")
+    expect(LAB_HINT).toContain("However a goal ends, Rogue Scientist ends the sub agents at work for it then and stops the jobs they started; your own jobs go on.")
     // How the rows of a brief are written, for someone who reads only the card (the person, 2026-12-09, wanted the
     // lead instructed to write better briefs: no new fields, only a better way of writing them)
     expect(LAB_HINT).toContain("Write the brief for someone who has never seen this problem and reads only the card. Each row says one thing that no other row says.")
