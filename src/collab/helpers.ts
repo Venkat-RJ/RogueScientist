@@ -1125,10 +1125,22 @@ export class Helpers {
     // the agent was doing. Kept, the goal sent it on nine minutes later, and it started six more paths and spent a
     // service's usage limit, though the person had been told it waits for their word (Kaggle Titanic, 2026-12-15).
     // the goal that ends here ends nothing a second time: what was at work is being stopped by this very stop
+    const goal = kept.has(leadId), running = (batch?.helpers ?? []).filter(h => h.status === "running")
     this.stopping.add(leadId)
     try { keeping.keeper?.stop(leadId, batch ? "you stopped its research paths" : "you stopped what it had asked for", undefined, "person") } finally { this.stopping.delete(leadId) }
     // a helper's own helpers end with it
-    await Promise.all([...ending, ...(batch?.helpers ?? []).filter(h => h.status === "running").flatMap(h => [this.stop(h.sessionId), this.lab.cancel(h.sessionId)])])
+    await Promise.all([...ending, ...running.flatMap(h => [this.stop(h.sessionId), this.lab.cancel(h.sessionId)])])
+    // A goal that ends stops the jobs of what was at work for it (endAtGoal). Here the stop itself ended the goal and
+    // what was at work, so endAtGoal found nothing left to end, and the jobs ran on with no conversation to read them
+    // (found by a test of this stop with a goal kept, 2026-12-15). They are stopped here, and that is said.
+    const stopped = [...running.map(h => h.sessionId), ...beside]
+    if (!goal || !stopped.length) return
+    let jobs = 0
+    try { jobs = (await this.endJobs?.(stopped)) ?? 0 } catch { /* nothing is said of jobs that could not be read */ }
+    if (!jobs) return
+    const said = `Rogue Scientist stopped the ${jobs === 1 ? "job" : `${jobs} jobs`} that the agents you stopped had started and that had not ended. The jobs of the agent that leads are its own and were not stopped.`
+    this.lab.addNotice(leadId, "info", said)
+    this.log(leadId, "helpers.jobs-stopped", "roguescientist", said, { ended: stopped, jobs })
   }
   /**
    * A request that started nothing, in a conversation kept working while the person is away: nobody would tell the

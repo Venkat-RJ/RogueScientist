@@ -9,8 +9,10 @@ concurrency:
   group: checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# actions: read is for the last step, which asks GitHub when this run was asked for and when its job began
 permissions:
   contents: read
+  actions: read
 
 jobs:
   tests:
@@ -42,7 +44,17 @@ jobs:
       - name: Check types
         run: bun run check
       # the runner has a fifth of the cores the waits of the tests were timed on
+      # run through tools/test-times.ts, which runs bun test as it is and writes how long each file and the longest
+      # tests took to the page of the run. It ends as bun test ended, and never fails a run for its time
       - name: Run the regression suite
-        run: bun test --timeout 30000
+        run: bun tools/test-times.ts --timeout 30000
         env:
           SHOT_SLOW: "2"
+      # GitHub has few Macs, and a run can wait longer for one than its tests take
+      - name: Say how long the run waited for a machine
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          at="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          bun tools/test-times.ts --waited "$(gh api "$at" --jq .run_started_at)" "$(gh api "$at/jobs" --jq '.jobs[] | select(.name == "tests") | .started_at')"

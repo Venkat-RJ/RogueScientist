@@ -34,7 +34,9 @@ the frozen dependencies, checks types and runs the regression suite on
 Apple Silicon. It starts for every pull request, and can be started by
 hand. A run takes 13 to 17 minutes once GitHub has a Mac for it, and
 GitHub has few: see "The checks on GitHub, December 14" below for a run
-that was given none.
+that was given none. The page of a run says how long each file and the
+longest tests took, and how long the run waited for a machine: see
+[How long the tests take](#how-long-the-tests-take).
 
 ## Package the private Mac app
 
@@ -98,6 +100,7 @@ bun test                         # full regression suite
 bun run check                    # TypeScript, no errors
 bun test tests/core.test.ts      # one file
 bun test tests/e2e.test.ts tests/workspace-e2e.test.ts tests/two-windows-e2e.test.ts   # only the end-to-end files
+bun tools/test-times.ts          # the full suite, then how long each file and the longest tests took
 ```
 
 On December 8, 2026, the full run passed all 1,124 tests across 58 files in
@@ -417,10 +420,10 @@ The tests that hold the cures:
 | File | What was added |
 |---|---|
 | `tests/board.test.tsx` | A row that does not count says nothing of the file: not the way that is better, the baseline or the name, and the Board's heading agrees with the reader |
-| `tests/judge.test.ts` | A score the person named is reached when the judge printed the same for that row and never on the row's own number: disproved, confirmed, no verdict, `ask` mode, and the person's own run of the judge |
+| `tests/judge.test.ts` | A score the person named is reached when the judge printed the same for that row and never on the row's own number: disproved, confirmed, no verdict, `ask` mode, and the person's own run of the judge. The judge's word holds for the row as it was judged and for the judge set now: not for a row written again with the same number, and not after another judge is set from another window |
 | `tests/research.test.ts`, `tests/request.test.ts`, `tests/ui-components.test.tsx` | A request shows the score of its own bytes; the same bytes under another name count; the job's own number is said as the job's; the noise kept when the request was prepared; the card's two labels |
 | `tests/keep.test.ts` | A baseline is a row that counts with a score; the words of a score to stop at (units, "no less than", a percent); the time of a message that waited |
-| `tests/agent-helpers.test.ts` | A goal that ends, reached or otherwise, ends the paths, the survey and their jobs, said to the lead once (to nobody where the person ended it), and starts no path asked for in that last reply; a saved goal is open for its paths as for the keeper; the person's stop ends the survey and the views from outside; a long path name; the second model when the lead's own service is at a limit; a path whose share cannot be kept is not started; a project file that cannot be read is said; the sentence on what begins a turn |
+| `tests/agent-helpers.test.ts` | A goal that ends ends the paths, the survey and their jobs, in five tests: reached, said to the lead once; no path started that was asked for in that last reply; ended in another way; ended by the person, said to nobody; the person's own stop of the paths, which ends them once and stops their jobs. A path begins no further turn once the goal's time is up. A saved goal is open for its paths as for the keeper; the person's stop ends the survey and the views from outside; a long path name; the second model when the lead's own service is at a limit; a path whose share cannot be kept is not started; a project file that cannot be read is said; the sentence on what begins a turn |
 | `tests/prior.test.ts`, `tests/boot.test.ts` | Each survey in a file of its own, the latest at `survey.md` |
 | `tests/pin.test.ts` | The lock file and the version of Bun in the name of a copy; a copy a window runs on is kept past a week; a half copy is made again |
 | `tests/ui-kit.test.tsx` | "Need from you:" is said to hold a goal, not to end it |
@@ -435,13 +438,115 @@ passed across 91 files in 7 minutes 48 seconds. The one that failed was the
 Inbox test of `tests/ui-components.test.tsx`, whose request holds its job's
 own number and no check of the file: it expected "score here" and the card
 now says "score of its job". Its expectation was changed and its file run
-again (146 pass). The suite was not run whole a second time.
+again (146 pass). The suite was run whole again after the review of the
+tests below: 1,506 of 1,506 passed across 92 files in 7 minutes 47 seconds.
 
 Seen in a real run the same day: a goal with a score to stop at and a
 judge, ended by the judge's word
 ([below](#a-score-to-stop-at-and-a-judge-on-titanic-december-15)). A judge
 that prints another number and one that gives no verdict are held by the
 tests only.
+
+### A tester's review of the new tests, December 15
+
+The person asked whether the tests of the review's fixes are valid. A test
+is valid when it fails without its fix, so that was measured, in temporary
+copies of the code and with nothing changed in the checkout.
+
+- **Each changed test against the code without its fix.** 23 tests were
+  new or changed. The 11 in files that load on the code as last committed
+  all fail there. For `tests/agent-helpers.test.ts`, which does not load on
+  the old code, the committed version of each fixed file was put back one
+  at a time: all 9 changed tests fail. The 3 of `tests/judge.test.ts` and
+  `tests/pin.test.ts` fail when their condition is taken out by hand.
+- **One condition taken out at a time.** 16 single conditions of the fixes
+  were removed, each alone. 12 were caught by a test. 4 were not: a judge's
+  verdict held to the row as it was judged, a verdict held to the judge
+  command set now, no further turn of a path once the goal's time is up
+  (caught once in five runs, by chance), and the guard that keeps the
+  person's own stop of the paths from being said twice.
+- **Built from that.** A test for each of the first three. The test of a
+  goal's end, which held four cases in 69 lines and did not say which one
+  broke, is five tests. The fifth runs the person's stop with a goal kept
+  and a survey at work, which is where the guard is needed, and holds it.
+  All 16 conditions are now caught, the one about the goal's time five
+  times in five runs, and each failure names its case.
+- **A fault the fifth test found.** Where the person stopped the research
+  paths and that ended the goal, the jobs of those paths ran on: the stop
+  had ended the paths before the end of the goal looked for what was at
+  work, so it found nothing and stopped no job. `Helpers.stop` now stops
+  them where a goal was kept, and says so in one line.
+- **A test that depended on timing.** Run alone, the test of a reached goal
+  failed: a path stopped in its first second had sometimes written a word
+  and sometimes not, and the test expected "It had written no report."
+  It takes either now. Run with the whole file it had always passed.
+
+Not shown by any of this: how the new tests behave on GitHub's machine,
+which has a fifth of the cores.
+
+### How long the tests take
+
+Until December 15 nothing measured it: Bun printed one total, and it was
+copied into this page by hand. Where the 12 minutes of a run on GitHub
+went was found by reading a log.
+
+`bun tools/test-times.ts` runs `bun test` as it is, with anything `bun test`
+takes after it, and then says:
+
+- the whole, the number of files and tests, and how many failed;
+- the time of each file, longest first, with its share of the whole
+  (`--all` for every file);
+- the ten tests that took longest;
+- how the run stands against the earlier runs of the same computer.
+
+It ends as `bun test` ended. A run never fails for its time.
+
+Each run is kept as a line of `.test-times/record.jsonl` in the checkout,
+which git ignores. A run is read only against runs of the same machine
+(system, processor, cores, and how far the waits were stretched), and only
+against runs in which no test failed. A run with `-t` or `--only` is not
+kept, since its files did not run whole.
+
+No fixed number says that a file got slower. A file is called slower where
+it lies above every earlier run of it by more than those runs differ among
+themselves, and the row says how many runs that is read from. With fewer
+than three earlier runs of a file the tool gives the figure of the last
+run and says the record is too short to tell. In its first runs the tool
+called a file of 12.03 seconds slower for 12.04: above every earlier run
+was not enough, and the rule above came from that.
+
+The first whole run kept, on a Mac with 15 cores, December 15:
+
+| File | Time | Share | Tests |
+|---|---:|---:|---:|
+| `tests/e2e.test.ts` | 3m 54s | 50% | 40 |
+| `tests/agent-helpers.test.ts` | 28.1s | 6% | 63 |
+| `tests/collab.test.ts` | 26.1s | 6% | 56 |
+| `tests/cli.test.ts` | 23.7s | 5% | 23 |
+| `tests/boot.test.ts` | 19.3s | 4% | 19 |
+| `tests/ui-components.test.tsx` | 14.1s | 3% | 146 |
+| `tests/workspace-e2e.test.ts` | 13.6s | 3% | 3 |
+| `tests/keep.test.ts` | 12.0s | 3% | 43 |
+| the other 84 files together | 1m 37s | 21% | 1,113 |
+
+The whole: 7 minutes 47 seconds for 1,506 tests in 92 files, none failed.
+The longest single test took 27.6 seconds ("cancel, failure with retry
+hint, and the inbox" in `tests/e2e.test.ts`).
+
+On GitHub the checks run the suite through the tool, and the same rows are
+written to the page of the run as tables, with one more line: how long the
+run waited for a machine before its job began. Read by hand from the 14
+runs of December 11 to 15: the suite took 9.4 to 12.8 minutes there,
+`tests/e2e.test.ts` was 391 seconds of the 706 of one run (55%), and 5 of
+the 14 runs waited 5 to 32 minutes for a machine. `tests/e2e.test.ts` holds
+152 fixed pauses that add up to 53 seconds and are doubled there.
+
+Not built: a run on GitHub read against the run before it. Not seen: the
+table and the wait on GitHub, since the workflow has not run with the tool.
+
+Held by `tests/test-times.test.ts`: the report read by file and by test,
+the rows, the kept line, the three cases of reading a run against earlier
+ones, the tables for GitHub, and the wait for a machine.
 
 ## Visual tests
 

@@ -798,6 +798,11 @@ and that had not ended." For any other end it begins "The goal has ended".
 - Where the person ended the goal (the stop key, `/goal clear`, "Stop
   keeping this agent working", or a pause they asked the agent for), nothing
   is sent to the lead, and the line says so.
+- Where the person stops the research paths themselves and a goal ends with
+  that, the paths are ended by the stop and the jobs they had started are
+  stopped after it, with a line of its own: "Rogue Scientist stopped the 2
+  jobs that the agents you stopped had started and that had not ended."
+  With no goal kept, the stop ends the paths and leaves their jobs.
 - Sub agents the lead asked for in the reply of the very turn in which the
   goal ended are not started, and the lead is told. What it asks for after
   that is started as ever.

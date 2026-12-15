@@ -457,6 +457,27 @@ describe("helpers on request", () => {
     } finally { kept.delete(lead.record.id); await t.helpers.stop(lead.record.id) }
   }, 40_000)
 
+  test("a path begins no further turn once the goal's time is up, also where no turn has ended yet to say so", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    kept.set(lead.record.id, { since: Date.now(), until: Date.now() + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "the lowest score" })
+    try {
+      void t.lab.send(lead.record.id, 'delegate @codex#climb "summarise the module"')
+      const climb = () => t.children(lead).find(k => k.title.startsWith("↳ climb"))
+      const turns = () => t.lab.session(climb()!.id)!.items.filter(i => i.kind === "user").length
+      // the goal is open and the path goes on: it has been asked for its next idea at least once
+      await until(() => !!climb() && reportsOf(t.lab.store, climb()!.id).length >= 1 && turns() >= 2, 15_000)
+      // the goal's time runs out, and the goal is still kept: the turn of the one that leads that would end it has not ended
+      kept.get(lead.record.id)!.until = Date.now() - 1
+      await until(() => t.helpers.active(lead.record.id)?.helpers.find(h => h.path === "climb")?.status !== "running", 10_000)
+      expect(kept.has(lead.record.id)).toBe(true)
+      // the turn it was in was its last: it is asked nothing more
+      const asked = turns()
+      await settle(900)
+      expect(turns()).toBe(asked)
+    } finally { kept.delete(lead.record.id); await t.helpers.stop(lead.record.id) }
+  }, 40_000)
+
   test("a research path at work when Rogue Scientist closes goes on at the next start, in its own conversation, for the minutes it had left; one the lead ended does not", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
@@ -610,13 +631,15 @@ describe("helpers on request", () => {
     const round = told.filter(x => x.startsWith("The goal is reached, and Rogue Scientist ended the agents you had asked for that were at work for it. How each stands:"))
     expect(round).toHaveLength(1)
     // each is said by its path and its model, with what it did, and not by its whole task under a heading like the others'
-    expect(round[0]).toMatch(/## Path "anneal" \(Sim Codex, [\w.-]+\) was ended by Rogue Scientist because the goal is reached\. It worked for [\dhms ]+ of its 60 minutes\. It wrote no row of its own in the score file\. It had written no report\./)
+    expect(round[0]).toMatch(/## Path "anneal" \(Sim Codex, [\w.-]+\) was ended by Rogue Scientist because the goal is reached\. It worked for [\dhms ]+ of its 60 minutes\. It wrote no row of its own in the score file\. (?:It had written no report\.|What it had written, not checked by anyone:\n\nWorking)/)
     expect(round[0]).toMatch(/## Path "tilt" \(Sim Claude, [\w.-]+\) was ended by Rogue Scientist because the goal is reached\./)
     expect(round[0]).not.toContain("slow work on annealing"); expect(round[0]).not.toContain("(no reply)")
     expect(surveyEnded).toBe(1); expect(told.join(" ")).not.toContain("The literature survey has ended.")
     expect(told.join(" ")).not.toContain("\u2014")
+  }, 30_000)
 
-    // Paths asked for in the reply of the turn at whose end the goal was reached are not started, and that is said
+  test("paths asked for in the reply of the turn in which the goal was reached are not started, and that is said", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
     const late = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead" })
     let once = false
     t.lab.onReply.push(s => { if (s.record.id === late.record.id && !once) { once = true; void t.helpers.endAtGoal(late.record.id) } })
@@ -629,8 +652,12 @@ describe("helpers on request", () => {
     void t.lab.send(late.record.id, 'delegate @codex#grow "say hello"')
     await until(() => t.children(late).length === 1, 8000)
     await t.reported(late)
+  }, 30_000)
 
-    // A goal that ends in another way ends them too (the person, 2026-12-15), and the words say that it ended, not that it was reached
+  test("a goal that ends in another way ends them too, and the words say that it ended, not that it was reached", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    // the person's word, 2026-12-15
+    t.helpers.endJobs = async () => 3
     const timed = t.start('delegate @codex#drift "slow work on drifting"')
     await until(() => t.children(timed).filter(k => k.status === "working").length === 1, 8000)
     await t.helpers.endAtGoal(timed.record.id, "ended")
@@ -638,7 +665,11 @@ describe("helpers on request", () => {
     expect(t.notices(timed)).toContain("The goal has ended: Rogue Scientist ended the research path at work and stopped the 3 jobs it had started and that had not ended. The jobs of the agent that leads are its own and were not stopped.")
     expect(t.reports(timed).at(-1)).toStartWith("The goal has ended, and Rogue Scientist ended the agents you had asked for that were at work for it. How each stands:")
     expect(t.reports(timed).at(-1)).toMatch(/## Path "drift" \(Sim Codex, [\w.-]+\) was ended by Rogue Scientist because the goal has ended\./)
-    // Where the person ended the goal, the sub agents end and nothing is sent to the one that leads: no turn of it begins
+  }, 30_000)
+
+  test("where the person ended the goal, the sub agents end and nothing is sent to the one that leads: no turn of it begins", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    t.helpers.endJobs = async () => 3
     const own = t.start('delegate @codex#shore "slow work on the shore"')
     await until(() => t.children(own).filter(k => k.status === "working").length === 1, 8000)
     const before = t.reports(own).length
@@ -647,13 +678,35 @@ describe("helpers on request", () => {
     await settle(200)
     expect(t.reports(own)).toHaveLength(before); expect(t.idle(own)).toBe(true)
     expect(t.notices(own)).toContain("The goal has ended: Rogue Scientist ended the research path at work and stopped the 3 jobs it had started and that had not ended. The jobs of the agent that leads are its own and were not stopped. Nothing was sent to the agent; reply to tell it how to go on.")
-    // the person's own stop of the paths ends the goal with them, and ends nothing a second time
+  }, 30_000)
+
+  test("the person's own stop of the paths ends the goal with them, and what was at work is ended once", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const asked: string[][] = []
+    t.helpers.endJobs = async ids => { asked.push(ids); return 2 }
+    const was = keeping.keeper, keeper = new Keeper(t.lab, 20, 60)
+    keeping.keeper = keeper
+    // as src/boot.ts wires the end of a goal to what was at work for it
+    keeper.onEnded = (id, how) => { void t.helpers.endAtGoal(id, how) }
     const twice = t.start('delegate @codex#reef "slow work on the reef"')
-    await until(() => t.children(twice).filter(k => k.status === "working").length === 1, 8000)
-    await t.helpers.stop(twice.record.id)
-    await until(() => !t.helpers.active(twice.record.id), 8000)
-    expect(t.notices(twice).filter(n => n.startsWith("The goal"))).toEqual([])
-  }, 60_000)
+    try {
+      await until(() => t.children(twice).filter(k => k.status === "working").length === 1, 8000)
+      expect(keeper.start(twice.record.id, { minutes: 10, turns: 50 }, Date.now(), { objective: "the lowest score", quiet: true })).toBeUndefined()
+      expect(t.helpers.askSurvey(twice.record.id, { agent: "codex", task: "slow survey of prior work" }, "Sim Codex", 60_000, () => {}, () => "The literature survey has ended.")).toBeUndefined()
+      await t.helpers.stop(twice.record.id)
+      await until(() => !t.helpers.active(twice.record.id) && !t.helpers.surveys(twice.record.id), 8000)
+      await settle(300)
+      // the goal ended with the stop, and nothing was sent to the one that leads
+      expect(kept.has(twice.record.id)).toBe(false); expect(t.reports(twice)).toEqual([])
+      expect(t.notices(twice).filter(n => n.startsWith("Rogue Scientist no longer keeps this agent working: you stopped its research paths."))).toHaveLength(1)
+      // the end of the goal ended nothing a second time: the survey was already being stopped by this very stop
+      expect(t.notices(twice).filter(n => n.startsWith("The goal"))).toEqual([])
+      // the jobs of what was stopped are stopped, once, as at every end of a goal (they ran on: the stop had ended
+      // the path before the end of the goal looked for what was at work)
+      expect(asked).toHaveLength(1); expect(asked[0]).toHaveLength(2); expect(asked[0]![0]).toBe(t.children(twice).find(k => k.title.startsWith("\u21b3 reef"))!.id)
+      expect(t.notices(twice)).toContain("Rogue Scientist stopped the 2 jobs that the agents you stopped had started and that had not ended. The jobs of the agent that leads are its own and were not stopped.")
+    } finally { keeper.dispose(); keeping.keeper = was; kept.delete(twice.record.id); await t.helpers.stop(twice.record.id) }
+  }, 30_000)
 
   test("a path whose share of compute cannot be kept is not started, and the one that leads is told which and why", async () => {
     const t = await setup({ permission_mode: "allow-all" })

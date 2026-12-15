@@ -46,6 +46,9 @@ __pycache__/
 # captures written by bun tools/shots.ts: looked at, not kept. The pictures the README shows are in docs/images/
 screenshots/
 
+# how long the tests took on this computer, one line a run (tools/test-times.ts)
+.test-times/
+
 # score files of experiments run in this checkout
 roguescientist-score.jsonl
 roguescientist-score-*.jsonl

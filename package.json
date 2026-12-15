@@ -28,6 +28,7 @@
     "start": "./bin/roguescientist",
     "check": "tsc --noEmit",
     "test": "bun test",
+    "test:times": "bun tools/test-times.ts",
     "shots": "bun tools/shots.ts",
     "gallery": "bun tools/gallery.tsx"
   },

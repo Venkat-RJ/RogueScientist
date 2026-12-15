@@ -262,4 +262,26 @@ describe("the judge", () => {
     expect(kept.has(c)).toBe(false); expect(notices(c).at(-1)).toContain("the goal is reached: the best score is 0.93, and at least 0.9 was asked for; the judge printed the same for row 2")
     expect(endedFor).toEqual(["a reached", "b ended", "c reached"])
   }, 60_000)
+  test("the judge's word holds for the row as it was judged and for the judge that is set now, and for nothing else", async () => {
+    const home = tempDir("roguescientist-judge-home-"), cwd = tempDir("roguescientist-judge-work-")
+    Object.assign(process.env, { ROGUESCIENTIST_HOME: home })
+    const target = { value: 0.9, way: "max" as const }, rows = [{ score: 0.7, goal: "max", model: "m.txt" }, { score: 0.95, model: "won.txt" }]
+    writeFileSync(join(cwd, "judge.ts"), JUDGE); writeFileSync(join(cwd, "won.txt"), "val: 0.95\n"); writeFileSync(join(cwd, "other.txt"), "val: 0.2\n")
+    writeFileSync(join(cwd, SCORE_FILE), jsonl(rows))
+    const command = `${process.execPath} judge.ts {model}`
+    setJudge(cwd, command)
+    expect(await runJudge(cwd)).toMatchObject({ n: 2, same: true })
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: true })
+    // the row is written again with the same number and another file behind it: what the judge said was not said of this row
+    writeFileSync(join(cwd, SCORE_FILE), jsonl([rows[0]!, { score: 0.95, model: "other.txt" }]))
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: false })
+    // the row as it was judged is confirmed still
+    writeFileSync(join(cwd, SCORE_FILE), jsonl(rows))
+    expect(targetMet(cwd, target)).toMatchObject({ n: 2, judge: true })
+    // another judge is set for the directory from another window (the file of judges, and not this window's own
+    // setting of it, which drops the verdict): the verdict kept here is the earlier judge's, and confirms nothing
+    writeFileSync(join(home, "judges.json"), JSON.stringify({ [cwd]: { command: `${command} --strict`, setAt: Date.now() } }))
+    expect(judgeFor(cwd)?.command).toBe(`${command} --strict`); expect(judged.get(cwd)).toMatchObject({ n: 2, same: true, command })
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: false })
+  }, 30_000)
 })

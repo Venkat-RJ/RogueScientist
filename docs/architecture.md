@@ -933,7 +933,8 @@ running. The lead's own jobs are not touched. The ends begin no turn each
 each one's last kept report. Where the person ended the goal the round is
 marked `quiet` and `finish` sends nothing. The person's stop of the paths
 (`Helpers.stop`) ends the goal itself, so `stopping` keeps `endAtGoal` from
-ending the same things twice. `endAtGoal` also notes how many messages the
+ending the same things twice, and `stop` stops the jobs of what it ended
+where a goal was kept (`endJobs`, after the paths are stopped). `endAtGoal` also notes how many messages the
 lead had been sent (`goalOver`), and `launch` starts no sub agent of the
 lead's own asking while that count stands, so paths asked for in the reply of
 the turn in which the goal ended do not start a second after it. The person

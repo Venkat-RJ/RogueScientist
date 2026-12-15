@@ -1392,7 +1392,16 @@ by GPT via Codex.
     job a sub agent started outside `roguescientist compute` (a process of
     its own shell) is not known as a job and is not stopped. A service at
     its usage limit that ends the lead's goal ends paths on other services
-    with it.
+    with it. Where the person stops the research paths and no goal is kept,
+    the paths end and the jobs they started run on: only the end of a goal
+    stops jobs, and whether the stop alone should is not decided.
+  - **The time of the tests on GitHub is shown and not compared.** Each
+    run of the checks says on its page how long every file and the longest
+    tests took, and how long it waited for a machine
+    (`tools/test-times.ts`). It is not read against the run before it,
+    because nothing is kept between runs there. On a computer at hand a run
+    is read against the earlier runs of that computer. Not seen yet: the
+    table on GitHub, and the wait as GitHub gives it.
   - **Not built**: the five things the review says are missing (which
     attempt came from which, a memory of research across runs, a measure of
     the harness itself, among them).
