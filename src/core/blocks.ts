@@ -1,5 +1,5 @@
 /**
- * Rogue Scientist UI: content an agent may hand over as data instead of prose. A block says what the content is (a table,
+ * Rogue Scientist: content an agent may hand over as data instead of prose. A block says what the content is (a table,
  * figures, a decision); Rogue Scientist decides how it is drawn. A block is data only: nothing in it runs, opens, approves
  * or sends anything, and text in it cannot carry terminal control codes.
  *
@@ -18,7 +18,8 @@
  * (src/board/feed.ts), so a board keeps moving while the agent is silent inside a long command. It is still data
  * only: a path that leaves the directory is refused here, before anything is read.
  */
-import { STATES, type Bar, type Metric, type Series, type State, type Tone, type TreeNode } from "./layout"
+import type { Item } from "./types"
+import { keptFor, keptLast } from "./kept"
 
 export type Block =
   | { type: "table"; title?: string; columns: string[]; rows: string[][] }
@@ -61,7 +62,7 @@ export interface Brief {
    * The goal the agent set for the work, from what the person asked: what is to be reached, for how long it is
    * worked at, and the score that reaches it when there is one. Rogue Scientist keeps the agent at it (src/board/keep.ts).
    */
-  goal?: { objective: string; minutes?: number; target?: number; /** The best result known of others: no goal, it ends nothing. */ known?: number; better?: "lower" | "higher" }
+  goal?: { objective: string; minutes?: number; /** A time of day the person named, "HH:MM" on a 24-hour clock. */ until?: string; target?: number; /** The best result known of others: no goal, it ends nothing. */ known?: number; better?: "lower" | "higher" }
 }
 
 /**
@@ -170,8 +171,10 @@ function briefGoal(v: unknown): NonNullable<Brief["goal"]> {
   if (!isObj(v)) throw new Bad("goal must be an object")
   const minutes = v.minutes === undefined ? undefined : amount(v.minutes, "goal: minutes")
   if (minutes !== undefined && !(minutes >= 1)) throw new Bad("goal: minutes must be 1 or more")
+  const until = v.until === undefined ? undefined : text(v.until, "goal: until", true, 5)
+  if (until !== undefined && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(until)) throw new Bad('goal: until must be a time of day on a 24-hour clock, such as "15:09"')
   return {
-    objective: text(v.objective, "goal: objective")!, ...(minutes === undefined ? {} : { minutes }),
+    objective: text(v.objective, "goal: objective")!, ...(minutes === undefined ? {} : { minutes }), ...(until === undefined ? {} : { until }),
     ...(v.target === undefined ? {} : { target: amount(v.target, "goal: target") }),
     ...(v.known === undefined ? {} : { known: amount(v.known, "goal: known") }),
     ...(v.better === undefined ? {} : { better: oneOf(v.better, ["lower", "higher"] as const, "goal: better") }),
@@ -572,7 +575,7 @@ export const LAB_HINT = [
   // The person's rule: Rogue Scientist is the tool and the lead is the AI (2026-12-07). Until then Rogue Scientist guessed a
   // goal from the person's sentence and told the agent at every turn's end what to do next. Now the agent sets the goal,
   // and Rogue Scientist does what a tool does: it keeps the time, holds the order below, and answers when it is asked.
-  `The goal is yours to set. When what the person asks is work toward a result that takes more than one turn (a score to reach, a competition, a search, a study), put it in the brief as "goal", from their words: the objective, "minutes" only when the person named a time (with none the goal has no time limit, and stays open until it is reached or the person ends it), "better" for which way the measure is better, and "target" only when the person named a score at which the work is to stop. A target is what ends the goal: the moment the score file holds it Rogue Scientist stops keeping you at the work, so a score you already have, or expect from your first attempt, is no target. A score that someone else has reached is no target either, and it is not the goal: the person wants the work driven by curiosity about the problem and by its measure, and a number on a leaderboard says where others stopped, not where the problem ends. Write the objective in words, what is looked for and which way is better, with no such number in it. Where a best result of others is known, give it as "known": it ends nothing, Rogue Scientist tells it to no path, and uses it only to tell a gain worth the name from one that is not. It is a fact, and is also said in "baseline". The number goes in the goal as that field of its own, beside "better" (for example "better":"lower","known":22.0351), also when the person set the goal themselves: said in "baseline" alone it is words Rogue Scientist does not read, and Rogue Scientist then measures a gain by what the work gained so far, which calls a crawl progress. Leave "known" out only where no result of others exists. Without a target the goal stays open, which is what "solve this" or "get the best score you can" asks for. Rogue Scientist then keeps you at the goal: each time a turn of yours ends while it is open, your next turn begins with one line from Rogue Scientist and nothing more, until the target is in the score file, a time the person named is up, or the person ends it. Nobody answers a question while a goal is open, so do not ask one and wait. The command roguescientist goal says how the goal stands whenever you want to know: the time left, the best score, the attempts, which connected machine runs nothing, and how each sub agent stands (one can fail at its start, and the report comes only when all have ended). Three last lines end a goal, each as the last line of a reply: "Need from you:" and what only the person can give; "Paused by you:" and what they asked, when the person has told you to stop; "Cannot be reached:" and the reason, when you are sure of it. A goal in a later brief is not read again while one is open: the person changes it with /goal.`,
+  `The goal is yours to set. When what the person asks is work toward a result that takes more than one turn (a score to reach, a competition, a search, a study), put it in the brief as "goal", from their words: the objective, "minutes" only when the person named a length of time, which Rogue Scientist counts from when they wrote it, or "until" as "HH:MM" on a 24-hour clock when they named a time of day (with neither the goal has no time limit, and stays open until it is reached or ended), "better" for which way the measure is better, and "target" only when the person named a score at which the work is to stop. A target is what ends the goal: the moment the score file holds it Rogue Scientist stops keeping you at the work, so a score you already have, or expect from your first attempt, is no target. A score that someone else has reached is no target either, and it is not the goal: the person wants the work driven by curiosity about the problem and by its measure, and a number on a leaderboard says where others stopped, not where the problem ends. Write the objective in words, what is looked for and which way is better, with no such number in it. Where a best result of others is known, give it as "known": it ends nothing, Rogue Scientist tells it to no path, and uses it only to tell a gain worth the name from one that is not. It is a fact, and is also said in "baseline". The number goes in the goal as that field of its own, beside "better" (for example "better":"lower","known":22.0351), also when the person set the goal themselves: said in "baseline" alone it is words Rogue Scientist does not read, and Rogue Scientist then measures a gain by what the work gained so far, which calls a crawl progress. Leave "known" out only where no result of others exists. Without a target the goal stays open, which is what "solve this" or "get the best score you can" asks for. Rogue Scientist then keeps you at the goal: each time a turn of yours ends while it is open, your next turn begins with one line from Rogue Scientist and nothing more, until the target is in the score file, a time the person named is up, one of the last lines below ends it, or the person ends it. Nobody answers a question while a goal is open, so do not ask one and wait. The command roguescientist goal says how the goal stands whenever you want to know: the time left, the best score, the attempts, which connected machine runs nothing, and how each sub agent stands (one can fail at its start, and the report comes only when all have ended). Four last lines end a goal, each as the last line of a reply: "Need from you:" and what only the person can give; "Paused by you:" and what they asked, when the person has told you to stop; "Cannot be reached:" and the reason, when you are sure of it; "Finished:" and the reason, where no target was named and more work would not change the result by more than its measure can tell. Rogue Scientist takes neither of the last two on one model's word: another model looks at the record first and you are told what it says, and the line said again after that ends the goal. A goal in a later brief is not read again while one is open: the person changes it with /goal.`,
   'Work toward a score goes in this order, and Rogue Scientist holds it: first the brief with its goal, handed over before anything is measured (its "baseline" is filled in by a later brief); then a baseline, measured by the program that judges the work and written to the score file, and with it the noise of that measure ("noise" in the row); then a look at what compute is available right now (roguescientist compute resources); and only then sub agents, each path with the share of that compute you allot to it. A request for sub agents on research paths that comes before these is not started, and Rogue Scientist says which of them is missing.',
   // The brief of a run, 13 hours in: title "Find a construction th…" (cut by the card), problem "Get the local score
   // below 22.03 with all 1,000 puzzles accepted and no fallback" (the goal said again), measured "pending" (left out
@@ -594,9 +597,101 @@ export const LAB_HINT = [
 export const SWITCHED_TO_LAB = `Rogue Scientist: the person has put this conversation in Laboratory mode. What follows holds from now on.\n\n${BLOCKS_HINT}\n\n${LAB_HINT}`
 export const SWITCHED_TO_GENERAL = "Rogue Scientist: the person has put this conversation back in General mode. A brief and a board are no longer expected: go on as an ordinary conversation."
 
-
 /** The limits of a block in one sentence: told to the agent at the start, and again when a block of its went over one. */
 export function blockLimitsText(): string {
   const L = BLOCK_LIMITS
   return `The limits of a block: a table of ${L.columns} columns and ${L.rows} rows, a list of ${L.items} items, a plot of ${L.series} lines of ${L.values} values each, a trend of ${L.trend} values, a board of ${L.panels} panels, a text of ${L.text} characters, and ${L.source} characters for the whole block.`
+}
+
+// ── tones ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The tones a block may name; the theme gives each its colour. */
+export type Tone = "text" | "muted" | "faint" | "accent" | "agent" | "good" | "warn" | "error"
+
+// ── states ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** How a piece of work stands. One vocabulary for agents, tasks, tools and steps. */
+export type State = "running" | "done" | "waiting" | "blocked" | "failed" | "stopped" | "queued" | "idle"
+/** Each state has its own shape, so it is told apart without colour. */
+export const STATE: Record<State, { glyph: string; tone: Tone; word: string }> = {
+  running: { glyph: "◐", tone: "agent", word: "working" },
+  done: { glyph: "✓", tone: "good", word: "finished" },
+  waiting: { glyph: "●", tone: "warn", word: "waiting for you" },
+  blocked: { glyph: "!", tone: "warn", word: "blocked" },
+  failed: { glyph: "✗", tone: "error", word: "failed" },
+  stopped: { glyph: "■", tone: "warn", word: "stopped" },
+  queued: { glyph: "○", tone: "faint", word: "not started" },
+  idle: { glyph: "·", tone: "faint", word: "idle" },
+}
+export const STATES = Object.keys(STATE) as State[]
+
+// ── trees ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A node of a tree of agents, tasks or steps. Every field is what is known; nothing is filled in. */
+export interface TreeNode {
+  key: string
+  state?: State
+  /** Who or what: an agent, a task. */
+  name: string
+  /** A qualifier of the name: a model, a role. Gives way first when the row is narrow. */
+  detail?: string
+  /** What it is doing or was asked to do. */
+  note?: string
+  /** A figure at the right end: a time, a count. */
+  right?: string
+  children?: TreeNode[]
+}
+
+// ── figures ─────────────────────────────────────────────────────────────────────────────────────────────────────
+export interface Metric { value: string; label: string; tone?: Tone; /** How the figure has moved: drawn small under it. */ trend?: number[] }
+export interface Bar { label: string; value: number }
+export interface Series { name: string; values: number[] }
+
+// ── the brief and the board of a conversation ───────────────────────────────────────────────────────────────────
+
+/**
+ * The last brief and the last board an answer hands over, read once for the answer as it stands (keptFor): the
+ * Board looks for them each time the conversation changes, which is at every part of a reply that arrives, and an
+ * answer that has arrived is the same one from then on. So is what was read from it: the same brief and the same
+ * board, by identity, for as long as the answer stands.
+ */
+const handedOver = keptFor((answer: Extract<Item, { kind: "assistant" }>): { brief?: Brief; board?: Board } => {
+  const has = (word: string) => answer.text.includes(word)
+  if (!has("```roguescientist") || (!has('"brief"') && !has('"board"'))) return {}
+  let brief: Brief | undefined, board: Board | undefined
+  for (const p of splitBlocks(answer.text)) { if (p.kind !== "block") continue; if (p.block.type === "brief") brief = p.block; else if (p.block.type === "board") board = p.block }
+  return { ...(brief ? { brief } : {}), ...(board ? { board } : {}) }
+})
+type Answer = Extract<Item, { kind: "assistant" }>
+const briefOf = keptFor((answer: Answer) => { const brief = handedOver(answer).brief; return brief ? { itemId: answer.id, ts: answer.ts, brief } : undefined })
+const boardOf = keptFor((answer: Answer) => { const board = handedOver(answer).board; return board ? { itemId: answer.id, board } : undefined })
+const lastBrief = keptLast((it: Item) => (it.kind === "assistant" && !it.streaming ? briefOf(it) : undefined))
+const lastBoard = keptLast((it: Item) => (it.kind === "assistant" && !it.streaming ? boardOf(it) : undefined))
+/** The brief of a conversation: the last one its agent handed over in a reply that has finished arriving. */
+export function latestBrief(items: readonly Item[], from = 0): { itemId: string; ts: number; brief: Brief } | undefined {
+  // of a whole conversation the last one is kept up to the entry that changed last (keptLast): one handed over long
+  // ago was looked for through every reply since, at each drawing. For reading only.
+  if (from === 0) return lastBrief(items)
+  for (let i = items.length - 1; i >= from; i--) {
+    const it = items[i]!
+    if (it.kind !== "assistant" || it.streaming) continue
+    const brief = handedOver(it).brief
+    if (brief) return { itemId: it.id, ts: it.ts, brief }
+  }
+  return undefined
+}
+/**
+ * The board of a conversation: the last one an agent handed over in a reply that has finished arriving. A later
+ * board replaces an earlier one, so this is the one that counts. `from` limits the look to the entries from that
+ * index on.
+ */
+export function latestBoard(items: readonly Item[], from = 0): { itemId: string; board: Board } | undefined {
+  if (from === 0) return lastBoard(items)
+  for (let i = items.length - 1; i >= from; i--) {
+    const it = items[i]!
+    if (it.kind !== "assistant" || it.streaming) continue
+    const board = handedOver(it).board
+    if (board) return { itemId: it.id, board }
+  }
+  return undefined
 }

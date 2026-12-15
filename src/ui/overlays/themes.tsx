@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { plain, useApp, useKeys, useTheme } from "../context"
-import { THEMES } from "../theme"
+import { THEMES } from "../../config/theme"
 import { clamp, listKeys, pad, windowStart } from "../primitives"
 import { fit, Frame, Row, type OverlayProps } from "./frame"
 

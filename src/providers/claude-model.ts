@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { effortFor, type Effort, type Provider } from "../core/types"
 import { detectLocalLogin, localClientPath } from "../discovery/local-login"
-import { claudeEnv } from "./claude-env"
+import { claudeEnv } from "../discovery/claude-env"
 import { ModelSession, type CompletionRequest } from "./openai"
 import { encodeMore, markOf } from "./codex-thread"
 
@@ -222,6 +222,9 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       if (thoughts) emit({ type: "reasoning", id: id + "-r", text: thoughts })
       else if (thought || tokens) emit({ type: "reasoning", id: id + "-r", text: `Reasoned${tokens ? ` for ${tokens.toLocaleString("en-US")} tokens` : ""} at ${effort ?? "its own"} effort\nThis model did not give the text of its reasoning${tokens ? ", only how much of it there was" : ""}.` })
       let reply
+      // Plain text is display-only. A structured action must pass the same decoder
+      // and tool allowlist as before. Never extract an action embedded in prose.
+      const inWords = (text: string) => plainWords(text) ? { text, calls: [] } : decodeReply(text, tools, "Claude")
       if (asked) {
         // every call of the message, in its order: the reply tool's own entries, and a tool of Rogue Scientist's called by its name
         const calls: unknown[] = []
@@ -236,14 +239,15 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
         // What came instead is said with it. Only a list in "calls" and text in "answer" are taken from what was
         // handed over, so anything else came to "neither a request for a tool nor an answer": five times in a live
         // run, with nothing in the log to tell what those replies had held (2026-12-15).
-        if (!calls.length && !(answer || said)) throw new InvalidReplyFormat(`Claude returned neither a request for a tool nor an answer.${began(JSON.stringify(asked.map(part => ({ [part.name ?? "?"]: part.input }))))}`)
-        reply = decodeStructured({ calls, answer: answer || said }, tools, "Claude")
-      } else {
-        const answer = overrun ? spoke : typeof result.result === "string" ? result.result.trim() : ""
-        // Plain text is display-only. A structured action must pass the same decoder
-        // and tool allowlist as before. Never extract an action embedded in prose.
-        reply = plainWords(answer) ? { text: answer, calls: [] } : decodeReply(answer, tools, "Claude")
-      }
+        const empty = !calls.length && !(answer || said)
+        if (empty && !spoke) throw new InvalidReplyFormat(`Claude returned neither a request for a tool nor an answer.${began(JSON.stringify(asked.map(part => ({ [part.name ?? "?"]: part.input }))))}`)
+        // Words, and then a form with nothing in it. Each part of a reply comes as a message of its own, so the
+        // words stood before the call and not beside it, where alone they were looked for: 3 of the 25 replies of a
+        // run's lead were thrown away so and asked for again, each a whole call to the model (a live run,
+        // 2026-12-15). Its words are the reply, read as where it made no call at all. The log says how much it wrote.
+        if (empty) emit({ type: "raw", direction: "in", data: `Claude wrote its reply in words, ${spoke.length.toLocaleString("en-US")} characters, and handed over a form with nothing in it. The words are the reply.${began(spoke)}` })
+        reply = empty ? inWords(spoke) : decodeStructured({ calls, answer: answer || said }, tools, "Claude")
+      } else reply = inWords(overrun ? spoke : typeof result.result === "string" ? result.result.trim() : "")
       if (reply.text) emit({ type: "text", id, text: reply.text })
       return reply
     } finally {

@@ -128,6 +128,32 @@ test("a path says the idea it takes up and is shown what the others are on, so t
   try { expect(after.get<{ why?: string } | null>(pathEndedKey("two"), null)).toMatchObject({ why: "does not pay" }) } finally { after.close() }
 }, 60_000)
 
+// The person, 2026-12-15: the literature survey is the judgement of the one that leads, which is told it is there
+test("the one that leads asks for a literature survey with what to look for; alone, the command says how it stands", async () => {
+  const { surveyWantedKey } = await import("../src/prior/survey")
+  const store = new Store(join(home, "roguescientist.db"))
+  try {
+    store.saveSession(session("lead", { space: "laboratory", status: "idle" }))
+    store.saveSession(session("one", { parentId: "lead", title: "↳ strips · explore" }))
+    setShare(store, "one", { lead: "lead", path: "strips", machines: [{ id: "local" }], at: Date.now() })
+  } finally { store.close() }
+  expect((await roguescientist("lead", "survey")).out).toContain('No literature survey has been made in this project. To ask for one: roguescientist survey "what to look for".')
+  // a path does not ask for it: the one that leads does
+  const path = await roguescientist("one", "survey", "the bounds")
+  expect(path.exit).toBe(1); expect(path.err).toContain("Only the conversation that leads work in the Laboratory asks for a literature survey.")
+  const asked = await roguescientist("lead", "survey", "packings proved optimal,", "and the bounds")
+  expect(asked.exit).toBe(0)
+  expect(asked.out).toContain("Asked. Rogue Scientist starts the literature survey as your turn goes on, on your agent and model: it searches the web for what is published on this, reads the works and notes each in the project's record, 60 minutes at most. Nothing waits for it, and its report reaches you when it ends.")
+  const after = new Store(join(home, "roguescientist.db"))
+  try { expect(after.get<{ focus: string } | null>(surveyWantedKey("lead"), null)).toMatchObject({ focus: "packings proved optimal, and the bounds" }) } finally { after.close() }
+  // one at work is said, and a second ask is refused while it is
+  mkdirSync(join(project, ".roguescientist-research/prior-work"), { recursive: true })
+  writeFileSync(join(project, ".roguescientist-research/prior-work/record.jsonl"), JSON.stringify({ kind: "survey", at: Date.now(), by: "s", lead: "lead", state: "started", ends: Date.now() + 3_600_000 }) + "\n")
+  expect((await roguescientist("lead", "survey")).out).toMatch(/^A literature survey is at work since \d\d:\d\d, until \d\d:\d\d at the latest: its report reaches the agent that leads when it ends\./)
+  const again = await roguescientist("lead", "survey", "more")
+  expect(again.exit).toBe(1); expect(again.err).toContain("A literature survey is at work since")
+}, 30_000)
+
 test("how the paths use what they were given is said in numbers: what runs nothing, what was used, what is given to none", () => {
   const store = new Store(join(home, "roguescientist.db")), now = Date.now(), min = 60_000
   try {

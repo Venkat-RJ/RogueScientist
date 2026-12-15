@@ -15,7 +15,7 @@ import { basename, join, sep } from "node:path"
 import type { Lab } from "../core/lab"
 import { uid, type Item } from "../core/types"
 import type { AgentRoleConfig, LimitsConfig, StepConfig, WorkflowConfig } from "../config/schema"
-import { capture, childEnv } from "../providers/emitter"
+import { capture, childEnv } from "../core/process"
 import { StoreError } from "../store/db"
 import { tildify, worktreeDir } from "../store/paths"
 

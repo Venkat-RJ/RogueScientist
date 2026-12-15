@@ -6,8 +6,10 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { localClientPath, localClientSearchPath } from "../discovery/local-login"
 import type { AgentEvent, AgentSession, Availability, ModelInfo, OpenOptions, PermissionOption, Provider, ToolKind } from "../core/types"
-import { antigravityLimit } from "./limits"
-import { asText, CLIENT_INFO, Emitter, endChild, list, num, obj, readLines, reportUnread, requireCwd, str } from "./emitter"
+import { antigravityLimit } from "../core/limits"
+import { CLIENT_INFO, Emitter, reportUnread } from "./emitter"
+import { asText, list, num, obj, str } from "../core/json"
+import { endChild, ownFirst, readLines, requireCwd } from "../core/process"
 
 type Json = Record<string, any>
 const KIND: Record<string, ToolKind> = { read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", execute: "exec", think: "think", fetch: "fetch", other: "other", switch_mode: "other" }
@@ -317,7 +319,8 @@ class AntigravitySession implements AgentSession {
 const run = promisify(execFile)
 
 function googleEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { HOME: homedir(), PATH: localClientSearchPath() }
+  // "roguescientist" on its path is this one, the copy of the code agents' commands run (core/pin.ts)
+  const env: NodeJS.ProcessEnv = { HOME: homedir(), PATH: ownFirst(localClientSearchPath()) }
   for (const key of ["USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
     if (process.env[key]) env[key] = process.env[key]
   }

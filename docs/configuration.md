@@ -82,6 +82,7 @@ Every key of the file, in four groups.
 | `startup` | `new` | `new` opens a fresh conversation on launch; earlier ones are in Recent and the session browser, and "Restore previous layout" in commands brings back last time's tabs and panes. `restore` reopens them automatically |
 | `default_mode` | `general` | `general` or `laboratory`: the mode of the first tab and of new tabs. Any tab can be switched with `Ctrl+G o` |
 | `keep_awake` | `true` | While an agent or a job is at work, keep the computer from going to sleep (macOS) |
+| `sandbox` | `true` | On macOS, agents' commands, searches and jobs on this computer write only in their project, Rogue Scientist's home, the temporary folders and the caches (`~/.cache`, `~/Library/Caches`, `~/.bun/install/cache`, `~/.npm`). What they read and the network are open. A write elsewhere fails with "Operation not permitted", and the command's result says where writes are allowed. `false` lets them write wherever you can. The row "Agents' commands" in Settings, and `roguescientist status`, say how it stands |
 
 ### Agents and models
 
@@ -170,8 +171,8 @@ not asked.
 
 #### `think_models`
 
-The models an agent is asked on when it only thinks: at a plateau, before
-the first path, and by `roguescientist think AGENT` with no `--model`.
+The models an agent is asked on when it only thinks: at a plateau, and by
+`roguescientist think AGENT` with no `--model`.
 
 ```yaml
 think_models: {"groq": ["openai/gpt-oss-120b"]}
@@ -577,7 +578,7 @@ intends.
 |---|---|
 | `ROGUESCIENTIST_SEARCH` | Which services carry an agent's search of the web: a comma-separated list of their ids (`claude-cli`), `off` for no search, or `sim` for a simulated search that asks nothing of the web |
 | `ROGUESCIENTIST_SEARCH_MODEL` | The model that wraps a search carried by the Claude subscription (default: its lightest, `haiku`) |
-| `ROGUESCIENTIST_SURVEY` | `off` starts no literature survey before the first research paths |
+| `ROGUESCIENTIST_SURVEY` | `off` starts no literature survey, also when the lead asks for one |
 | `ROGUESCIENTIST_SURVEY_MODEL` | The model of the lead's agent that writes the literature survey (default: the lead's own model) |
 | `ROGUESCIENTIST_FRESH_MODEL` | Where it is set, names the model of the long question an agent is asked when it only thinks, in place of its usual model. See [Agents in research](#agents-in-research) |
 | `ROGUESCIENTIST_LOCAL_CPU_ONLY=1` | Restrict Rogue Scientist Compute to this computer: no job is sent to Kaggle, Colab or Hugging Face |

@@ -1,7 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync, readFileSync } from "node:fs"
 import type { ComputeArtifact } from "../compute/types"
 import { splitDelimited } from "./feed"
-import type { Square } from "../ui/kit/board"
+import type { Square } from "./squares"
 
 const columns = ["n", "square_id", "x", "y", "angle"]
 const maxBytes = 64 * 1024 * 1024

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { openSignInUrl } from "../ui/terminal-links"
+import { openSignInUrl } from "../core/process"
 
 const credential = { service: "RogueScientist.OpenRouter", name: "api-key" }
 

@@ -113,8 +113,8 @@ Three things are cards.
 | Card | One row for each | What a row says | The title says |
 | --- | --- | --- | --- |
 | The research paths an agent asked for | Path | Its model's icon, how far into its hour it is as a bar, and how it stands | How many are at work, or "not started" |
-| The views from outside that Rogue Scientist asks other models for before the first paths | Model | "thinking", "answered in 45s" or "failed" | How many are back |
-| A skill in use, the literature survey | | Whose model follows it, how many searches, pages and sources so far, and what it reads now | How it stands |
+| The views from outside that Rogue Scientist asked other models for before the first paths, in a run of before 2026-12-15 | Model | "thinking", "answered in 45s" or "failed" | How many are back |
+| A skill in use, the literature survey the agent asked for | | Whose model follows it, how many searches, pages and sources so far, and what it reads now | How it stands |
 
 While research paths are at work the line above the place to write says
 how many, with a bar for the one that has gone longest.
@@ -308,7 +308,7 @@ prints the same grouping.
 
 **Prior work** shows the literature survey of the run:
 
-- how the survey before the first research paths stands;
+- how the survey the lead asked for stands;
 - what is established;
 - the lines of work with the works of each;
 - what is open;

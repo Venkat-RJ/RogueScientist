@@ -19,7 +19,9 @@ if (calledFrom) {
   process.env.PWD = process.cwd() // agents inherit the environment, and the launcher's own step left Rogue Scientist's directory in it
 }
 
-const { runCli, findSession, logError, report, start, Stop } = await import("./cli")
+const { runCli } = await import("./cli")
+const { logError, report, start, Stop } = await import("./commands/errors")
+const { findSession } = await import("./commands/status")
 const args = process.argv.slice(2)
 const next = await runCli(args)
 if (typeof next === "number") {
@@ -47,7 +49,12 @@ if (calledFrom) {
 const { createCliRenderer } = await import("@opentui/core")
 const { createRoot, extend } = await import("@opentui/react")
 const { App } = await import("./ui/app")
-const { themeByName } = await import("./ui/theme")
+const { themeByName } = await import("./config/theme")
+
+// Agents' commands run a copy of this code made now, so that a change to the checkout does not reach them while
+// they work (core/pin.ts). Where no copy can be made they run the checkout, as before.
+try { const [{ pinCode }, { useBin }] = await Promise.all([import("./core/pin"), import("./core/process")]); useBin(pinCode()) }
+catch (err) { logError("pin", err) }
 
 let core: ReturnType<typeof start>
 try {

@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test"
-import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, type Named } from "../src/board/directions"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, standingMissing, type Named } from "../src/board/directions"
 import { landedSaid, lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
-import { parseDelegates } from "../src/collab/helpers"
-import { freshTask, startTask } from "../src/board/second"
+import { parseDelegates } from "../src/core/handoff"
+import { freshTask } from "../src/collab/second"
 
 const ANSWER = `Everything above treats the layout as a design. Nobody has let it settle.
 
@@ -47,7 +47,6 @@ describe("what an answer names", () => {
   })
   test("every question to a mind from outside asks for the form", () => {
     const lead = { record: { id: "lead" }, history: [], items: [{ kind: "user", text: "pack squares" }] } as never
-    expect(startTask(lead)).toContain(DIRECTION_FORM)
     const lab = { store: { sessions: () => [], get: () => null, events: () => [], lastItems: () => [] } } as never
     expect(freshTask(lab, lead, "The best has hardly moved.")).toContain(DIRECTION_FORM)
     expect(freshTask(lab, lead, "The best has hardly moved.", true)).toContain(DIRECTION_FORM)
@@ -179,14 +178,12 @@ describe("a line of work against itself", () => {
 })
 
 // ── read from a record, and the command ──────────────────────────────────────────────────────────
-import { afterEach, beforeEach } from "bun:test"
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Store } from "../src/store/db"
 import { setShare } from "../src/compute/share"
 import { addOwn, directionsFor, directionsSaid, heldForDirections, namedFor, setAside, standing } from "../src/collab/directions"
-import { standingMissing } from "../src/board/directions"
 import { kept, type Kept } from "../src/board/keep"
 
 describe("the rows of a conversation, from its record", () => {

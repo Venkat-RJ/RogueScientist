@@ -16,9 +16,9 @@ import type { ComputeJob } from "../compute/types"
 import type { Limits } from "../core/types"
 import { coresOf } from "../compute/now"
 import { shareJob, sharesNow, sharesNowLines, shareWritten, type ShareUse } from "../compute/share"
-import { limitWords, stillReached } from "../providers/limits"
+import { limitWords, stillReached } from "../core/limits"
 import { pathsNow } from "./reports"
-import { OWN_START } from "../ui/kit/derive"
+import { OWN_START } from "../core/name"
 
 type Offered = Array<{ id: string; name: string; models?: string[]; router?: boolean }>
 

@@ -1,8 +1,8 @@
 /**
  * The conversation's own design, as plain functions: the first sentence of a reply as its headline, a new best
  * with how far it moved and the last few bests as a small chart, a bar for how far into its time a research path
- * is, the day between two entries, and what the two things Rogue Scientist starts before the first paths (the
- * views from outside and the literature survey) show as cards.
+ * is, the day between two entries, and what the literature survey the agent asked for and the views from outside
+ * show as cards.
  *
  * A card is drawn from what is stored: the conversations Rogue Scientist started and the project's record of prior
  * work. Nothing is asked for.
@@ -70,9 +70,16 @@ export const dayOf = (ts: number) => {
 const daysSaid = new Map<number, string>()
 export const sameDay = (a: number, b: number) => { const x = new Date(a), y = new Date(b); return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate() }
 
-/** The note Rogue Scientist leaves when it asks other models for a view before the first paths, and when it starts the survey. */
+/**
+ * The note Rogue Scientist left when it asked other models for a view before the first paths. It did so of itself
+ * until 2026-12-15, when that became the judgement of the one that leads (roguescientist think): a run of before
+ * still holds the note, and shows the views as a card.
+ */
 export const isViewsNote = (text: string) => /^Before the first research paths, Rogue Scientist asked /.test(text)
-export const isSurveyNote = (text: string) => /^Before the first research paths, Rogue Scientist started a literature survey/.test(text)
+/** The note Rogue Scientist leaves when it starts the literature survey the agent asked for, and the one it left when it started a survey of itself, until 2026-12-15. */
+export const isSurveyNote = (text: string) => /^(Rogue Scientist started the literature survey the agent asked for|Before the first research paths, Rogue Scientist started a literature survey)/.test(text)
+/** The agent and model the note says carry the survey. */
+export const surveyNoteWho = (text: string) => /literature survey (?:the agent asked for, )?with (.+?): it searches/.exec(text)?.[1]
 /** Whether a conversation holds such a note, asked of the entries from the one that changed last on (keptSome). */
 export const hasViewsNote: (items: readonly Item[]) => boolean = keptSome((i: Item) => i.kind === "notice" && isViewsNote(i.text))
 export const hasSurveyNote: (items: readonly Item[]) => boolean = keptSome((i: Item) => i.kind === "notice" && isSurveyNote(i.text))

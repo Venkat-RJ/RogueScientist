@@ -6,7 +6,9 @@ import { boot } from "../src/boot"
 import { JUDGE_OPENING, bestRow, disprovedIn, judgeArgv, judgeFor, judgeText, judged, judgedLine, numberIn, readJudges, readScoreFile, runJudge, scoreLines, sameScore, setJudge, splitCommand } from "../src/board/judge"
 import { FEED_LIMITS, Feed } from "../src/board/feed"
 import { rowHash } from "../src/board/row-identity"
-import { SCORE_FILE, scoreCount, scorePanel } from "../src/ui/kit/board"
+import { scorePanel } from "../src/ui/kit/board"
+import { SCORE_FILE } from "../src/core/name"
+import { scoreCount } from "../src/board/score"
 import { tempDir, until } from "./helpers"
 
 const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK"]

@@ -7,7 +7,8 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import type { ToolKind } from "../core/types"
-import { toolEnv } from "./emitter"
+import { toolEnv } from "../core/process"
+import { fenceSaid, sandboxed } from "../core/sandbox"
 import { askNote, askPage, askSearch, PAGE_AT_ONCE } from "../prior/asked"
 
 export interface ToolSpec {
@@ -115,7 +116,7 @@ export const TOOLS: ToolSpec[] = [
       const dir = inside(cwd, a.path || ".")
       const rg = Bun.which("rg")
       const cmd = rg ? [rg, "-n", "--no-heading", "--max-count", "50", "--max-columns", "300", "-e", String(a.pattern), "."] : ["grep", "-rnE", "--exclude-dir=.git", "--exclude-dir=node_modules", "-e", String(a.pattern), "."]
-      const p = Bun.spawn(cmd, { cwd: dir, stdout: "pipe", stderr: "pipe", env: toolEnv(), signal })
+      const p = Bun.spawn(sandboxed(cmd, [cwd]), { cwd: dir, stdout: "pipe", stderr: "pipe", env: toolEnv(), signal })
       const out = await new Response(p.stdout).text()
       await p.exited
       return { ok: true, output: cap(out.split("\n").slice(0, 200).join("\n")) || "No matches" }
@@ -196,7 +197,8 @@ export const TOOLS: ToolSpec[] = [
     async run(a, cwd, signal, sessionId) {
       const env = toolEnv()
       if (sessionId) env.ROGUESCIENTIST_SESSION_ID = sessionId
-      const p = Bun.spawn(["/bin/sh", "-c", String(a.command)], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env, signal })
+      // inside the fence of core/sandbox.ts: writes in the project, Rogue Scientist's home, the temporary folders and the caches
+      const p = Bun.spawn(sandboxed(["/bin/sh", "-c", String(a.command)], [cwd]), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env, signal })
       const timer = setTimeout(() => p.kill(), 120_000)
       // A command can leave a background child holding the pipes open (`server &`). Read until the shell
       // itself exits, allow a moment for the last output, then stop: the tool must always return.
@@ -212,7 +214,8 @@ export const TOOLS: ToolSpec[] = [
       void so.stop(); void se.stop()
       const out = so.text(), err = se.text()
       clearTimeout(timer)
-      return { ok: code === 0, exitCode: code, output: cap([out, err].filter(Boolean).join(out && err ? "\n" : "")) || "(no output)" }
+      const fence = code === 0 ? undefined : fenceSaid(err || out, cwd)
+      return { ok: code === 0, exitCode: code, output: cap([out, err, fence].filter(Boolean).join("\n")) || "(no output)" }
     },
   },
 ]

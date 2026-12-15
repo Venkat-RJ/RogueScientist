@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { homedir } from "node:os"
 import { delimiter, isAbsolute } from "node:path"
 import { promisify } from "node:util"
-import { childEnv } from "../providers/emitter"
+import { childEnv } from "../core/process"
 
 const run = promisify(execFile)
 

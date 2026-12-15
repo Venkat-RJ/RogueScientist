@@ -3,16 +3,21 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { appendFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { boot } from "../src/boot"
-import { parseGoal, reached, targetText, goalArg, broughtIn } from "../src/board/keep"
+import { KEEP_OPENING, KEEP_TOGETHER, Keeper, accountOf, goalCommand, broughtIn, cutBy, goalStands, keepText, kept, keptLine, restartNote, type Kept } from "../src/board/keep"
+import { clockAt } from "../src/core/format"
+import { bestScore, deadlineOf, goalArg, goalOfBrief, goalOver, madeHere, parseGoal, parseKeep, reached, scoreRows, targetText, untilOf } from "../src/board/goal"
+import { atWord, gainSaid, standStep, stoodAgain, stoodSaid, type StoodTold } from "../src/board/stood"
+import { KEEP_IDLE, KEEP_LIMITS, KEEP_STALL, NO_END, STOOD_LEAST, paceOf, realGain } from "../src/board/plateau"
 import { chooseMachine } from "../src/compute/choose"
-import { agentMark } from "../src/ui/kit/marks"
+import { agentMark } from "../src/core/marks"
 import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince } from "../src/compute/now"
-import { atWord, cutBy, KEEP_IDLE, KEEP_LIMITS, KEEP_OPENING, KEEP_STALL, KEEP_TOGETHER, Keeper, NO_END, accountOf, STOOD_LEAST, bestScore, goalOfBrief, goalOver, goalStands, gainSaid, madeHere, stoodAgain, stoodSaid, standStep, paceOf, clockAt, keepText, kept, keptLine, parseKeep, realGain, restartNote, scoreRows, type Kept, type StoodTold } from "../src/board/keep"
 import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
 import { FEED_LIMITS } from "../src/board/feed"
-import { SCORE_FILE } from "../src/ui/kit/board"
+import { SCORE_FILE } from "../src/core/name"
+import { secondTask } from "../src/collab/second"
 import { tempDir, until } from "./helpers"
 import { Store } from "../src/store/db"
+import type { Item } from "../src/core/types"
 
 const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK", "ROGUESCIENTIST_KEEP_WAIT_MS"]
 const before = Object.fromEntries(NAMES.map(n => [n, process.env[n]]))
@@ -544,6 +549,71 @@ describe("keeping an agent working", () => {
     await until(() => a.core.lab.session(a.id)!.items.some(i => i.kind === "user" && i.text.includes("Your last turn was stopped by Rogue Scientist")), 8000)
     a.keeper.stop(a.id, "you ended it")
   }, 40_000)
+  test("/goal with a time of day keeps it until then", () => {
+    const { core, keeper, id } = start(), now = Date.now()
+    expect(goalCommand(keeper, core.lab, id, "lower the loss until 23:59", now).set).toMatchObject({ until: "23:59" })
+    expect(kept.get(id)?.until).toBe(untilOf("23:59", now))
+    keeper.stop(id, "the test is over")
+  })
+  test("a claim that the work is finished: put to another model, and the end says whether that model answered", async () => {
+    // nobody can be asked: the goal ends on the agent's word, and the words say that no other model looked
+    const a = start()
+    a.keeper.second = () => undefined
+    a.keeper.start(a.id, { turns: 50 }, Date.now(), { objective: "Lower the loss" })
+    await a.core.lab.send(a.id, "hello, then is finished")
+    await until(() => !kept.has(a.id), 8000)
+    expect(a.notices().at(-1)).toStartWith("Rogue Scientist no longer keeps this agent working: the agent says the work is finished (the gains have shrunk to inside the noise of the measure), and no other model could be asked to look at the record.")
+    // Another model was asked and gave no answer (Codex at its usage limit, in the race of 2026-12-15): the line
+    // said again ends the goal, and the words do not say that the record was looked at.
+    const b = start()
+    let asked = 0
+    b.keeper.second = () => { asked++; return "Sim Claude" }; b.keeper.answered = () => false
+    b.keeper.start(b.id, { turns: 50 }, Date.now(), { objective: "Lower the loss" })
+    await b.core.lab.send(b.id, "hello, then is finished")
+    await until(() => b.notices().some(n => n.startsWith("The agent says the work is finished. Rogue Scientist asked Sim Claude to look at the record first")), 8000)
+    expect(asked).toBe(1)
+    // the look's report begins the agent's next turn
+    b.keeper.wake(b.id, "Rogue Scientist brought in another model because the agent said the work is finished. ## Sim Claude: finished (no reply)")
+    await until(() => !kept.has(b.id), 8000)
+    expect(asked).toBe(1)
+    expect(b.notices().at(-1)).toContain("and said so again after the model asked to look at the record gave no answer.")
+    expect(b.notices().at(-1)).not.toContain("had looked at the record")
+  }, 30_000)
+  // The person, 2026-12-15, after "Finished:" 3 and 10 minutes into an hour on Kaggle Titanic: the question put to the
+  // model that looks named gains shrunk inside the noise as a reason the work was finished, and it agreed in seconds
+  test("the model that looks at a claim of finished is told the noise is no reason, and how much of the time is left", () => {
+    const a = start()
+    a.keeper.start(a.id, { minutes: 50, turns: 50 }, Date.now(), { objective: "Lower the loss" })
+    const task = secondTask("opinion", a.core.lab.session(a.id)!, "Sim", 0, 10, "the gains are inside the noise", undefined, true)
+    expect(task).toContain("neither are gains that have shrunk inside the noise of the measure: the noise is the limit of the measure, not of the problem")
+    expect(task).toMatch(/Of the time the person gave, (49|50) minutes are left: it runs until \d\d:\d\d\./)
+    expect(task).toContain("name at most three methods, known or new, that were not used and could still bring a gain")
+    a.keeper.stop(a.id, "the test is over")
+    // a goal with no time: nothing is said of minutes
+    const b = start()
+    b.keeper.start(b.id, { turns: 50 }, Date.now(), { objective: "Lower the loss" })
+    expect(secondTask("opinion", b.core.lab.session(b.id)!, "Sim", 0, 10, "done", undefined, true)).not.toContain("Of the time the person gave")
+    b.keeper.stop(b.id, "the test is over")
+  })
+  test("a claim made while research paths are at work waits for them, and that is said once", async () => {
+    const a = start()
+    let asked = 0
+    a.keeper.helping = () => true; a.keeper.paths = () => 2; a.keeper.second = () => { asked++; return "Sim Claude" }
+    a.keeper.start(a.id, { turns: 50 }, Date.now(), { objective: "Lower the loss" })
+    await a.core.lab.send(a.id, "hello, then is finished")
+    await until(() => a.core.lab.session(a.id)!.record.status === "idle", 8000)
+    await a.core.lab.send(a.id, `${KEEP_OPENING}: go on.`)
+    const held = "The agent says the work is finished. 2 research paths are still at work: another model is asked to look at the record when they have ended, if the agent still says so then."
+    await until(() => a.notices().includes(held), 8000)
+    // said again by the agent while they work: not said again here, and nobody is asked yet
+    await a.core.lab.send(a.id, `${KEEP_OPENING}: go on.`); await until(() => a.core.lab.session(a.id)!.record.status === "idle", 8000); await Bun.sleep(200)
+    expect(a.notices().filter(n => n === held)).toHaveLength(1); expect(asked).toBe(0); expect(kept.get(a.id)?.claim).toBeDefined()
+    // the paths have ended: the claim is put to another model
+    a.keeper.helping = () => false; a.keeper.paths = () => 0
+    a.keeper.wake(a.id, `${KEEP_OPENING}: go on.`)
+    await until(() => asked === 1, 8000)
+    a.keeper.stop(a.id, "the test is over")
+  }, 30_000)
   test("a usage limit is waited out until it resets, and is not counted as a failure", async () => {
     const a = start()
     const reportLimitOnFailure = (fixture: ReturnType<typeof start>, name: string, resetIn: number) => {
@@ -582,6 +652,25 @@ test("a goal is what should be reached, a score that reaches it when one is name
   expect(targetText({ value: 805, way: "min", strict: true })).toBe("below 805"); expect(targetText({ value: 0.92 }, "max")).toBe("at least 0.92")
   // the command: /goal alone, with words, and never a word that only begins like it
   expect(goalArg("/goal")).toBe(""); expect(goalArg("/goal  below 5 ")).toBe("below 5"); expect(goalArg("/goalie")).toBeUndefined(); expect(goalArg("say /goal")).toBeUndefined()
+})
+
+test("a time of day the person named, and a time counted from when they wrote it", () => {
+  expect(parseGoal("lower the loss until 17:30")).toMatchObject({ objective: "lower the loss", until: "17:30", timed: true })
+  expect(parseGoal("get the most accuracy by 5pm")).toMatchObject({ objective: "get the most accuracy", until: "17:00" })
+  expect(parseGoal("train it until 9am tomorrow")).toMatchObject({ objective: "train it", until: "09:00", tomorrow: true })
+  // a bare number is no time of day: it may be a score
+  expect(parseGoal("get the error down by 5")).toMatchObject({ objective: "get the error down by 5", timed: false })
+  expect(parseGoal("get the error down by 5")).not.toHaveProperty("until")
+  const at = (h: number, m: number, day = 15) => new Date(2026, 11, day, h, m).getTime()
+  // the first such time after it was written, or of the next day where "tomorrow" was said
+  expect(untilOf("15:09", at(14, 9))).toBe(at(15, 9)); expect(untilOf("09:00", at(22, 0))).toBe(at(9, 0, 16))
+  expect(untilOf("23:00", at(8, 0), true)).toBe(at(23, 0, 16)); expect(untilOf("25:00", at(8, 0))).toBeUndefined()
+  // The minutes of a brief count from the person's last message, not from the brief or a report: in the race of
+  // 2026-12-15 an hour asked for at 14:09 was kept until 15:12, and after a second brief until 15:38.
+  const items = [{ kind: "user", id: "u1", ts: at(14, 9), text: "You have until 15:09 today (one hour from now).", source: "user" }, { kind: "user", id: "u2", ts: at(14, 20), text: "The literature survey has ended.", source: "collab" }] as Item[]
+  expect(deadlineOf({ minutes: 60 }, items, at(14, 38))).toBe(at(15, 9)); expect(deadlineOf({ until: "15:09" }, items, at(14, 38))).toBe(at(15, 9))
+  expect(deadlineOf({}, items, at(14, 38))).toBeUndefined(); expect(deadlineOf({ minutes: 10 }, [], at(14, 0))).toBe(at(14, 10))
+  expect(goalOfBrief({ objective: "Highest accuracy", until: "15:09" })).toMatchObject({ until: "15:09", timed: true })
 })
 
 test("Rogue Scientist chooses the machine from what the job needs and what is there", () => {
@@ -644,6 +733,13 @@ describe("what the computer is doing now, for the agent that decides", () => {
     // measured over the whole run where it was: the last look alone is how the job ended
     expect(jobUsed(job("phases", 120, 100, { usage: { elapsedMs: 120_000, cpuPercent: 100, cpuAveragePercent: 240, cpuPeakPercent: 610 } }), 15)).toBe("It ran for 2m and used about 2.4 of the 15 processor cores here on average, 6.1 at most.")
     expect(jobUsed(job("short", 4, 99), 15)).toBeUndefined()
+    // the most memory it held, where it was measured
+    expect(jobUsed(job("big", 202, 99, { usage: { elapsedMs: 202_000, cpuPercent: 99, memoryBytes: 2 ** 30, memoryPeakBytes: 6.5 * 2 ** 30 } }), 15)).toBe("It ran for 3m and used about 1.0 of the 15 processor cores here, and held at most 6.5 GB of memory.")
+    // A container is not measured here: the docker command only waits for it. On a benchmark night a container that
+    // Docker killed read "used about 0.0 of the 15 processor cores" (2026-12-15).
+    expect(jobUsed(job("box", 202, 0, { argv: ["docker", "run", "--rm", "img", "python", "train.py"] }), 15)).toBe("It ran for 3m in a Docker container: what the container used is not measured here, only the docker command that waited for it.")
+    expect(jobUsed(job("box-sh", 202, 0, { argv: ["/bin/sh", "-c", "cd x && docker container run img"] }), 15)).toStartWith("It ran for 3m in a Docker container")
+    expect(jobUsed(job("not-box", 202, 99, { argv: ["python", "dockerize.py", "run"] }), 15)).toBe("It ran for 3m and used about 1.0 of the 15 processor cores here.")
     expect(jobUsed(job("away", 202, 99, { provider: "kaggle" }), 15)).toBeUndefined()
     expect(jobUsed(job("going", 202, 99, { status: "running" }), 15)).toBeUndefined()
     expect(jobUsed(job("unmeasured", 202, undefined), 15)).toBeUndefined()
@@ -761,15 +857,16 @@ describe("a goal taken up again after Rogue Scientist was closed", () => {
     session("p5", 50, { parentId: "lead", title: "↳ forward-basis · the task of the fifth" }); put("p5", [["notice", 600, was], ["user", 700, "go on"], ["assistant", 800, "Done."]])
     session("p6", 60, { parentId: "lead", title: "↳ upper-chains · the task of the sixth" }); put("p6", [["notice", 600, was]])
     expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false })
-    // the survey and a view are Rogue Scientist's own: cut by a closing, they are not "agents you had asked for" (a live run, 2026-12-15)
+    // the survey and a view are not research paths: cut by a closing, they are not "agents you had asked for" (a live run,
+    // 2026-12-15). The survey the agent asked for is started again (src/boot.ts), and is said as that
     session("s1", 70, { parentId: "lead", title: "↳ prior-work · A literature survey" }); put("s1", [["notice", 600, was]])
-    expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false, started: ["the literature survey"] })
+    expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false, survey: true })
     expect(restartNote({ plan: [], jobs: [], ...cutBy(store, "lead") })).toBe(
-      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. One of the agents you had asked for was working when it closed and ended with it. It is not at work now: upper-chains. Rogue Scientist had started the literature survey itself: it was at work when it closed and ended with it.")
+      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. One of the agents you had asked for was working when it closed and ended with it. It is not at work now: upper-chains. The literature survey you asked for was at work when it closed: it starts again, on what its record holds.")
     session("s2", 80, { parentId: "lead", title: "↳ fresh-mind-groq · A view before the work begins" }); put("s2", [["notice", 600, was]])
-    expect(cutBy(store, "lead").started).toEqual(["the literature survey", "the view of groq"])
-    expect(restartNote({ plan: [], jobs: [], cut: [], own: false, started: ["the literature survey", "the view of groq"] })).toBe(
-      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. Rogue Scientist had started the literature survey and the view of groq itself: they were at work when it closed and ended with it.")
+    expect(cutBy(store, "lead")).toMatchObject({ started: ["the view of groq"], survey: true })
+    expect(restartNote({ plan: [], jobs: [], cut: [], own: false, started: ["the view of groq", "the view of nvidia"] })).toBe(
+      "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. Rogue Scientist had started the view of groq and the view of nvidia itself: they were at work when it closed and ended with it.")
     // a conversation with nothing in it
     expect(cutBy(store, "nobody")).toEqual({ cut: [], own: false })
     store.close()

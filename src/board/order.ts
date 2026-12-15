@@ -2,7 +2,7 @@
  * The order research toward a score goes in, and what holds it. The agent that leads sets the goal in its brief,
  * puts the brief on the Board, measures a baseline and the noise of that measure, looks at what compute is available, and only then gives
  * approaches to sub agents. It is told this
- * once, at its start (LAB_HINT in src/ui/kit/blocks.ts, ORCHESTRATE in src/collab/helpers.ts).
+ * once, at its start (LAB_HINT in src/core/blocks.ts, ORCHESTRATE in src/collab/prompts.ts).
  *
  * Rogue Scientist does not lead the work and says nothing about how to do it: it is the tool and the lead is the AI (the
  * person's rule, 2026-12-07). But the person also asked that the steps cannot be passed over. So they are held the way a
@@ -18,7 +18,7 @@
  * what compute there is. Which machines a path may use is allotted by the agent that leads, on the request that
  * starts the path, and a request for a path with no share is not started (src/compute/share.ts, Helpers.request).
  */
-import type { Brief } from "../ui/kit/blocks"
+import type { Brief } from "../core/blocks"
 
 export interface OrderFacts {
   /** The latest brief the agent handed over, when there is one. */

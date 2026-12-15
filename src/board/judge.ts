@@ -17,11 +17,12 @@
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { rogueScientistHome } from "../store/paths"
-import { SCORE_FILE, precise, readScore, type ScoreRead, type ScoreRow } from "../ui/kit/board"
+import { SCORE_FILE } from "../core/name"
+import { readScore, type ScoreRead, type ScoreRow } from "./score"
+import { precise } from "../core/format"
 import { FEED_LIMITS, parseRow, type Disproved } from "./feed"
 import { rowHash } from "./row-identity"
 
-export type { ScoreRow } from "../ui/kit/board"
 export const JUDGE_OPENING = "Rogue Scientist ran the judge"
 export interface JudgeSetting { command: string; setAt: number }
 const judgesPath = () => join(rogueScientistHome(), "judges.json")
@@ -142,7 +143,7 @@ function* rowsOf(h: Held): Generator<{ n: number; row: Record<string, unknown> }
 }
 
 /**
- * A score file of a directory, read the one way every part of Rogue Scientist reads one (readScore in src/ui/kit/board.ts):
+ * A score file of a directory, read the one way every part of Rogue Scientist reads one (readScore in src/board/score.ts):
  * every line that holds something is a row, NaN as Python writes it is a number, a row taken back by a later one
  * and a row the judge disproved do not count. Undefined when there is no such file, or it is too large to read here.
  * The reading is the same one until the file or the judge's verdicts change: nobody who is given it changes it.

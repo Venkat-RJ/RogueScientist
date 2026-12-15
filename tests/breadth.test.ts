@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { breadthOf, breadthRows, freshScores } from "../src/ui/kit/breadth"
 import { linesOf, type LinePath } from "../src/board/lines"
-import { readScore } from "../src/ui/kit/board"
+import { readScore } from "../src/board/score"
 import type { Direction } from "../src/board/directions"
 
 const read = (rows: object[]) => readScore(rows.map((row, i) => ({ n: i + 1, row: row as Record<string, unknown> })))

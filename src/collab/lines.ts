@@ -4,7 +4,7 @@
  * The Analytics page and `roguescientist lines` both read here, so that the person and the one that leads see one thing.
  */
 import type { Store } from "../store/db"
-import type { ScoreRead } from "../ui/kit/board"
+import type { ScoreRead } from "../board/score"
 import { improvedBy, type LinePath } from "../board/lines"
 import { sharesOf } from "../compute/share"
 import { pathTimeKey, type PathTime } from "./reports"

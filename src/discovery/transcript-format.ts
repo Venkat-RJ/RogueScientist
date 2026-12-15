@@ -1,5 +1,5 @@
 import type { ToolKind } from "../core/types"
-import { asText, commandLine, obj, str } from "../providers/emitter"
+import { asText, commandLine, obj, str } from "../core/json"
 
 type Json = Record<string, any>
 

@@ -7,7 +7,8 @@ import { effortFor, type Effort, type Provider } from "../core/types"
 import { detectLocalLogin, localClientPath, localClientSearchPath } from "../discovery/local-login"
 import { decodeReply, encodeInput, fitHistory, fitNotice, InvalidReplyFormat } from "./cli-reply"
 import { CodexServer, CodexServerGone, CodexThread, CodexTurnFailed, type CodexPlan } from "./codex-thread"
-import { CLIENT_INFO, endChild } from "./emitter"
+import { CLIENT_INFO } from "./emitter"
+import { endChild } from "../core/process"
 import { LimitReached, ModelSession, type CompletionRequest } from "./openai"
 
 const exec = promisify(execFile)

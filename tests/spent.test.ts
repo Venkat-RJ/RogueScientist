@@ -7,7 +7,8 @@ import { loggedSpent, spentBefore } from "../src/core/spent"
 import { claudeSent, claudeUsed } from "../src/providers/claude-model"
 import { PRICES, listCost, ownPrices, priceOf } from "../src/board/prices"
 import { runOf, spentOf, spentSaid } from "../src/board/spent"
-import { barOf, dollars, hours, spentView, tokens } from "../src/ui/kit/spent"
+import { barOf, spentView } from "../src/ui/kit/spent"
+import { dollars, hours, tokens } from "../src/core/format"
 
 const h = 3_600_000
 const session = (id: string, more: object = {}) => ({ id, title: id, provider: "claude-cli", cwd: "/p", origin: "roguescientist", status: "idle", createdAt: 1000, updatedAt: 2000, ...more }) as any

@@ -2,6 +2,7 @@ import { realpathSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { ComputeService } from "../compute/service"
 import { entries, readState, stateId } from "../compute/state"
+import { precise } from "../core/format"
 
 type Target = "kaggle" | "model" | "dataset"
 export interface Release {
@@ -163,12 +164,28 @@ export function scoreSaid(r: Release, scores: Record<string, unknown> | null | u
  * (`say`), and which are still to be asked of the provider (`ask`). `said` tells of a request whether its score
  * was said already; that is kept with the home, so a score is said once and not again after a restart.
  */
-export function scoreStep(project: string, said: (id: string) => boolean): { say: Array<{ id: string; text: string }>; ask: string[] } {
-  const say: Array<{ id: string; text: string }> = [], ask: string[] = []
+export function scoreStep(project: string, said: (id: string) => boolean): { say: Array<{ id: string; text: string; /** The public score Kaggle gave, and the score the file had here when it was prepared. */ given?: number; here?: number }>; ask: string[] } {
+  const say: Array<{ id: string; text: string; given?: number; here?: number }> = [], ask: string[] = []
   for (const r of releases(project)) {
     if (r.kind !== "kaggle" || r.status !== "sent" || !r.remote?.ref || said(r.id)) continue
-    const text = scoreSaid(r, scoreReceipt(r.id), releaseFacts(r.id).job)
-    if (text) say.push({ id: r.id, text }); else ask.push(r.id)
+    const receipt = scoreReceipt(r.id), text = scoreSaid(r, receipt, releaseFacts(r.id).job)
+    if (!text) { ask.push(r.id); continue }
+    const given = Number(receipt?.publicScore), here = requestFacts(r).score
+    say.push({ id: r.id, text, ...(receipt?.publicScore !== undefined && receipt.publicScore !== null && String(receipt.publicScore).trim() && Number.isFinite(given) ? { given } : {}), ...(here !== undefined ? { here } : {}) })
   }
   return { say, ask }
+}
+
+/**
+ * How far the score a provider gave a file is from the score it had here, with the noise of the measure here: a
+ * fact, said with the score. A model trusts the measure it built: on Kaggle Titanic the agent's cross-validation said
+ * 0.849 and Kaggle 0.799, and in a night on a benchmark task its holdout said 0.828 and the hidden year 0.807
+ * (2026-12-15). Nothing here says what to do about it.
+ */
+export function gapSaid(given: number, here: number, noise?: number): string | undefined {
+  const apart = Math.abs(given - here)
+  if (!Number.isFinite(apart)) return undefined
+  if (apart === 0) return `The file scored ${precise(here)} here when it was prepared, the same as Kaggle's public score.`
+  const times = noise !== undefined && noise > 0 ? apart / noise : undefined
+  return `The file scored ${precise(here)} here when it was prepared: Kaggle's public score is ${precise(apart)} ${given < here ? "below" : "above"} that${times !== undefined ? `, ${times >= 10 ? Math.round(times) : times.toFixed(1)} times the noise of the measure here (${precise(noise!)})` : ""}.`
 }

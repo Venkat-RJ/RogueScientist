@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/react"
 import { effortOf, type Effort, type Item, type PermissionRequest } from "../core/types"
-import { standingScope, type LiveSession } from "../core/lab"
+import { type LiveSession } from "../core/session-types"
+import { standingScope } from "../core/permissions"
 import { ActiveContext, chordLabel, keyboard, matches, plain, useActive, useApp, useKeys, useTheme, useTopic } from "./context"
 import { Composer } from "./composer"
 import { BOLD, Button, compact, crop, Spinner } from "./primitives"
@@ -11,14 +12,15 @@ import { conversationRows, expandable, firstRowId, lastOutputLine, openedRowAlig
 import { asksIn, delegationsOf, hasAsks, latestPlan, outcomes, type Asked, type Delegation } from "./kit/derive"
 import { bar, hasSurveyNote, hasViewsNote, surveyCard } from "./kit/chat"
 import { PRIOR_DIR, readRows } from "../prior/store"
-import { PATH_MINUTES } from "../collab/helpers"
+import { PATH_MINUTES } from "../core/handoff"
 import { statSync } from "node:fs"
 import { join } from "node:path"
 import { bodyWindow, requestText } from "./request-text"
 import { findAll, rowId, type Hit } from "./find-text"
 import { remember, sessionKey } from "./memory"
 import { lastAssistantText } from "../core/reduce"
-import { goalArg, goalCommand, keeping, kept, keptLine } from "../board/keep"
+import { goalCommand, keeping, kept, keptLine } from "../board/keep"
+import { goalArg } from "../board/goal"
 
 type Area = "composer" | "transcript" | "permission" | "search"
 
@@ -278,7 +280,7 @@ export function SessionPane({ sessionId, width, height }: { sessionId: string; w
   const asking = useMemo(() => hasAsks(items), [items])
   const helpersAt = useTopic("helpers"), sessionsAt = useTopic("sessions")
   const second = helping ? Math.floor(Date.now() / 1000) : 0
-  // what Rogue Scientist started by itself before the first paths is drawn as cards: the views from outside, the literature survey
+  // what is no research path is drawn as cards: the views from outside, and the literature survey the agent asked for
   const viewsAsked = useMemo(() => hasViewsNote(items), [items]), surveyed = useMemo(() => hasSurveyNote(items), [items])
   const children = useMemo(() => (asking || viewsAsked ? app.lab.recentSessions(400).filter(r => r.parentId === sessionId) : []), [asking, viewsAsked, sessionId, helpersAt, sessionsAt, helping, second])
   // the project's record of prior work, read again when it has grown, and looked at only while the survey still runs

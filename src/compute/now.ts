@@ -173,9 +173,15 @@ export function jobUsed(job: ComputeJob, cores = availableParallelism()): string
   }
   const used = coresOf(job)
   if (used === undefined) return undefined
-  const peak = peakOf(job)
-  return `It ran for ${ran(Math.round((job.usage!.elapsedMs ?? 0) / 1000))} and used about ${coreWords(used)} of the ${cores} processor cores here${peak >= used + 0.5 ? ` on average, ${coreWords(peak)} at most` : ""}.`
+  const took = ran(Math.round((job.usage!.elapsedMs ?? 0) / 1000))
+  // A container runs in Docker's own machine: what is measured here is the docker command, which waits. A night on a
+  // benchmark task read "used about 0.0 of the 15 processor cores" of a container that Docker then killed (2026-12-15).
+  if (inDocker(job.argv)) return `It ran for ${took} in a Docker container: what the container used is not measured here, only the docker command that waited for it.`
+  const peak = peakOf(job), held = job.usage!.memoryPeakBytes
+  return `It ran for ${took} and used about ${coreWords(used)} of the ${cores} processor cores here${peak >= used + 0.5 ? ` on average, ${coreWords(peak)} at most` : ""}${held ? `, and held at most ${gb(held)} GB of memory` : ""}.`
 }
+/** Whether a command runs a Docker container: `docker run`, also inside a shell's text. */
+export const inDocker = (argv: string[] | undefined) => /(?:^|[\s;&|(])docker\s+(?:container\s+)?run\b/.test((argv ?? []).join(" "))
 
 /** The same of every job that ended here in a stretch of time, in one sentence (`span` names the stretch). */
 export function jobsUsed(jobs: ComputeJob[], since: number, now = Date.now(), cores = availableParallelism(), span = "in that time"): string | undefined {

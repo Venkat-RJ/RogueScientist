@@ -1,18 +1,18 @@
-import { mkdirSync, writeFileSync } from "node:fs"
-import { statSync } from "node:fs"
+import { mkdirSync, statSync, writeFileSync } from "node:fs"
 const isDir = (p: string) => { try { return statSync(p).isDirectory() } catch { return false } }
 const isFile = (p: string) => { try { return statSync(p).isFile() } catch { return false } }
 import { fileURLToPath } from "node:url"
-import { join } from "node:path"
-import { rogueScientistHome, tildify } from "../store/paths"
+import { join, resolve } from "node:path"
+import { expandHome, rogueScientistHome, tildify } from "../store/paths"
 import { PERMISSION_MODES, uid } from "../core/types"
 import { MODE_HELP } from "./status-text"
 import type { App } from "./context"
 import { chordLabel } from "./context"
 import { toMarkdown } from "./transcript"
 import { lastAssistantText } from "../core/reduce"
-import { latestBoard } from "./kit/board"
-import { goalCommand, keeping, parseKeep } from "../board/keep"
+import { latestBoard } from "../core/blocks"
+import { goalCommand, keeping } from "../board/keep"
+import { parseKeep } from "../board/goal"
 import { bestRow, judgeFor, judgedLine, judging, runJudge, setJudge } from "../board/judge"
 
 export interface Action { id: string; title: string; group: string; keys?: string; detail?: string; run: () => void; when?: boolean }
@@ -278,7 +278,5 @@ export function buildActions(app: App): Action[] {
   return list.filter(a => a.when !== false)
 }
 
-import { expandHome } from "../store/paths"
-import { resolve } from "node:path"
 import { backToList, listBehind } from "./others-pane"
 const expand = (v: string) => resolve(expandHome(v.trim()))

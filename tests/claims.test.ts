@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { claimProblems, claimText, claimed } from "../src/board/claims"
-import { readScore } from "../src/ui/kit/board"
+import { readScore } from "../src/board/score"
 
 const file = (...rows: Array<Record<string, unknown>>) => readScore(rows.map((row, i) => ({ n: i + 1, row })))
 const said = (reply: string, name?: string) => claimed(reply, name).map(s => s.text)

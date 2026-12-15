@@ -17,7 +17,7 @@ const env = { ...process.env, ROGUESCIENTIST_TEST_BUN: process.execPath }
 // -I: Python takes nothing from the environment or the current directory, only its own library and this one file
 const listed = usable ? Bun.spawnSync([python!, "-I", checks, "--list"], { env, stdout: "pipe", stderr: "pipe" }) : undefined
 const names = listed?.exitCode === 0 ? listed.stdout.toString().trim().split("\n") : []
-const title = (name: string) => name.replace(/^SignIn\.test_/, "sign-in file: ").replace(/^Collected\.test_/, "what is collected: ").replace(/^Packages\.test_/, "system packages: ").replace(/^RealRogueScientist\.test_/, "with Rogue Scientist itself: ").replaceAll("_", " ")
+const title = (name: string) => name.replace(/^SignIn\.test_/, "sign-in file: ").replace(/^Shipped\.test_/, "what is packed: ").replace(/^Collected\.test_/, "what is collected: ").replace(/^Packages\.test_/, "system packages: ").replace(/^RealRogueScientist\.test_/, "with Rogue Scientist itself: ").replaceAll("_", " ")
 
 describe("benchmark adapter", () => {
   if (!usable) { test.skip(`not run: the adapter's checks need python3 3.9 or newer (${python ? `found ${version || "one that does not start"}` : "found none"})`, () => {}); return }

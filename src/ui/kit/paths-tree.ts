@@ -14,7 +14,7 @@
  *
  * This file only works out the lines. The pane draws them (src/ui/others-pane.tsx).
  */
-import { precise } from "./board"
+import { precise } from "../../core/format"
 import { fit } from "./layout"
 
 export interface TreeJob {

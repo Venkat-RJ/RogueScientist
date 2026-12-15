@@ -29,8 +29,8 @@
  *
  * All times are time worked: what the computer slept and what Rogue Scientist was closed is left out (`gone`).
  */
-import { beats, bestSteps, precise, preciseAll, type ScoreRead } from "../ui/kit/board"
-import { span } from "../ui/kit/layout"
+import { beats, bestSteps, type ScoreRead } from "./score"
+import { precise, preciseAll, span } from "../core/format"
 
 /** How much of the time from `from` to `to` nothing worked here (Away in src/core/awake.ts). */
 export type Gone = (from: number, to: number) => number

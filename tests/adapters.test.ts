@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFil
 import { join } from "node:path"
 import pkg from "../package.json"
 import { ASK_AGAIN, askedToWait, endpointProvider, tooLarge } from "../src/providers/openai"
-import { claudeToolKind, claudeToolTitle, claudeEditDiff } from "../src/discovery/transcript-format"
-import { unwrapShell } from "../src/discovery/transcript-format"
-import { asText, childEnv, CLIENT_INFO, endChild, list, num, obj, OWN_BIN, ownFirst, readLines, str, toolEnv } from "../src/providers/emitter"
-import { makeLab, tempDir, until } from "./helpers"
+import { claudeEditDiff, claudeToolKind, claudeToolTitle, unwrapShell } from "../src/discovery/transcript-format"
+import { CLIENT_INFO } from "../src/providers/emitter"
+import { asText, list, num, obj, str } from "../src/core/json"
+import { OWN_BIN, childEnv, endChild, ownFirst, readLines, toolEnv } from "../src/core/process"
+import { makeLab, tempDir, timed, until, untimed } from "./helpers"
 
 describe("ids an adapter makes up", () => {
   test("the simulated agent's item ids do not repeat when its process is started again: the second answer does not overwrite the first", async () => {
@@ -104,8 +105,9 @@ describe("OpenAI-compatible adapter (mock server)", () => {
     const body = await req.json() as any
     calls.push({ body, auth: req.headers.get("authorization") })
     const last = body.messages[body.messages.length - 1]
-    const asked = body.messages.find((m: any) => m.role === "user")?.content ?? ""
-    const latest = body.messages.findLast((m: any) => m.role === "user")?.content ?? ""
+    // a message begins with the time (Lab.send): what was asked is read after it
+    const asked = untimed(String(body.messages.find((m: any) => m.role === "user")?.content ?? ""))
+    const latest = untimed(String(body.messages.findLast((m: any) => m.role === "user")?.content ?? ""))
     // a router of free models: it answers with the model it chose, and a model can be asked for by that name
     if (body.model === "mock/free" || String(body.model).endsWith(":free")) {
       if (body.model === gone) return new Response("no such model", { status: 404 })
@@ -195,7 +197,7 @@ describe("OpenAI-compatible adapter (mock server)", () => {
         { role: "assistant", tool_calls: [{ id: "batch-0" }, { id: "batch-1" }] },
         { role: "tool", tool_call_id: "batch-0", content: expect.stringContaining("cancelled") },
         { role: "tool", tool_call_id: "batch-1", content: expect.stringContaining("cancelled") },
-        { role: "user", content: "continue after cancellation" },
+        { role: "user", content: timed("continue after cancellation") },
       ])
       expect(readdirSync(cwd)).toEqual([])
     } finally { await lab.shutdown(); store.close() }
@@ -340,7 +342,7 @@ describe("OpenAI-compatible adapter (mock server)", () => {
       const after = calls.at(-1).body.messages
       expect(JSON.stringify(after).length).toBeLessThan(whole * 0.6)
       expect(after.find((m: any) => m.role === "tool").content).toContain("[Rogue Scientist cut ")
-      expect(after.at(-1)).toMatchObject({ role: "user", content: "told twice, and again" })
+      expect(after.at(-1)).toMatchObject({ role: "user", content: timed("told twice, and again") })
       // what the service said it takes is kept to from then on: no second refusal is needed to stay under it
       await lab.send(s.record.id, "told twice, once more")
       expect((await lab.waitForTurn(s.record.id)).reason).toBe("completed")
@@ -488,6 +490,33 @@ describe("native adapter helpers", () => {
       // asked once more, and refused again: what it held is in the activity log and in the error
       await expect(complete({ id: "m1", model: "opus", messages: [{ role: "user", content: "hi" }] as any, tools: [], signal: new AbortController().signal, emit: e => events.push(e) })).rejects.toThrow(said)
       expect(events.filter(e => e.type === "raw").map(e => e.data)).toContain(said)
+    } finally { process.env.PATH = was }
+  })
+  test("words of Claude followed by a form with nothing in it are the answer, and are not asked for again", async () => {
+    // as in a live run (2026-12-15): each part of a reply is a message of its own, so the words come before the call
+    const bin = tempDir(), was = process.env.PATH
+    writeFileSync(join(bin, "claude"), [
+      "#!/bin/sh",
+      'case "$*" in *--help*) echo "--json-schema"; exit 0;; esac',
+      "cat > /dev/null",
+      `echo run >> "$(dirname "$0")/runs"`,
+      `printf '%s\\n' '{"type":"system","subtype":"init","tools":["StructuredOutput"],"mcp_servers":[],"apiKeySource":"none","model":"claude-test"}'`,
+      `printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""}]}}'`,
+      `printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"The best score is 0.849 on the held-out rows."}]}}'`,
+      `printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"StructuredOutput","input":{}}]}}'`,
+      `printf '%s\\n' '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"usage":{"output_tokens":40}}'`,
+    ].join("\n") + "\n", { mode: 0o755 })
+    process.env.PATH = `${bin}:${was}`
+    try {
+      const { complete } = await import("../src/providers/claude-model")
+      const events: any[] = []
+      const reply = await complete({ id: "m1", model: "opus", messages: [{ role: "user", content: "hi" }] as any, tools: [], signal: new AbortController().signal, emit: e => events.push(e) })
+      expect(reply.text).toBe("The best score is 0.849 on the held-out rows.")
+      expect(reply.calls).toEqual([])
+      expect(events.filter(e => e.type === "notice")).toEqual([])
+      expect(readFileSync(join(bin, "runs"), "utf8")).toBe("run\n")
+      // the activity log says what was done with it, and how much it had written
+      expect(events.filter(e => e.type === "raw").map(e => e.data)).toContain('Claude wrote its reply in words, 45 characters, and handed over a form with nothing in it. The words are the reply. It began: "The best score is 0.849 on the held-out rows."')
     } finally { process.env.PATH = was }
   })
   test("a reply of Claude in words that begins with a brief is the answer, and is not asked for again", async () => {

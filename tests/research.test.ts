@@ -7,7 +7,7 @@ import { scoreForRun } from "../src/research/score-goal"
 import { ComputeService } from "../src/compute/service"
 import { evidence, verifyRun } from "../src/research/evidence"
 import { dispatchFromWorkspace, prepareRelease, sendApproved } from "../src/research/releases"
-import { APPROVAL, approvalSaid, preparedAt, releaseDir, releaseFacts, releaseRecord, releases, requestFacts, requestRow, scoreSaid, scoreStep, shownOf, type Release } from "../src/research/release-state"
+import { APPROVAL, approvalSaid, preparedAt, releaseDir, releaseFacts, releaseRecord, releases, gapSaid, requestFacts, requestRow, scoreSaid, scoreStep, shownOf, type Release } from "../src/research/release-state"
 import { readState } from "../src/compute/state"
 
 let root: string
@@ -109,7 +109,13 @@ test("approval binds immutable file bytes, one destination and one provider rece
   expect(scoreStep(root, said)).toEqual({ say: [], ask: [r.id] })
   writeFileSync(join(releaseDir(r.id), "scores.json"), JSON.stringify({ ref: 123, status: "COMPLETE", publicScore: "0.91424", privateScore: "0.91523" }))
   const step = scoreStep(root, said)
-  expect(step.ask).toEqual([]); expect(step.say).toEqual([{ id: r.id, text: `Kaggle has scored the submission the person sent to titanic (request ${r.id.slice(-6)}, submission.csv of the job "train"): public 0.91424, private 0.91523. These are scores Kaggle gave that file, not local scores.` }])
+  expect(step.ask).toEqual([]); expect(step.say).toEqual([{ id: r.id, text: `Kaggle has scored the submission the person sent to titanic (request ${r.id.slice(-6)}, submission.csv of the job "train"): public 0.91424, private 0.91523. These are scores Kaggle gave that file, not local scores.`, given: 0.91424 }])
+  // How far that is from the score the file had here, with the noise of the measure here: a fact. On Kaggle Titanic
+  // the agent's cross-validation said 0.8492 and Kaggle 0.79904 (2026-12-15).
+  expect(gapSaid(0.79904, 0.8492, 0.004)).toBe("The file scored 0.8492 here when it was prepared: Kaggle's public score is 0.05016 below that, 13 times the noise of the measure here (0.004).")
+  expect(gapSaid(0.86, 0.85, 0.004)).toBe("The file scored 0.85 here when it was prepared: Kaggle's public score is 0.01 above that, 2.5 times the noise of the measure here (0.004).")
+  expect(gapSaid(0.85, 0.85)).toBe("The file scored 0.85 here when it was prepared, the same as Kaggle's public score.")
+  expect(gapSaid(0.8, 0.85)).toBe("The file scored 0.85 here when it was prepared: Kaggle's public score is 0.05 below that.")
   told.add(r.id); expect(scoreStep(root, said)).toEqual({ say: [], ask: [] })
   expect(requestFacts(releases(root).find(x => x.id === r.id)!).given).toEqual({ final: true, public: "0.91424", private: "0.91523" })
   // a competition still open shows no private score, and a file Kaggle could not score is said as that

@@ -16,9 +16,11 @@ const home = mkdtempSync(join(tmpdir(), "roguescientist-turn-card-"))
 process.env.ROGUESCIENTIST_HOME = home
 const { testRender } = await import("@opentui/react/test-utils")
 const { act } = await import("react")
-const { exitSays, failedCommand, lastProgram, outcomes, stretchSince } = await import("../src/ui/kit/derive")
+const { outcomes } = await import("../src/ui/kit/derive")
+const { exitSays, failedCommand, lastProgram, stretchSince } = await import("../src/core/stretch")
 const { OutcomeCard, outcomeLine, writtenCount } = await import("../src/ui/kit/runtime")
-const { listDirectory, listingChanges, settleBackground, writtenSummary } = await import("../src/core/lab")
+const { listDirectory, listingChanges, writtenSummary } = await import("../src/core/listing")
+const { settleBackground } = await import("../src/core/background")
 const { makeLab, tempDir, until } = await import("./helpers")
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))

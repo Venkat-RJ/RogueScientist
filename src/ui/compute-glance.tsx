@@ -15,7 +15,9 @@ import { coresOf, coresUsed } from "../compute/now"
 import { watchUsage, type MachineUsage } from "../compute/usage"
 import { plain, useActive, useKeys, useTheme } from "./context"
 import { Section } from "./section"
-import { fit, span, type Tone } from "./kit/layout"
+import { fit } from "./kit/layout"
+import { type Tone } from "../core/blocks"
+import { span } from "../core/format"
 import { BOLD, Spinner } from "./primitives"
 import { ServiceIcon, serviceName } from "./service-icon"
 
@@ -145,7 +147,9 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
     const bar = box.verticalScrollBar, sized = [box.content, box.viewport]
     bar.on("change", read); sized.forEach(p => p.on("resize", read)); read()
     return () => { bar.off("change", read); sized.forEach(p => p.off("resize", read)) }
-  }, [])
+    // A frame put round the pane or taken off it is another scroll box: the one first listened to was gone, and
+    // "more below" was never said again (the Laboratory at 160 by 48, where the pane loses its frame).
+  }, [boxed])
   useKeys(e => {
     for (const [key, page] of [["1", "Resources"], ["2", "Runtimes"], ["3", "Jobs"], ["return", "Jobs"]] as const) {
       if (plain(e, key)) { e.preventDefault(); onOpen(page); return }
@@ -226,7 +230,9 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
   // that read alike said one thing five times and took the room of four other jobs. A failed job stays a row of
   // its own, for each says why it failed.
   const again = new Map<string, ComputeJob[]>()
-  for (let lines = 0, i = 0; i < ended.length && last.length < 8 && lines < room4jobs; i++) {
+  // One row at the least: in a pane with no room left under its machines the jobs that ended were left out, and
+  // nothing said they were there (the Laboratory at 160 by 48). The pane scrolls, and says "more below".
+  for (let lines = 0, i = 0; i < ended.length && last.length < 8 && (lines < room4jobs || !last.length); i++) {
     const job = ended[i]!
     let why: string | undefined
     if (lines + 2 <= room4jobs) try { why = service.whyFailed(job) } catch { /* the row stands without it */ }

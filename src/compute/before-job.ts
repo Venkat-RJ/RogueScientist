@@ -11,9 +11,9 @@
 import { Database } from "bun:sqlite"
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import { toolEnv } from "../providers/emitter"
+import { toolEnv } from "../core/process"
 import { dbPath } from "../store/paths"
-import { splitBlocks } from "../ui/kit/blocks"
+import { splitBlocks } from "../core/blocks"
 
 /**
  * Whether a saved reply holds a brief the Board drew. A brief the checks refused is not one: the Board showed none,

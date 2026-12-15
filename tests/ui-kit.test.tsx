@@ -4,10 +4,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Item, SessionRecord } from "../src/core/types"
-import { BLOCKS_HINT, BLOCK_LIMITS, parseBlock, parsePartial, partialJson, splitBlocks } from "../src/ui/kit/blocks"
-import { delegations, diffFiles, fileChanges, latestPlan, localLinks, outcomes, overall, planSteps } from "../src/ui/kit/derive"
-import { FOLD_MESSAGE, STATE, STATES, barRows, distinct, figure, fit, fold, metricRows, padTo, plotRows, progressCells, span, sparkline, tableLines, tableWidths, treeRows, wrapText, type TreeNode } from "../src/ui/kit/layout"
-import { excerpt } from "../src/collab/helpers"
+import { BLOCKS_HINT, BLOCK_LIMITS, STATE, STATES, parseBlock, parsePartial, partialJson, splitBlocks, type TreeNode } from "../src/core/blocks"
+import { delegations, latestPlan, localLinks, outcomes, overall, planSteps } from "../src/ui/kit/derive"
+import { diffFiles, fileChanges } from "../src/core/stretch"
+import { FOLD_MESSAGE, barRows, figure, fit, fold, metricRows, padTo, plotRows, progressCells, sparkline, tableLines, tableWidths, treeRows, wrapText } from "../src/ui/kit/layout"
+import { distinct, span } from "../src/core/format"
+import { excerpt } from "../src/core/handoff"
 
 const { testRender } = await import("@opentui/react/test-utils")
 const { act } = await import("react")
@@ -653,8 +655,8 @@ describe("a block is drawn while it is being written", () => {
 
 describe("a conversation a person can follow: quiet steps as one row, and the agent's own account of the work", () => {
   const { quietRows, isSteps, stepsSummary, STEPS_FROM } = require("../src/ui/kit/derive") as typeof import("../src/ui/kit/derive")
-  const { latestBrief } = require("../src/ui/kit/board") as typeof import("../src/ui/kit/board")
-  const { LAB_HINT, REPLY_HINT } = require("../src/ui/kit/blocks") as typeof import("../src/ui/kit/blocks")
+  const { latestBrief } = require("../src/core/blocks") as typeof import("../src/core/blocks")
+  const { LAB_HINT, REPLY_HINT } = require("../src/core/blocks") as typeof import("../src/core/blocks")
   const run = (id: string, command: string, extra: Record<string, unknown> = {}): Item => ({ kind: "tool", id, ts: T0, tool: "shell", toolKind: "exec", title: command, command, status: "ok", endedAt: T0 + 500, ...extra } as unknown as Item)
   const said = (id: string, text: string, streaming = false): Item => ({ kind: "assistant", id, ts: T0, text, streaming }) as Item
 

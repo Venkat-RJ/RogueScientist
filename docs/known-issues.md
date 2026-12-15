@@ -333,7 +333,7 @@ by GPT via Codex.
   told the one that leads so with every request for paths: no path was given
   to them again in more than four hours. Such a limit is now said with how
   long ago it was said and that whether it holds is not known
-  (`limitWords` in `src/providers/limits.ts`), on the screen as "said a
+  (`limitWords` in `src/core/limits.ts`), on the screen as "said a
   limit 4 h ago". Held by a test; the command line says it so at once, the
   rest after the next start of Rogue Scientist.
 - **Claude read nothing of a conversation from its cache.** The Claude
@@ -369,7 +369,7 @@ by GPT via Codex.
   infinite" (the run of December 9, 2026, 06:54), when hardly one had. The
   Board said the same number as "failed", as a warning. Such rows are now
   counted apart ("5,043 of them have no score", and on the Board "no
-  score" beside "failed"; `unscored` in `readScore`, `src/ui/kit/board.ts`).
+  score" beside "failed"; `unscored` in `readScore`, `src/board/score.ts`).
   Held by `tests/board.test.tsx` and `tests/attempts.test.ts`, and not in
   the window of that run: it was not restarted for it.
 - **A score file that grows by a row for every small trial.** In the same
@@ -493,18 +493,37 @@ by GPT via Codex.
   rows. Not looked into. Until that day every pane read the whole score
   file anew every two to five seconds, which is now read only where it
   grew; whether that was the cause is not measured.
-- **Restarting Rogue Scientist ends the research paths at work.** The goal is taken up
-  again and the lead starts new paths; what the ended paths had in mind is
-  lost unless they logged it.
 
 **Written, and not yet seen in a real run**
 
-- Three abilities of the start of a run: other minds asked before the first path (a run
-  begun anew is needed to see it, and whether the first request for paths
-  is then refused once and made again), the view across fields in their
-  question, and the lines of work said with the result of a request for
-  paths. Whether what the one that leads starts next is of another kind for
-  any of them is the thing to look for.
+- Research paths that go on after a restart (2026-12-15). Until then a path
+  at work ended with the window, and the lead started new ones. Now what a
+  path was asked is kept beside it, and at the next start it goes on in its
+  own conversation for the minutes it had left (`Helpers.resume` in
+  `src/collab/helpers.ts`). Tested with the simulated agent only. What to
+  look for in a real run: whether a model whose turn was cut in the middle
+  of a command picks the work up, and whether a path of a provider that
+  keeps no thread of its own (read from the stored conversation) does.
+- A "Finished:" said early (2026-12-15). On Kaggle Titanic the agent said
+  the work was finished 3 and 10 minutes into an hour, on the ground that its
+  gains were inside the noise of its measure; the model asked to look agreed
+  in seconds, because the question it was put named that as a reason. The
+  question no longer does, it says the minutes left, the agent hears the
+  facts that stood (minutes left, paths started, directions with no answer),
+  and the model is told that it uses far less than it knows. Tested; whether
+  the agent then works on through the hour is to be seen in a real run.
+- Two abilities of the start of a run: the view across fields in the
+  question to a mind from outside, and the lines of work said with the
+  result of a request for paths. Whether what the one that leads starts
+  next is of another kind for either is the thing to look for. Other minds
+  asked before the first path were a third until 2026-12-15: now the lead
+  asks one when it judges it worth it (`roguescientist think`), and whether
+  it does, unprompted, is not yet seen in a real run. In a Kaggle Titanic
+  run of 2026-12-15, with nothing in the task against help, it asked no
+  view and no survey in the six minutes before the run was stopped: it
+  wrote the known method from what it knew and, in its first three
+  minutes, started seven research paths of both families, five open ones
+  on light models and two narrow questions on strong ones.
 - The noise of a measure, the gate while the best stands, and what a
   plateau is said with (2026-12-10). All three are tested and none was used
   by a real agent. They were tried on a copy of the record of the ShareChat
@@ -938,19 +957,20 @@ by GPT via Codex.
 
 - **Prior work.** Every agent can search the web, open a page and note what
   a work holds, every search, page and note is kept in the project's
-  record, a literature survey is written before the first research paths,
+  record, the lead can ask for a literature survey (`roguescientist survey`),
   and the Prior work page shows it by lines of work. What is not there yet:
   - One service carries searches, the Claude subscription. Where it is not
     signed in or is at its limit, no agent can search, and no survey is
     started. Which other services have a search of their own has not been
     checked.
-  - The survey runs once, at the start. Nothing reads a source again later
-    to see what is new, and nothing surveys again when the work has stood
-    still.
-  - The survey holds the first research paths for as long as it works, an
-    hour at most. In two real runs it took 9 and 13 minutes. The lead
-    cannot end it early, and a person can only stop it from its own
-    conversation.
+  - The survey runs only when the lead asks (since 2026-12-15). No real run
+    has shown a lead asking for one yet. On 2026-12-12 a lead with the
+    search tools started five paths before its first search, which is why
+    the survey had been made a step of the order: whether a lead asks when
+    it would help is the thing to look for.
+  - Nothing reads a source again later to see what is new.
+  - The lead cannot end a survey early, and a person can only stop it from
+    its own conversation.
   - The survey runs on the lead's agent and model, and that one model
     reads every page itself. On a strong model that is a cost: in one real
     survey of 13 minutes its 125 tool calls returned 778,354 characters to
@@ -1162,6 +1182,18 @@ by GPT via Codex.
 
 ## Behaviour to know about
 
+- **The fence round agents' commands covers what Rogue Scientist runs, not
+  what an agent's own program runs.** On macOS (`sandbox`, on by default) a
+  command of the tools every model shares (`run_command`), a search and a job
+  on this computer write only in the project, Rogue Scientist's home, the
+  temporary folders and the caches. Not fenced: Antigravity, which runs its
+  own tools inside `agy`; an agent started over ACP with tools of its own;
+  and the Claude, Codex and Grok programs themselves, whose own tools are off
+  here. A tool that writes elsewhere by itself is refused: `pip install
+  --user` (into `~/Library/Python`), a global `npm install`, Homebrew. A
+  virtual environment in the project works. Where Rogue Scientist itself runs
+  inside another program's sandbox, nothing more is fenced, and
+  `roguescientist status` says so. Linux and Windows are not fenced.
 - **A long conversation is summarised in what the model is sent.** When a
   model refuses a conversation for its size, or says its room is four
   fifths full, the same model writes a summary of the oldest part, and the

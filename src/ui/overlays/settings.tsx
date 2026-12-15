@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react"
 import { ENDPOINT_PRESETS, DEFAULT_KEYS, DEFAULT_LIMITS, MAX_MINUTES, RESEARCH_ROLES, type ResearchRole } from "../../config/schema"
-import { usualThinking } from "../../board/second"
+import { usualThinking } from "../../collab/second"
 import { chordProblem } from "../../config/config"
 import { PERMISSION_MODES } from "../../core/types"
 import { tildify } from "../../store/paths"
 import { MODE_HELP } from "../status-text"
 import { chordLabel, plain, useApp, useKeys, useTheme, useTopic } from "../context"
 import { BOLD, clamp, crop, fitParts, fuzzy, listKeys, pad, SearchField, windowStart } from "../primitives"
-import { themeByName } from "../theme"
+import { themeByName } from "../../config/theme"
 import { wrapLine } from "../request-text"
 import { fit, Frame, Row, type OverlayProps } from "./frame"
 import { ACCOUNTS, accountSaid, connectAccount, useAccounts } from "../accounts"
@@ -141,6 +141,10 @@ export function Settings({ W, H, props }: OverlayProps) {
       cycle: () => app.configure(raw => { raw.helpers = cfg.helpers === "off" ? "ask" : "off" }) })
     lines.push({ label: "Mascot", value: cfg.mascot ? "shown" : "hidden", cycle: () => app.configure(raw => { raw.mascot = !cfg.mascot }) })
     lines.push({ label: "While agents or jobs work", value: cfg.keep_awake ? "this computer is kept awake" : "this computer may sleep", cycle: () => app.configure(raw => { raw.keep_awake = !cfg.keep_awake }) })
+    lines.push({ label: "Agents' commands", value: process.platform !== "darwin" ? "not fenced (macOS only)" : cfg.sandbox ? "write in their project only" : "write anywhere you can",
+      help: (cfg.sandbox ? "write in their project only: the commands, searches and jobs on this computer of every agent may write in its project, Rogue Scientist's home, the temporary folders and the caches, and nowhere else. What they read and the network are open. Other choice: write anywhere you can."
+        : "write anywhere you can: the commands of agents may write wherever you can. Other choice: write in their project only.") + " Applies to commands started from now on.",
+      cycle: () => app.configure(raw => { raw.sandbox = !cfg.sandbox }) })
 
     lines.push({ head: "Agents and models" })
     const hidden: string[] = []

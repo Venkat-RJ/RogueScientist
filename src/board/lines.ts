@@ -23,7 +23,8 @@
  *
  * What it does not know: it groups by what the one that leads wrote, and not by what a path found.
  */
-import { beats, bestSteps, preciseAll, type ScoreRead } from "../ui/kit/board"
+import { beats, bestSteps, type ScoreRead } from "./score"
+import { preciseAll } from "../core/format"
 
 export interface LinePath {
   name: string
@@ -223,7 +224,7 @@ export function placesOf(d: number[][]): Array<readonly [number, number]> {
 
 /**
  * For each path name, how many of its rows were the best of the run when they were written. A best by no more than
- * the noise of the measure is not one (bestSteps in src/ui/kit/board.ts).
+ * the noise of the measure is not one (bestSteps in src/board/score.ts).
  */
 export function improvedBy(read: ScoreRead | undefined): Map<string, number> {
   const by = new Map<string, number>()

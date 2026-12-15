@@ -48,12 +48,11 @@ Competitions, jobs and files:
 
 1. **A brief goes on the Board.** The agent the person talks to leads the
    work. It writes a brief with its goal.
-2. **Rogue Scientist looks outside while the lead measures.** As soon as the
-   brief is on the Board, it starts [the literature
-   survey](#the-literature-survey-before-the-first-research-paths) and asks
-   [minds from outside](#minds-from-outside), once. In that time the lead
-   measures a baseline with [the noise of its measure](#noise) and looks at
-   the compute.
+2. **The lead measures.** It measures a baseline with [the noise of its
+   measure](#noise) and looks at the compute. It asks another model for a
+   view ([minds from outside](#minds-from-outside)) or for [a literature
+   survey](#the-literature-survey-when-the-lead-asks-for-it) whenever it
+   judges it needs one, and nothing waits for either.
 3. **The lead asks for research paths.** Each request holds a task, a model
    and [a share of the compute](#who-decides-where-a-job-runs). See [Ask for a
    research path](#ask-for-a-research-path).
@@ -184,7 +183,13 @@ is shown, so it:
 - tries the next small step beside the best result,
 - backs the idea that already has a number,
 - sets aside in a sentence the idea that has none,
-- and takes the ideas that fit an hour.
+- takes the ideas that fit an hour,
+- trusts the measure it built,
+- and uses far less than it knows: it settles on the first answer that is good
+  enough and calls the work finished, with methods known for years unused and
+  most of its time left. The one that leads is told this with the Titanic
+  evidence: it said the work was finished ten minutes into an hour, and the
+  same model, asked to go on, gained a point with methods published years ago.
 
 Seeing that in its own work and countering it is left to the model. Nothing in
 it says what to try, and there is no file of how to think or how to choose a
@@ -262,10 +267,8 @@ A request for research paths starts when the record shows:
 2. a measured baseline in the score file with the noise of its measure,
 3. a look at the compute.
 
-Rogue Scientist names whichever prerequisites are missing. Any outside views
-Rogue Scientist asked for at the start also need to come in or reach their
-deadline, and the literature survey has to have ended (see [The web, and the
-record of prior work](#the-web-and-the-record-of-prior-work)).
+Rogue Scientist names whichever prerequisites are missing. Nothing else holds
+the first paths back: no view from outside and no literature survey.
 
 A request is also not started in these cases, each said where it belongs on
 this page:
@@ -274,8 +277,6 @@ this page:
 |---|---|
 | The path has no share of compute | [A path's share](#a-paths-share) |
 | Its model may not be given a path | [Which agent does what](#which-agent-does-what) |
-| The minds asked at the start still think | [Minds from outside](#minds-from-outside) |
-| The literature survey is at work | [The literature survey before the first research paths](#the-literature-survey-before-the-first-research-paths) |
 | Directions have no answer, or the best score stands still, and the task reads like the line of work with the most attempts | [Paths that are not started](#paths-that-are-not-started) |
 
 ### Which model takes a path
@@ -616,17 +617,10 @@ lines](#a-line-of-work-read-against-itself) comes with it.
 
 ### Minds from outside
 
-Minds from outside are asked at four moments.
-
-**Before the first path of a run.** Rogue Scientist asks the agents it asks at
-a plateau, once, as soon as a brief is on the Board:
-
-- what would an agent beginning on this problem be least likely to take,
-- and which other field has solved a problem of this shape.
-
-Each answers in a few lines, with no tools, and all answers reach the lead
-together within 5 minutes. A request for paths made while they think is not
-started, and the answer says by when they are in.
+Minds from outside are asked when the lead asks, and by Rogue Scientist at a
+plateau. Nobody is asked of itself before the first path: whether a view from
+outside is worth having then is the lead's judgement, and its instructions say
+that `roguescientist think` is there.
 
 **At a plateau.** When the best score has hardly moved, Rogue Scientist asks
 what has not been looked at:
@@ -650,7 +644,7 @@ or by the lead with `roguescientist think`.
   for the person.
 - One that only thinks holds none of the places for agents at work.
 
-**When the lead asks.** The lead can also ask one of them itself at any time:
+**When the lead asks.** The lead asks one of them itself at any time:
 
 | Command | What it does |
 |---|---|
@@ -716,18 +710,44 @@ attempts is not started, whether or not a direction waits for an answer.
 
 ## What ends a goal
 
-A goal has a deadline when the person names one. Rogue Scientist ends a goal
-in these cases:
+A goal has a deadline when the person names one: a length of time ("one hour
+from now", "in 2h") or a time of day ("until 15:09", "by 5pm", "until 9am
+tomorrow"). The time counts from the person's message, not from when the lead
+wrote its brief: the brief gives `"minutes"` or `"until"` as `"HH:MM"`, and a
+brief written after the time is up starts no goal. Every message a model is
+sent begins with a line that says the time (`Now: Tuesday 2026-12-15 14:09
+(Asia/Kolkata).`), so the lead can read "four hours from now" itself.
 
-1. **A score the person named is reached**, by a result that was made in the
+Rogue Scientist ends a goal in these cases:
+
+1. **The time the person named is up.**
+2. **A score the person named is reached**, by a result that was made in the
    project. The best result known of others is no such score: it is a fact,
    kept with the goal as "known", it ends nothing, and Rogue Scientist uses it
    only to tell a gain worth the name from one that is not.
-2. **The person stops a turn**, or asks the agent to pause.
-3. **The agent says the goal cannot be reached**, and says so again after
-   another model has looked at it. Rogue Scientist uses a second view to check
-   a claim that the goal cannot be reached when another model is available.
-4. **Something is broken**: a turn fails twice running, two turns in a row are
+3. **The person stops a turn**, or asks the agent to pause.
+4. **The agent says the goal cannot be reached, or that the work is finished**
+   ("Cannot be reached:" or "Finished:" as the last line of a reply; "Finished:"
+   only where the person named no score to stop at), and says so again after
+   another model has looked at the record. Rogue Scientist does not take one
+   model's word:
+   - another model is asked first, never one whose service has said that a
+     usage limit is reached;
+   - while research paths are at work, the claim waits until they have ended,
+     and that is said once;
+   - when no other model can be asked, the goal ends on the agent's word, and
+     the end says so;
+   - when the model that was asked gave no answer, the end says that too, and
+     not that the record was looked at;
+   - the model asked about "Finished:" is told how many minutes of the time
+     the person gave are left, and that gains shrunk inside the noise of the
+     measure are no reason: the noise is the limit of the measure, not of the
+     problem. It is asked whether the result is at what the problem allows,
+     and if not, for up to three methods, known or new, that were not used;
+   - with its answer the agent is told what stood when it said so: the
+     minutes left, how many research paths it had started, and how many
+     directions had no answer.
+5. **Something is broken**: a turn fails twice running, two turns in a row are
    stopped at a limit, or eight turns in a row that Rogue Scientist asked for
    log no attempt.
 
@@ -744,12 +764,19 @@ in these cases:
 
 Quitting Rogue Scientist with `Ctrl+Q` keeps the goal.
 
-- The research paths that were at work end with the window, and the lead
-  starts new ones.
+- A research path that was at work goes on when Rogue Scientist is opened
+  again, in its own conversation, for the minutes it had left: the time
+  Rogue Scientist was closed is not counted. It is told when Rogue Scientist
+  was closed, what is left of its time and which of its jobs still run.
+- A path does not go on when the goal has ended, the lead ended the path, or
+  less than a minute of its time was left.
+- A literature survey the lead asked for that was at work starts again, on
+  what its record holds. Other sub agents that are not research paths, and
+  views from outside, end with the window.
 - Jobs go on while Rogue Scientist is closed.
 - When it is opened again the lead is told whether its own turn was cut, which
-  of the agents it had asked for ended with the closing, and how each job that
-  had not ended stands now.
+  research paths went on, which other agents ended with the closing, and how
+  each job that had not ended stands now.
 
 ### When the computer sleeps
 
@@ -911,17 +938,35 @@ Three things stay with what was made in the project:
 2. the best of a research path is the best of what that path made,
 3. a result brought in is no gain of the line of work that wrote its row.
 
-### The literature survey before the first research paths
+### The literature survey, when the lead asks for it
 
-As soon as a brief is on the Board, Rogue Scientist starts one sub agent that
-writes a literature survey of the problem.
+The lead asks for a literature survey when it judges it needs one, with what
+it wants looked at:
+
+```sh
+roguescientist survey "packings proved optimal, and the bounds on the side"
+```
+
+Rogue Scientist then starts one sub agent that writes a literature survey of
+the problem.
 
 - It searches the web for what is published, reads the works and notes each
   one in the record with its line of work.
 - It runs no experiment.
-- It works beside the lead, which measures its baseline in that time.
+- It works beside the lead, and nothing waits for it.
 - It is the lead's agent on the lead's model, it has the hour every research
   path has, and the Sub agents pane shows it as `prior-work`.
+
+The lead is told, in its instructions, that a survey is there and what it
+does. When to ask is its own judgement. Until 2026-12-15 Rogue Scientist
+started the survey itself as soon as a brief was on the Board, and research
+paths waited for it. In a race on Kaggle Titanic the lead knew the problem and
+finished three minutes in, with the survey still reading. The person decided
+that the agents know enough, try things themselves first, and pull in the
+literature when they need help to see wider.
+
+`roguescientist survey` alone says how the survey of the project stands and
+what the record holds.
 
 **How it is done.** How a literature survey is done is a skill: one file,
 `src/prior/skills/literature-survey/SKILL.md`, which the survey is given whole
@@ -941,10 +986,8 @@ and which a person can read and change. It says:
 
 It asks for no advice about what the research should try.
 
-**While it is at work.** A request for research paths that comes while the
-survey is at work is not started, and the answer says so: "the literature
-survey that Rogue Scientist started when the brief was on the Board (it
-reaches you when it ends, by 14:32 at the latest)".
+**While it is at work.** Research paths start and work as they would
+without it. A second survey is not asked for while one is at work.
 
 **When it ends.** Rogue Scientist keeps the survey as written in
 `.roguescientist-research/prior-work/survey.md` and tells the lead once. The
@@ -960,12 +1003,15 @@ lead gets:
 
 **When it is started.**
 
-- The survey is started once for a run and kept with it, so a restart starts
-  no second one.
-- One that was cut when Rogue Scientist was closed is the exception: it is
-  started again when the run is opened, on the record the first one left.
-- It is not started for a run that has already started a path, nor where no
-  signed-in service can carry a search.
+- At the lead's next reply after it asked, or the end of its turn, whichever
+  comes first.
+- Once for each ask: a restart starts no second one. The lead may ask again
+  later in the work, for instance when the best score stands still.
+- One that was cut when Rogue Scientist was closed is started again when the
+  run is opened, on the record the first one left, and the lead's note of the
+  restart says so.
+- Where no signed-in service can carry a search, none is started, and the
+  lead is told why.
 - `ROGUESCIENTIST_SURVEY=off` switches it off, and
   `ROGUESCIENTIST_SURVEY_MODEL` names another model of the lead's agent for
   it.
@@ -1484,6 +1530,11 @@ The file's byte count, checksum and job are kept with the request
 - For Kaggle, Rogue Scientist saves the provider submission reference.
 - When Kaggle has scored a submission the person sent, Rogue Scientist says
   the public and private score to the agent that leads in that project, once.
+  Where the file had a score here when it was prepared, the same message says
+  how far Kaggle's public score is from it, and how many times the noise of
+  the project's measure that is: "The file scored 0.8492 here when it was
+  prepared: Kaggle's public score is 0.05016 below that, 13 times the noise of
+  the measure here (0.004)." A fact, with no advice.
 - Use `research scores RELEASE_ID` to refresh public and private scores when
   Kaggle supplies them.
 - Historical submissions have their own provider references.

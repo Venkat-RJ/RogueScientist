@@ -73,8 +73,8 @@ when its tests pass. Say in the pull request which of the two you have.
 - A model service: one file in `src/providers/`. See
   [docs/extending.md](docs/extending.md).
 - A machine for jobs: `src/compute/`.
-- Something an agent is told, or a command's answer: `src/cli.ts`,
-  `src/compute/cli.ts`, `src/collab/`, `src/board/`.
+- Something an agent is told, or a command's answer: `src/commands/`,
+  `src/collab/` (`prompts.ts`), `src/board/`.
 - Something on the screen: the pane in `src/ui/`, with what can be
   computed as a plain function in `src/ui/kit/` and a test beside it.
 

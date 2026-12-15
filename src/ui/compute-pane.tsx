@@ -15,9 +15,11 @@ import { BoardView } from "./board-pane"
 import { ComputeGlance, computeHeadline, computeHeadlines, type ComputePage } from "./compute-glance"
 import { plain, useActive, useApp, useKeys, useTheme } from "./context"
 import { Section } from "./section"
-import type { Board, Panel } from "./kit/blocks"
+import type { Board, Panel } from "../core/blocks"
 import { Card, cardInner, FramedCards } from "./kit/components"
-import { fit, span, type Tone } from "./kit/layout"
+import { fit } from "./kit/layout"
+import { type Tone } from "../core/blocks"
+import { span } from "../core/format"
 import { BOLD, windowStart } from "./primitives"
 
 const PANELS = ["Resources", "Runtimes", "Jobs"] as const

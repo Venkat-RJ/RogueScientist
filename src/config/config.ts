@@ -2,7 +2,7 @@ import { accessSync, chmodSync, constants, existsSync, lstatSync, readFileSync, 
 import { basename, dirname, resolve } from "node:path"
 import { EFFORTS, PERMISSION_MODES as ALL_MODES, type Effort } from "../core/types"
 import { configPath } from "../store/paths"
-import { THEMES } from "../ui/theme"
+import { THEMES } from "./theme"
 import { DEFAULT_CONFIG, DEFAULT_KEYS, DEFAULT_LIMITS, MAX_MINUTES, RESEARCH_ROLES, type ResearchRole, type AgentRoleConfig, type Config, type EndpointConfig, type LimitsConfig, type WorkflowConfig } from "./schema"
 
 export interface ConfigIssue { path: string; message: string; level: "error" | "warning"; needsModelSelection?: boolean }
@@ -104,6 +104,7 @@ export function validateConfig(raw: unknown): { config: Config; issues: ConfigIs
   if (raw.reasoning_effort !== undefined) { if (!EFFORTS.includes(raw.reasoning_effort as Effort)) err("reasoning_effort", `"reasoning_effort" must be one of ${EFFORTS.join(", ")}.`); else config.reasoning_effort = raw.reasoning_effort as Effort }
   if (raw.mascot !== undefined) { if (typeof raw.mascot !== "boolean") err("mascot", `"mascot" must be true or false.`); else config.mascot = raw.mascot }
   if (raw.keep_awake !== undefined) { if (typeof raw.keep_awake !== "boolean") err("keep_awake", `"keep_awake" must be true or false.`); else config.keep_awake = raw.keep_awake }
+  if (raw.sandbox !== undefined) { if (typeof raw.sandbox !== "boolean") err("sandbox", `"sandbox" must be true or false.`); else config.sandbox = raw.sandbox }
   if (raw.default_mode !== undefined) { if (raw.default_mode !== "general" && raw.default_mode !== "laboratory") err("default_mode", `"default_mode" must be general or laboratory.`); else config.default_mode = raw.default_mode }
   if (raw.startup !== undefined) { if (raw.startup !== "new" && raw.startup !== "restore") err("startup", `"startup" must be new or restore.`); else config.startup = raw.startup }
   if (raw.helpers !== undefined) { if (raw.helpers !== "ask" && raw.helpers !== "off") err("helpers", `"helpers" must be ask or off.`); else config.helpers = raw.helpers }

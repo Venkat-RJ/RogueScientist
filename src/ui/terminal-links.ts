@@ -7,11 +7,6 @@ export async function copyTerminalText(text: string, renderer: CliRenderer) {
   } else if (!renderer.copyToClipboardOSC52(text)) throw new Error("Clipboard unavailable")
 }
 
-export async function openSignInUrl(url: string) {
-  const argv = process.platform === "darwin" ? ["/usr/bin/open", "-n", "-u", url] : ["xdg-open", url]
-  if (await Bun.spawn(argv, {stdin:"ignore", stdout:"ignore", stderr:"ignore"}).exited !== 0) throw new Error("Browser unavailable")
-}
-
 export class HubSignInLink {
   private partial = ""
   private decoder = new TextDecoder()

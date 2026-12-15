@@ -83,6 +83,11 @@ export interface Config {
    * minutes into a run and through the hour of every research path (a live run, 2026-12-11; src/core/awake.ts).
    */
   keep_awake: boolean
+  /**
+   * Agents' commands, searches and jobs on this computer write only in their project, Rogue Scientist's home, the
+   * temporary folders and the caches (macOS, src/core/sandbox.ts). What they read and the network are not fenced.
+   */
+  sandbox: boolean
   /** What a launch opens: a fresh conversation, or the tabs and panes from last time. */
   startup: "new" | "restore"
   /** The mode a new tab starts in. */
@@ -161,6 +166,7 @@ export const DEFAULT_CONFIG: Config = {
   permission_mode: "allow-all",
   mascot: true,
   keep_awake: true,
+  sandbox: true,
   startup: "new",
   default_mode: "general",
   helpers: "ask",

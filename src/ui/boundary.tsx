@@ -5,7 +5,7 @@ import { useKeyboard } from "@opentui/react"
 import { logDir, tildify } from "../store/paths"
 import { chordLabel, matches, plain, useKeys, useTheme } from "./context"
 import { BOLD } from "./primitives"
-import { THEMES } from "./theme"
+import { THEMES } from "../config/theme"
 
 const logFile = () => join(logDir(), "roguescientist.log")
 /** Write an interface error where it can be found later. Never throws: this runs while something is already wrong. */

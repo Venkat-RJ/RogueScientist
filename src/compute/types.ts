@@ -47,6 +47,8 @@ export interface ComputeUsage {
   cpuAveragePercent?: number
   cpuPeakPercent?: number
   memoryBytes?: number
+  /** The most memory the job held at any look, on this computer: `memoryBytes` is the last look alone. */
+  memoryPeakBytes?: number
   /** What the machine the job ran on has, where the job itself reports it (Kaggle, Hugging Face): the whole that the readings are a part of. */
   cpuCount?: number
   memoryTotalBytes?: number

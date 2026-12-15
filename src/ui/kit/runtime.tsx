@@ -6,11 +6,14 @@ import { useState } from "react"
  */
 import { useTheme } from "../context"
 import { BOLD, Markdown, clock } from "../primitives"
-import { excerpt, REPLY_SHOWN, type ReportRow } from "../../collab/helpers"
+import { REPLY_SHOWN, excerpt, type ReportRow } from "../../core/handoff"
 import { Card, Checklist, FoldCue, FoldedText, Tree, cardHead, cardInner } from "./components"
-import { localLinks, overall, type Delegation, type FileChange, type HelperView, type Outcome, type Step } from "./derive"
-import { agentMark } from "./marks"
-import { FOLD_TASK, STATE, distinct, fit, padTo, span, wrapText, type State, type TreeNode } from "./layout"
+import { localLinks, overall, type Delegation, type HelperView, type Outcome, type Step } from "./derive"
+import { type FileChange } from "../../core/stretch"
+import { agentMark } from "../../core/marks"
+import { FOLD_TASK, fit, padTo, wrapText } from "./layout"
+import { STATE, type State, type TreeNode } from "../../core/blocks"
+import { distinct, span } from "../../core/format"
 
 const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`
 /** A pane at least this wide says when a handoff happened, in its heading. */

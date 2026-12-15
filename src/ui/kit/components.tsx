@@ -9,13 +9,13 @@
 import { createContext, useContext, useState, type ReactNode } from "react"
 import { useTheme } from "../context"
 import { BOLD, ITALIC, Markdown, Spinner } from "../primitives"
-import type { Theme } from "../theme"
-import type { Block, Brief, FindingStatus } from "./blocks"
-import { splitBlocks } from "./blocks"
-import type { FileChange } from "./derive"
+import type { Theme } from "../../config/theme"
+import type { Block, Brief, FindingStatus } from "../../core/blocks"
+import { STATE, splitBlocks, type Bar, type Metric, type Series, type State, type Tone, type TreeNode } from "../../core/blocks"
+import type { FileChange } from "../../core/stretch"
 import { panelLine } from "./board"
 import { sectionBottom, sectionTop } from "./section"
-import { STATE, TREND_CELLS, barRows, figure, fit, fold, metricRows, padTo, plotRows, progressCells, scaleEnds, sparkline, tableLines, treeColumns, treeRows, wrapText, type Bar, type FoldAt, type Metric, type Series, type State, type Tone, type TreeNode } from "./layout"
+import { TREND_CELLS, barRows, figure, fit, fold, metricRows, padTo, plotRows, progressCells, scaleEnds, sparkline, tableLines, treeColumns, treeRows, wrapText, type FoldAt } from "./layout"
 
 const BAR = { topLeft: "", topRight: "", bottomLeft: "", bottomRight: "", horizontal: "", vertical: "▌", topT: "", bottomT: "", leftT: "", rightT: "", cross: "" } as any
 const w = (s: string) => Bun.stringWidth(s)

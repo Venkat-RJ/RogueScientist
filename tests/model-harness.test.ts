@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { join } from "node:path"
 import { roguescientist, fixture } from "./cli-helpers"
 import { endpointProvider } from "../src/providers/openai"
-import { makeLab, tempDir } from "./helpers"
+import { makeLab, tempDir, timed, untimed } from "./helpers"
 
 function modelServer() {
   const requests: any[] = []
@@ -12,7 +12,7 @@ function modelServer() {
     const body = await req.json() as any
     requests.push(body)
     const last = body.messages.at(-1)
-    const write = last.role === "user" && last.content === "write the file"
+    const write = last.role === "user" && untimed(String(last.content)) === "write the file"
     const delta = write ? { tool_calls: [{ index: 0, id: "call_write", function: { name: "write_file", arguments: JSON.stringify({ path: "result.txt", content: "roguescientist wrote this" }) } }] }
       : { content: last.role === "tool" ? "Finished." : "Continued." }
     const chunk = { choices: [{ delta, finish_reason: write ? "tool_calls" : "stop" }] }
@@ -59,7 +59,8 @@ endpoints:
     expect(resumed.code).toBe(0)
     expect(JSON.parse(resumed.stdout.trim().split("\n").at(-1)!)).toMatchObject({ sessionId: first.sessionId, provider: "second", model: "second-model", reason: "completed" })
     const body = model.requests.at(-1)
-    expect(body.messages.filter((m: any) => m.role === "user").map((m: any) => m.content)).toEqual(["write the file", "continue"])
+    // the conversation moved to another model is read from what was kept, as it was written: the time is on the new message only
+    expect(body.messages.filter((m: any) => m.role === "user").map((m: any) => m.content)).toEqual(["write the file", timed("continue")])
     expect(body.messages.find((m: any) => m.role === "tool")?.tool_call_id).toBe(body.messages.find((m: any) => m.tool_calls)?.tool_calls[0].id)
   } finally { model.server.stop(true) }
 })
@@ -99,7 +100,7 @@ test("F3's retarget operation switches a live connection in place", async () => 
     expect(await lab.retarget(s.record.id, { provider: "second", model: "second" })).toEqual({ ok: true })
     await lab.send(s.record.id, "continue")
     expect((await lab.waitForTurn(s.record.id)).reason).toBe("completed")
-    expect(model.requests.at(-1).messages.filter((m: any) => m.role === "user").map((m: any) => m.content)).toEqual(["remember this", "continue"])
+    expect(model.requests.at(-1).messages.filter((m: any) => m.role === "user").map((m: any) => m.content)).toEqual(["remember this", timed("continue")])
   } finally { await lab.shutdown(); model.server.stop(true) }
 })
 
@@ -174,7 +175,7 @@ echo '{"type":"result","subtype":"success","num_turns":1,"result":"'"$reply"'","
   const first = sent(0), second = sent(2)
   expect(first.type).toBe("user"); expect(first.message.role).toBe("user")
   expect(first.message.content.length).toBe(1)
-  expect(JSON.parse(first.message.content[0].text).history.at(-1).content).toBe("what does a.txt say")
+  expect(JSON.parse(first.message.content[0].text).history.at(-1).content).toEqual(timed("what does a.txt say"))
   // the second reply: the first part to the letter, and one part with what came since
   expect(second.message.content.length).toBe(2)
   expect(second.message.content[0]).toEqual(first.message.content[0])

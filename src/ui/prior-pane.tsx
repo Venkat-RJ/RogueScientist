@@ -1,6 +1,6 @@
 /**
  * The Prior work page of a conversation that leads research: the literature survey of the project. How the survey
- * stands that Rogue Scientist starts before the first research paths, what is established, the lines of work with the
+ * stands that the agent that leads asked for, what is established, the lines of work with the
  * works of each, what is open, and the lists of the record (prior/store.ts). The rows are made in kit/prior.ts;
  * this draws them.
  *
@@ -18,10 +18,10 @@ import { readScoreFile } from "../board/judge"
 import { searchRoutes } from "../prior/search"
 import { PRIOR_DIR, SURVEY_FILE, readRows, readSurvey } from "../prior/store"
 import { SURVEY } from "../prior/survey"
-import { pathOf } from "../collab/helpers"
+import { SCORE_FILE, pathOf } from "../core/name"
 import { plain, useApp, useKeys, useTheme, useTopic } from "./context"
 import { BOLD } from "./primitives"
-import { SCORE_FILE, latestBrief } from "./kit/board"
+import { latestBrief } from "../core/blocks"
 import { fit, wrapText } from "./kit/layout"
 import { priorView, type PriorTone } from "./kit/prior"
 

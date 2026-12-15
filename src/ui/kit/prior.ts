@@ -59,10 +59,10 @@ export function surveyLine(rows: PriorRow[], f: PriorFacts): { t: string; tone: 
   const s = surveyOf(rows)
   if (!s) return f.canSearch === false
     ? { t: "No literature survey is started here: no signed-in service can carry a search of the web.", tone: "muted" }
-    : { t: "No literature survey has been started. Rogue Scientist starts one when a brief is on the Board, before the first research paths.", tone: "muted" }
+    : { t: "No literature survey has been asked for. The agent that leads asks for one when it judges it needs it.", tone: "muted" }
   // its hour is over and the record has no end of it: Rogue Scientist was closed while it worked
   if (s.state === "started" && s.ends && f.now > s.ends + 60_000) return { t: `The literature survey began at ${day(s.began, f.now)} and the record has no end of it: Rogue Scientist was closed while it was at work.`, tone: "text" }
-  if (s.state === "started") return { t: `The literature survey is at work since ${day(s.began, f.now)}${s.ends ? ` and is ended by ${clock(s.ends)} at the latest` : ""}. Research paths wait for it.`, tone: "run" }
+  if (s.state === "started") return { t: `The literature survey is at work since ${day(s.began, f.now)}${s.ends ? ` and is ended by ${clock(s.ends)} at the latest` : ""}.`, tone: "run" }
   if (s.state === "ended") return { t: `The literature survey ended at ${day(s.at, f.now)} after ${minutes(s.at - s.began)} and went to the agent.`, tone: "text" }
   return { t: `The literature survey ended at ${day(s.at, f.now)} after ${minutes(s.at - s.began)} and brought no survey${s.why ? `: ${s.why.replace(/[.\s]+$/, "")}` : ""}.`, tone: "text" }
 }

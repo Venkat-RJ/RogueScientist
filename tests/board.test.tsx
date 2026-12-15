@@ -1,5 +1,5 @@
 /**
- * The board: the checks on what an agent may name (src/ui/kit/blocks.ts), the reading of the files it names
+ * The board: the checks on what an agent may name (src/core/blocks.ts), the reading of the files it names
  * (src/board/feed.ts), what is drawn from them (src/ui/kit/board.ts, src/ui/board-pane.tsx), and the pane Rogue Scientist
  * opens beside the conversation (src/boot.ts).
  */
@@ -11,15 +11,24 @@ import { FEED_LIMITS, Feed, groupRuns, parseRow, pickPictures, splitDelimited, t
 import { bestRow, readScoreFile } from "../src/board/judge"
 import { rowHash } from "../src/board/row-identity"
 import { FEEDBACK_LAYOUT, FEEDBACK_OPENING, boardProblems, dataFiles, feedbackText, refusedBoards, seenHint } from "../src/board/feedback"
-import { boardFacts, boardText, layoutProblems } from "../src/board/seen"
+import { boardFacts, layoutProblems } from "../src/board/seen"
+import { boardText } from "../src/ui/board-text"
 import { helperScoreHint, isScoreFile, triedHere } from "../src/board/memory"
 import { inflateSync } from "node:zlib"
 import type { Item } from "../src/core/types"
-import { BLOCKS_HINT, BLOCK_LIMITS, parseBlock, parsePartial, sourceProblem, type Board, type Panel } from "../src/ui/kit/blocks"
-import { attemptsOf, bestSteps, beyond, breaksOf, heatmapView, HEAT_MOST, RUNS_SHOWN, wideSources, imagesView, pictureSources, spreadSources, squaresView, SCORE_FILE, boardShown, scoreFileFault, scorePanel, scoreView, bestSoFar, boardTotals, clock, columnAll, latestBoard, metricsView, metricsWarnings, numbers, oddNotes, onlyCounted, panelLine, plotView, precise, preciseAll, readScore, rowsOf, sameDecimals, shortAll, runsView, sourcesOf, statsOf, thin, thinAt, waiting, written, panelData, barsView, waitingOf, medianOf } from "../src/ui/kit/board"
+import { BLOCKS_HINT, BLOCK_LIMITS, latestBoard, parseBlock, parsePartial, sourceProblem, type Board, type Panel } from "../src/core/blocks"
+import { bestSoFar, boardShown, boardTotals, columnAll, medianOf, panelLine, pictureSources, sameDecimals, scoreFileFault, scorePanel, shortAll, spreadSources, thin, thinAt, wideSources } from "../src/ui/kit/board"
+import { HEAT_MOST, barsView, heatmapView, imagesView, squaresView } from "../src/ui/kit/cells"
+import { attemptsOf, scoreView } from "../src/ui/kit/score-view"
+import { RUNS_SHOWN, metricsView, metricsWarnings, runsView } from "../src/ui/kit/runs"
+import { plotView } from "../src/ui/kit/plot"
+import { SCORE_FILE } from "../src/core/name"
+import { numbers, oddNotes, panelData, rowsOf, sourcesOf, statsOf, waiting, waitingOf } from "../src/board/panels"
+import { bestSteps, beyond, breaksOf, onlyCounted, readScore } from "../src/board/score"
+import { clock, precise, preciseAll, written } from "../src/core/format"
 import { scaleEnds, tableLines, wrapText } from "../src/ui/kit/layout"
 import { encodePng, hexRgb, lightness, mixRgb, rasterPlot, rasterShapes, rasterTiles, rgbHex, scaleOf, shapesPlace, smooth, ticks } from "../src/ui/kit/raster"
-import { THEMES } from "../src/ui/theme"
+import { THEMES } from "../src/config/theme"
 import { RUNS, stepOf } from "../tools/board-demo"
 import { tempDir, until } from "./helpers"
 
@@ -122,7 +131,7 @@ describe("a board as an agent hands it over", () => {
 
 describe("reading the files a board names", () => {
   test("one panel that cannot be read does not cost the board: the others are drawn, the one left out is named, and the agent is told its number", () => {
-    const { panelNumber } = require("../src/ui/kit/blocks") as typeof import("../src/ui/kit/blocks")
+    const { panelNumber } = require("../src/core/blocks") as typeof import("../src/core/blocks")
     const { boardProblems } = require("../src/board/feedback") as typeof import("../src/board/feedback")
     const text = JSON.stringify({ type: "board", title: "Search", panels: [
       { type: "plot", title: "A", source: "a.jsonl", y: ["loss"] },

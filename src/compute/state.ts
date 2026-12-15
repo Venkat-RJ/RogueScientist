@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite"
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { randomUUID } from "node:crypto"
+import { OWN_BIN } from "../core/process"
 
 export const failure = (error: unknown) => error instanceof Error ? error.message : String(error)
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT"
@@ -187,8 +188,9 @@ export function requestStop(directory: string) {
 export function spawnWorker(root: string, kind: "job" | "lease", id: string, stateFile: string, recovering = false) {
   const log = openSync(join(dirname(stateFile), "worker.log"), "a", 0o600)
   try {
+    // the worker of the code agents' commands run: the copy the interface made at its start, where it made one (core/pin.ts)
     const proc = Bun.spawn([
-      process.execPath, "--no-env-file", "--config=/dev/null", join(import.meta.dir, "worker.ts"),
+      process.execPath, "--no-env-file", "--config=/dev/null", join(OWN_BIN, "..", "src", "compute", "worker.ts"),
       root, kind, id, ...(recovering ? ["recover"] : []),
     ], { stdin: "ignore", stdout: log, stderr: log, detached: true })
     writeState(stateFile, { pid: proc.pid, at: Date.now() })

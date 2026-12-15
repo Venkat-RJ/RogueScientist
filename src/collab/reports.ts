@@ -11,15 +11,24 @@
  */
 import type { Store } from "../store/db"
 import { pathEndedKey, sharesOf, type PathEnded } from "../compute/share"
-import type { ScoreRead } from "../ui/kit/board"
-import { precise } from "../ui/kit/board"
-import { span } from "../ui/kit/layout"
+import type { ScoreRead } from "../board/score"
+import { precise, span } from "../core/format"
+import type { HelperAsk } from "../core/handoff"
 
 export interface PathReport { at: number; text: string }
 /** When a path began and the minutes it has: written when it starts, so that another process can say what is left. */
 export interface PathTime { started: number; minutes?: number }
 export const pathReportsKey = (sessionId: string) => `path:reports:${sessionId}`
 export const pathTimeKey = (sessionId: string) => `path:time:${sessionId}`
+/**
+ * What a path was asked, kept while it is at work, so that a path at work when Rogue Scientist closed goes on at the
+ * next start (Helpers.resume). Cleared when the path ends. `started` and `minutes` are those of PathTime.
+ */
+export interface PathAsk { lead: string; ask: HelperAsk; started: number; minutes?: number }
+export const pathAskKey = (sessionId: string) => `path:ask:${sessionId}`
+/** When Rogue Scientist was closed with the path at work: written as it closes. After a crash the path's last entry says it. */
+export interface PathPaused { at: number }
+export const pathPausedKey = (sessionId: string) => `path:paused:${sessionId}`
 
 export function reportsOf(store: Store, sessionId: string): PathReport[] {
   const all = store.get<PathReport[] | null>(pathReportsKey(sessionId), null)

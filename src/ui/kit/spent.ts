@@ -13,7 +13,8 @@
  */
 import type { Spent } from "../../core/types"
 import type { SpentNow, SpentPart } from "../../board/spent"
-import { fit, padTo, span, wrapText } from "./layout"
+import { fit, padTo, wrapText } from "./layout"
+import { dollars, hours, span, tokens } from "../../core/format"
 
 export type SpentTone = "bright" | "text" | "muted" | "faint" | "line"
 /** A part of a row: words in a tone of the theme, or in the colour of a service. */
@@ -25,25 +26,6 @@ export interface SpentView {
   lines: SpentLine[]
   /** The rows that are always shown; the rest is what a click opens. */
   top: number
-}
-
-/** Hours of work, as short as says them: "84.8 h", "457 h", "12 min" under an hour. */
-export function hours(ms: number, unit = true): string {
-  const h = ms / 3_600_000
-  if (h > 0 && h < 1) return unit ? `${Math.max(1, Math.round(ms / 60_000))} min` : h.toFixed(1)
-  const n = h >= 100 ? Math.round(h).toLocaleString("en-US") : h.toFixed(1)
-  return unit ? `${n} h` : n
-}
-/** A count of tokens: "673M", "2.1M", "45K". */
-export function tokens(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e10 ? 0 : 1)}B`
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e8 ? 0 : 1)}M`
-  if (n >= 1e3) return `${Math.round(n / 1e3)}K`
-  return String(Math.round(n))
-}
-/** Dollars: cents under a thousand, whole above. */
-export function dollars(n: number): string {
-  return n >= 1000 ? `$${Math.round(n).toLocaleString("en-US")}` : `$${n.toFixed(2)}`
 }
 
 /** The first of the parts by size, and the rest as one. */

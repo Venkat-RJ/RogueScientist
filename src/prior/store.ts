@@ -73,7 +73,7 @@ export interface NoteRow {
   /** What came of running it here, where it was run: the number reached, and that it was. */
   replayed?: string
 }
-/** The literature survey that Rogue Scientist starts before the first research paths: when it began, and how it ended. */
+/** The literature survey the agent that leads asked for: when it began, and how it ended. */
 export interface SurveyRow {
   kind: "survey"; at: number
   /** The conversation that surveys, and the one it surveys for. */

@@ -19,119 +19,31 @@
  *
  * Nothing here plans or decides: whether to ask is the agent's choice, whether to allow it is the person's.
  */
-import type { Lab, LiveSession } from "../core/lab"
+import type { Lab } from "../core/lab"
+import type { LiveSession } from "../core/session-types"
+import type { Store } from "../store/db"
 import { titleFrom } from "../core/lab"
-import { EFFORTS, uid, type Effort, type Item, type PermissionRequest, type Provider } from "../core/types"
-import { keptFor } from "../core/kept"
-import { distinct, span } from "../ui/kit/layout"
+import { uid, type PermissionRequest, type Provider } from "../core/types"
+import { distinct, precise, span } from "../core/format"
 import { KEEP_OPENING, KEEP_TOGETHER, kept } from "../board/keep"
 import { KNOWN_OF_A_PATH } from "./drawbacks"
 import { readScoreFile } from "../board/judge"
-import { stillReached } from "../providers/limits"
+import { stillReached } from "../core/limits"
 import { providerForRuntime } from "./runner"
-import { addReport, pathTimeKey, reportsOf, rowsWords } from "./reports"
-import { precise } from "../ui/kit/board"
-import { agentMark } from "../ui/kit/marks"
+import { addReport, pathAskKey, pathPausedKey, pathTimeKey, reportsOf, rowsWords, type PathAsk, type PathPaused } from "./reports"
+import { agentMark } from "../core/marks"
 import { parseShare, pathEndedKey, setShare, shareOf, shareText, shareWritten, SHARE_FORM, type PathEnded, type Share } from "../compute/share"
 import { directionsSaid, heldForDirections } from "./directions"
 import { NAME } from "../core/name"
 import { awakeTimeout, sleptBetween } from "../core/awake"
 import { SURVEY_TITLE } from "../prior/survey"
+import { BRIEF_OPENING, oneLine, parseDelegates, type HelperAsk } from "../core/handoff"
+import { PATH_GO_ON, PATH_RAN_NOTHING, PATH_RESUMED, QUIET_GO_ON, ROUNDS_GO_ON } from "./prompts"
 
-export interface HelperAsk {
-  agent: string; model?: string; task: string
-  /** The research path this helper works on, by the short name the asking agent gave it. */
-  path?: string
-  /** How long the asking agent gives it. Rogue Scientist ends it then. */
-  minutes?: number
-  /** The compute the asking agent allots to the path, as it wrote it: "local:6 kaggle" (src/compute/share.ts). */
-  compute?: string
-  /** The reasoning effort the asking agent wants this one run at, where its agent takes one. */
-  effort?: Effort
-  /** The direction a mind from outside named that this path takes up, as the asking agent wrote it (board/directions.ts). */
-  from?: string
-}
-/** Said to a path whose turn ended at the number of tool calls of one turn while its time is not over. */
-/**
- * The time every research path has (ROGUESCIENTIST_PATH_MINUTES): Rogue Scientist ends it then, and the one that leads may give it
- * less and never more. Until 2026-12-09 a path had no time unless the one that leads named one, and was sent on
- * with "take your next idea" after every report: in a live run of 12 hours 48 paths were started, the one that led
- * ended 7 of them, none could end itself, and the rest worked until a restart of Rogue Scientist cut them. One wrote 6,378
- * rows without a full score among them, one read 100 million tokens for no gain. The person decided, of that run,
- * that a path is to be ended, and that every sub agent has a budget so that none is stuck in a loop for ever: one
- * hour at most for each, and the lead can end it before that.
- */
-export const PATH_MINUTES = Number(process.env.ROGUESCIENTIST_PATH_MINUTES) || 60
-/** The minutes a path has, from those its request named: its budget where none was named or more was asked for. */
-export const pathMinutes = (asked: number) => (asked > 0 && asked < PATH_MINUTES ? asked : PATH_MINUTES)
-/** What a path is asked when its turn ended with a report and the goal it works for is still open. The person
- *  wants many models exploring as a swarm, and running long, for as long as the goal is open: with paths that
- *  ended at their first result, 22 of 26 were gone in twelve minutes and the one that leads worked on alone (a
- *  live run, 2026-12-07). Nothing here says what to try. How a path ends is said once, in its task (a turn that
- *  runs nothing), and not here: offered at each report ("say so in one line and run nothing"), two strong models
- *  took it word for word after one idea of two minutes (a live run, 2026-12-08). */
-const PATH_GO_ON = (asker: string, left?: number, of?: number) => `Your report is kept in the record, where ${asker}, which leads, reads it when it chooses: it was sent to nobody, and nobody answers it. The goal is still open, so your path goes on${left !== undefined && of ? `: about ${left} of its ${of} minutes ${left === 1 ? "is" : "are"} left, and Rogue Scientist ends it then` : ""}. Take your next idea: what you now most want to know about this problem, whether it carries what you found further or is a direction no path has taken (roguescientist ideas shows what the others are on). Say it and run it, and write again when you have learned something that is new, not after each try that changed nothing.`
-/** What a path is asked once when Rogue Scientist stopped its turn because nothing came from the model (limits.max_quiet_minutes).
- *  One model call that never answered is a fault of the line and not of the path: a path at work for twenty minutes
- *  was ended as failed over one such call, with its jobs and its ideas (a live run, 2026-12-08). Two such turns in
- *  a row end it, as they do for the one that leads (board/keep.ts). */
-const QUIET_GO_ON = (why: string) => `Your last turn was stopped by Rogue Scientist: ${why}. That is a fault of the connection to the model and not of your work, and nothing is lost: go on from where you were.`
-/** Said once to a path that was asked to go on and answered in words only. A lighter model wrote "I'm continuing
- *  with a different direction: I'll test whether..." and ended its turn there; the turn had run nothing, so the path
- *  was ended as one that had no more (a live run, 2026-12-08). It is told how a path ends, and has one more turn. */
-const PATH_RAN_NOTHING = "Your last turn ran nothing. A path ends with a turn that runs nothing, so this one ends unless you run your next idea now."
-const ROUNDS_GO_ON = "Your last turn reached the number of tool calls Rogue Scientist allows in one turn and ended there. Nothing is lost: go on from where you were."
-export interface Helper { /** When it began, and how many reports of it are kept in the record (collab/reports.ts). */ started?: number; reports?: number; /** Its end was said to the one that leads when it happened, with its report. */ told?: boolean; /** How many attempts of its own stood in the score file when it last reported and went on. */ rows?: number; sessionId: string; agent: string; name: string; task: string; status: "running" | "completed" | "failed" | "stopped"; output?: string; error?: string; path?: string; minutes?: number; /** Rogue Scientist ended it at the time its task gave it. */ ended?: string }
+export interface Helper { /** When it began, and how many reports of it are kept in the record (collab/reports.ts). */ started?: number; reports?: number; /** Its end was said to the one that leads when it happened, with its report. */ told?: boolean; /** How many attempts of its own stood in the score file when it last reported and went on. */ rows?: number; sessionId: string; agent: string; name: string; task: string; status: "running" | "completed" | "failed" | "stopped"; output?: string; error?: string; path?: string; minutes?: number; /** The minutes it was given in all, where it went on after a restart with what was left of them (`minutes`). */ of?: number; /** Rogue Scientist ended it at the time its task gave it. */ ended?: string }
 type TurnResult = { reason: string; error?: string; output: string }
 
-/**
- * What the agent that leads research is told: how the work is led, and that the choices are its own. No number of
- * paths, no model and no machine is named here: those are decided each time from what is so then, which Rogue Scientist
- * says beside this (the agents and models signed in, the compute and what it is doing).
- */
-export const ORCHESTRATE = [
-  "When this work is research toward a score, you lead it as its orchestrator, and the person wants the goal reached in the least time: what can run side by side runs side by side.",
-  // In runs in which the one that leads thought of four approaches in its first minutes and gave one to each sub
-  // agent, the person saw the opposite of what was meant (2026-12-07): the sub agents are there to explore side by
-  // side, so that much is explored fast, and a lead that controls that much explores few approaches and few ideas.
-  // What the lead adds comes later, not at the start.
-  "The person brings in several models so that many ideas are explored at once, each model with ideas of its own: exploring is the sub agents' work, and what you add comes after it, from what they find. An approach that you name in a task is one idea, yours, carried out by another model, and that model's own ideas are then never tried.",
-  'A sub agent is started as a research path, all of them in one reply so that they run at the same time: <roguescientist-delegate agent="ID" model="NAME" path="short-name" minutes="N" compute="MACHINES">A complete, self-contained task.</roguescientist-delegate>',
-  'What minds from outside name as worth a look is kept as rows, each with who named it and what became of it (roguescientist directions). A path that takes one up says so on its request with from="NAME", one you looked at yourself is answered with what it showed: roguescientist directions done NAME "what it showed", and one you will not take is set aside with a reason: roguescientist directions aside NAME "why". While rows have no answer, a path that joins the line of work with the most attempts is not started. The same holds while the best score stands still, from when Rogue Scientist said so until a real gain: a path that takes a direction up starts then, and so does one whose task is of another line of work.',
-  // The person decided, 2026-12-09, of a run whose 48 paths were each held to the best score, began from the best
-  // file and brought one real gain in 12 hours, that the first place cannot be the whole purpose, because that
-  // biases the work: curiosity alone is to drive a path, and it may then reach a better score than any that exists.
-  "The task of a path that explores says the problem, how a result is measured and with which program, and what must not be done. It gives no number to beat: the person wants the paths driven by curiosity and not by the best score, because a path that is held to the best score begins from the best file, reads as no gain in its first hour, and never leaves it. What a path learned, and whether that is new beside what the record holds, is what counts for it, read against its own start; the best score is what you and the person follow. It names no approach: the sub agent finds its own, says each idea in a line before it runs it (roguescientist ideas, which shows it what the other paths are on, so that no two run the same experiment), and tries several side by side through sub agents of its own. No path asks you before it tries an idea, and none waits for you: asking would only slow the exploring down.",
-  "What you add is what no single path can: you read what the paths find (their rows in the score file, roguescientist ideas, roguescientist paths and roguescientist path NAME for what each has reported), keep what holds when it is checked, put together what two paths found apart, move compute to what climbs and away from what does not, and start further paths. A task of yours names an approach only when a result gives the reason: a finding that deserves another mind or more compute, two results worth combining, a direction that the list of ideas shows nobody has taken.",
-  `path is a short name of your choosing for the approach, by which the person follows it. Every path has ${PATH_MINUTES} minutes and Rogue Scientist ends it then, with what it brought: minutes gives a path less time, never more, and a path that was still finding something when its time ended is carried on by a new path that you start from its files. Within its time a path does not stop at its first result: what it reports is kept in the record and is not sent to you, and the path goes on with its next idea until you end it (roguescientist path end NAME "why"), its time is up, or the goal ends. roguescientist paths says in a line how every path stands, and roguescientist path NAME what that path has reported. A path that only answers in words and runs nothing ends with its answer. While paths are at work nothing asks you to go on: a turn of yours begins when there is something for you to do, which is a path that ended, failed or asks for compute, a real gain of the best score, or a best score that has hardly moved for long. With that last one comes what the work since was made of, as counts: how long its jobs ran, the minutes its paths were given, and the compute that stands unused. What is said then reaches you when it is said, also in the middle of a turn of yours, and with it comes what was kept for you meanwhile because nothing in it asked for you.`,
-  "A sub agent is a researcher in its own right: it finds its ideas, plans, runs its experiments side by side, climbs, and reports what it reached and what it learned. It brings in sub agents of its own for ideas that can run at the same time.",
-  // a lead wrote "do not touch the shared score ledger" in every task, against what Rogue Scientist tells each path: their attempts were on no Board and in no other path's sight (a live run, 2026-12-07)
-  "Rogue Scientist tells each path to append its own attempts to the score file, each row with the path's name, and never to change a row that is there: that is how the person follows every path on the Board, and how the paths see each other's attempts and do not run the same experiment twice. A task that forbids it hides that path's attempts from both.",
-  // the person wanted every bias taken out and the choice of any model left to the one that leads, as the core of the product: different models bring different ideas and different approaches (2026-12-07). Until then this line said which kind of model suits which kind of path.
-  "Which agent and which model a path gets is yours to choose each time, from all that are listed for you, and Rogue Scientist prefers none.",
-  // the person pointed out, 2026-12-07, that Codex has many models (6.2, 6.1, sol, luna, terra) and that each of them counts as a different model here
-  // the person, 2026-12-08, asked a lead in a run for one sub agent from Claude on the fable 5.2 model with xhigh reasoning
-  'A path runs at the reasoning effort Rogue Scientist is set to. To run one path at another, add effort="LEVEL" to its request (low, medium, high, xhigh, max): GPT via Codex and Claude take it, each at the nearest level its model offers, and the other agents run as they do.',
-  "The models of one agent are different models too, each a choice of its own: several paths can go to the same agent with a different model each, at the same time. roguescientist goal says which models of an agent have had a path and which none.",
-  // the person saw, of two runs in which GPT, Claude and Gemini were brought in and the free models never, that no model from OpenRouter had been used even once (2026-12-07)
-  // and, of a run in which the four paths were one model of each agent, that only one model of Codex was used: that was to be fixed, and the work to go as a swarm (2026-12-07)
-  // the person, 2026-12-07, after swarms that began with every model at once, wanted the fast and cheap models started first and the stronger models of each family brought in later, once something has come of the first
-  "The person wants this to work as a swarm that grows: many models exploring at the same time on ideas of their own, and not one path for each agent. It begins with the fast and light models of each agent, several side by side: they answer in seconds and take little of what the person's subscriptions allow. The stronger models of the same families come in after that, when there are results for them to build on: every new path is given the attempts made so far, so a strong model then starts from what the light ones found and not from nothing. When that moment has come is yours to judge from the results (the first measured attempts, an idea that deserves a stronger mind, a score that stands still), and it is not to be put off for long: what the light models cannot find, waiting does not find either. Which models of a family are the light ones and which the strong ones you know from their names and from what is said of each in the list. A different model brings a different idea, the models of one agent as much as those of another, and each is asked in a way that fits what it allows (the free requests of a router are few, and the models of one subscription share its limit). roguescientist goal names the agents and the models that have had no path yet. One that failed at its start or said its usage limit is reached is the exception, and with it the other models that share that limit. When the service of an agent answers that there are too many requests at once, its paths wait and ask again, and roguescientist goal says how often that happened and how long they waited: how many paths that agent carries side by side is yours to set from it.",
-  // The person first, of a run whose brief gave Colab to one path and Kaggle to another before either had an experiment, found it bad that the lead decides which experiment runs on which compute before the work has started. Then every agent chose a machine for each job by itself, and 50 of 54 jobs went to this computer while the others stood idle. And so the person decided that the lead allots the compute from what the sub agents need, and that a sub agent uses what the lead has given it (all 2026-12-07).
-  'Compute is yours to allot, and only yours: you know what there is (roguescientist compute resources) and what is free now (roguescientist compute now), and the paths know what their work needs. Each path you start gets its share on the request, as compute="...": the machines it may use while it runs, by name, with the cores of this computer where you limit them, for example compute="local:6 kaggle" or compute="colab" (the names are local, kaggle, colab, hf; "none" for a path that runs no job). Set it when the path starts, from what is free at that moment and what that path\'s work needs, so that together the shares cover every machine and none is given twice over what it holds. A share is no plan of experiments: which job runs on which machine of its share is the path\'s choice when it starts the job, and your own jobs name their machine with --runtime.',
-  'A path that needs other or more asks you (a message from that path, at any time): roguescientist compute allot PATH MACHINES sets its new share, and roguescientist compute shares says, for each path, what it has, what it runs now, for how long it has run nothing, and how many of its cores its jobs really used; and for this computer how many cores are given out against how many it has, and which machine is given to no path. roguescientist goal names the paths whose compute stands unused. With many paths at work this is where the waste is: move compute from a path that leaves it idle to one that waits.',
-  // the person, 2026-12-07, of a run that gave two paths four cores each and left the rest of fifteen and three other machines unused, wanted the most compute used and no resource wasted
-  // and, when that wish was passed over (a path given to Kaggle ran here, and three machines stood idle for an hour), no longer wanted it left to choice
-  "The person requires every connected machine that costs nothing to be at work on the goal for as long as it is open, and none of it wasted: this is not left to choice, and roguescientist goal and roguescientist compute now say which machine stands idle whenever you ask. A small fixed share for each path leaves the rest unused: size how wide each search runs at once to what is free when it starts, and send jobs to the machines beyond this computer as well as to it. They are added to what this computer does and do not take its place: work that all goes away leaves this computer, with all its cores, idle (a live run did that, with one path on Colab's two cores and fifteen here unused).",
-  "A request for sub agents ends your turn. Where a goal is open, your next turn begins as soon as the paths have started, with what your request came to: which paths started, which agents and models have no path, and which machines are given to none. After that turn you are not asked to go on while paths are at work: your next one begins with what a path says. The report of a path comes to you when it is written, while the others go on, and one that fails or gives up early is heard of at once, with the compute it leaves unused. Compute that you gave to a path and that stands unused is said to you once. Further paths can be started at any time, beside those at work, with the same request: in place of one that failed, or when a machine or an agent stands unused.",
-  "When the paths report, compare what they reached, end the ones that do not pay (roguescientist path end), go deeper where one does, and start further paths where a model stands idle. Work alone when the next step is one line of thought.",
-].join(" ")
-
-/** A path's name as it is kept: what a person can read in a title and a program can put in a row. */
-const pathName = (text: string | undefined) => text?.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || undefined
-/** The name of the path in a helper's title ("↳ contact-lp · Try the..."), or nothing when it has none. */
-export const pathOf = (title: string) => /^↳ ([a-z0-9][a-z0-9-]*) · /.exec(title)?.[1]
-export interface Batch { id: string; leadId: string; startedAt: number; userSelected?: boolean; /** Rogue Scientist brought the helper in by itself, and why: the score stood still (src/board/second.ts). */ byRogueScientist?: string; /** Rogue Scientist ended it at its time limit: what the helper had said by then still goes back. */ timedOut?: string; state: "asking" | "running"; helpers: Helper[]; requestId?: string; /** The conversation the person is asked in: their own, also when a helper of it asks. */ askedIn?: string; stopped?: boolean; unknown: string[]; /** One entry for each helper at work: more are added when the one that leads starts further paths beside them. */ work?: Promise<void>[] }
+export interface Batch { id: string; leadId: string; startedAt: number; userSelected?: boolean; /** Rogue Scientist brought the helper in by itself, and why: the score stood still (src/collab/second.ts). */ byRogueScientist?: string; /** Rogue Scientist ended it at its time limit: what the helper had said by then still goes back. */ timedOut?: string; state: "asking" | "running"; helpers: Helper[]; requestId?: string; /** The conversation the person is asked in: their own, also when a helper of it asks. */ askedIn?: string; stopped?: boolean; unknown: string[]; /** One entry for each helper at work: more are added when the one that leads starts further paths beside them. */ work?: Promise<void>[] }
 
 /** How many times in a row an agent is told that its request came before the steps it needs. */
 export const MAX_REFUSALS_TOLD = 3
@@ -141,24 +53,7 @@ export const MAX_HELPERS_PER_REQUEST = 4
 export const KEPT_ASK_MS = 10 * 60_000
 const MAX_RESULT_CHARS = 8000
 const MAX_TASK_SHOWN = 6000
-/** How much of a task the asking conversation shows, and how much of a reply its results message shows. */
-export const ASK_SHOWN = 240, REPLY_SHOWN = 200, TASK_LABEL = 72
 export const HELPER_TOOL = "roguescientist:helpers"
-
-
-export function parseDelegates(text: string): HelperAsk[] {
-  const out: HelperAsk[] = []
-  for (const m of text.matchAll(/<roguescientist-delegate\s+([^>]*)>([\s\S]*?)<\/roguescientist-delegate>/g)) {
-    const agent = /agent="([^"]+)"/.exec(m[1]!)?.[1]?.trim(), model = /model="([^"]+)"/.exec(m[1]!)?.[1]?.trim()
-    const path = pathName(/path="([^"]+)"/.exec(m[1]!)?.[1]), minutes = Number(/minutes="([^"]+)"/.exec(m[1]!)?.[1])
-    const compute = /compute="([^"]*)"/.exec(m[1]!)?.[1]?.trim()
-    const effort = EFFORTS.find(level => level === /effort="([^"]*)"/.exec(m[1]!)?.[1]?.trim().toLowerCase())
-    const from = /from="([^"]*)"/.exec(m[1]!)?.[1]?.trim()
-    const task = m[2]!.trim()
-    if (agent && task) out.push({ agent, model: model || undefined, task, ...(path ? { path, minutes: pathMinutes(minutes) } : minutes > 0 && minutes <= 24 * 60 ? { minutes } : {}), ...(compute ? { compute } : {}), ...(effort ? { effort } : {}), ...(from ? { from } : {}) })
-  }
-  return out
-}
 
 /**
  * What the agent said in the turn that just ended. A message the person had queued may already have
@@ -176,7 +71,6 @@ function endedTurn(s: LiveSession): { answers: Array<{ id: string; text: string 
   }
   return { answers, superseded }
 }
-const oneLine = (text: string, max: number) => { const t = text.replace(/\s+/g, " ").trim(); return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t }
 const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`)
 
 export class Helpers {
@@ -204,7 +98,7 @@ export class Helpers {
    * said of these minds then says so: "has seen nothing of this work, nor what the others say" was no longer the
    * whole of it once a mind was shown a line of each earlier answer.
    */
-  askFresh(leadId: string, asks: Array<{ ask: HelperAsk; who: string; before?: boolean }>, fact: string, limitMs: number, start = false): string | undefined {
+  askFresh(leadId: string, asks: Array<{ ask: HelperAsk; who: string; before?: boolean }>, fact: string, limitMs: number): string | undefined {
     const lead = this.lab.session(leadId)
     if (!lead) return "the conversation is not open"
     const can = asks.map(a => ({ ...a, provider: this.findAny(a.ask.agent) })).filter((a): a is { ask: HelperAsk; who: string; before?: boolean; provider: Provider } => !!a.provider)
@@ -214,15 +108,14 @@ export class Helpers {
     const minutes = Math.max(1, Math.round(limitMs / 60_000))
     const told = can.some(a => a.before) ? ` ${can.length === 1 ? "It" : "Each"} was told how the answers of minds asked before began, a line each.` : ""
     const whos = can.map(a => a.who), all = whos.length === 1 ? whos[0]! : `${whos.slice(0, -1).join(", ")} and ${whos.at(-1)}`
-    if (start) this.lab.addNotice(leadId, "info", `Before the first research paths, Rogue Scientist asked ${all} what an agent beginning on this problem would be least likely to take. ${can.length === 1 ? "It has" : "They have"} seen the brief and nothing else, and only ${can.length === 1 ? "thinks" : "think"}; the agent hears ${can.length === 1 ? "its answer when it comes" : "their answers when the last has come"}, within ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`)
-    else this.lab.addNotice(leadId, "info", can.length === 1
+    this.lab.addNotice(leadId, "info", can.length === 1
       ? `The best score has hardly moved. Rogue Scientist asked ${all}, which has seen nothing of this work, what has not been looked at.${told} It only thinks; the agent hears its answer when it comes.`
       : `The best score has hardly moved. Rogue Scientist asked ${all}, which have seen nothing of this work, what has not been looked at.${told} They only think, each without the other${can.length > 2 ? "s" : ""}; the agent hears their answers when the last has come.`)
     const cut = (answer: string) => answer.length > MAX_RESULT_CHARS ? `${answer.slice(0, MAX_RESULT_CHARS)}\n… (cut here; ${answer.length - MAX_RESULT_CHARS} more characters are in that agent's own conversation)` : answer
     const one = async (a: { ask: HelperAsk; who: string; provider: Provider }, name: string): Promise<{ who: string; answer?: string; none?: string }> => {
       const session = this.lab.createSession({
         target: { provider: a.provider.id, ...(a.ask.model ? { model: a.ask.model } : {}), ...(a.ask.effort ? { effort: a.ask.effort } : {}) }, cwd: lead.record.cwd,
-        title: `↳ ${name} · ${start ? "A view before the work begins" : "What has not been looked at"}`, parentId: leadId, role: "helper", permissionMode: "read-only", thinks: true,
+        title: `↳ ${name} · What has not been looked at`, parentId: leadId, role: "helper", permissionMode: "read-only", thinks: true,
       })
       let late = false
       // its minutes are minutes awake, as a path's are: three views were ended as late in a night the computer slept
@@ -242,11 +135,6 @@ export class Helpers {
     void Promise.all(can.map((a, i) => one(a, names[i]!))).then(got => {
       // with the answers: that what they named is kept as rows, and how the rows stand
       const withRows = (text: string) => { let rows = ""; try { rows = directionsSaid(this.lab.store, leadId) } catch { /* said without it */ } return this.wake(leadId, rows ? `${text}\n\n${rows}` : text) }
-      if (start) {
-        const came = got.filter(g => g.answer), missing = got.filter(g => !g.answer).map(g => `From ${g.who} ${g.none}.`).join(" ")
-        if (!came.length) return this.wake(leadId, `Rogue Scientist asked ${all} for a view from outside before the first research paths. ${missing}`)
-        return withRows(`Before the first research paths, Rogue Scientist asked ${all} what an agent beginning on this problem would be least likely to take, and which other field has solved a problem of its shape. ${got.length === 1 ? "It has" : "Each has"} seen the problem as your brief has it and nothing else${got.length > 1 ? `, nor what ${got.length > 2 ? "the others say" : "the other says"}` : ""}, and ran nothing: ${got.length === 1 ? "it" : "they"} only thought. What ${came.length === 1 && got.length === 1 ? "it says" : came.length === 1 ? "one says" : "they say"}, as written and not checked by anyone:\n\n${came.map(g => `From ${g.who}:\n\n${g.answer}`).join("\n\n")}${missing ? `\n\n${missing}` : ""}`)
-      }
       if (got.length === 1) {
         const g = got[0]!
         if (g.answer) withRows(`${fact}\n\nRogue Scientist asked ${g.who} what has not been looked at. It has seen nothing of this work and ran nothing: it only thought.${told} What it says, as it wrote it and not checked by anyone:\n\n${g.answer}`)
@@ -265,7 +153,7 @@ export class Helpers {
   /** The survey of prior work that is at work for a conversation now, and by when Rogue Scientist ends it (askSurvey). */
   private surveying = new Map<string, { sessionId: string; ends: number }>()
   /**
-   * The survey of prior work, started by Rogue Scientist before the first research paths (prior/survey.ts): one conversation
+   * The survey of prior work, started when the one that leads asks for it (prior/survey.ts): one conversation
    * of its own that searches the web, reads sources and notes them in the project's record. It works with the
    * tools and the permissions of the one that leads, since the readers of Kaggle and Hugging Face are commands, and
    * it has the time every research path has. A turn of it that ends at the number of tool calls of one turn goes
@@ -310,7 +198,7 @@ export class Helpers {
       // nothing to say: Rogue Scientist is closing, and the survey is started again when it is opened
       if (said === undefined) return
       this.log(leadId, "survey.ended", "roguescientist", got.report ? "The literature survey ended and was given to the agent" : `The literature survey brought no survey: ${got.none}`, { sessionId: id })
-      if (this.lab.session(leadId)) this.wake(leadId, said || `The literature survey that Rogue Scientist started before the first research paths has ended${got.none ? ` and brought no survey: ${got.none}` : ""}. Research paths no longer wait for it.`)
+      if (this.lab.session(leadId)) this.wake(leadId, said || `The literature survey you asked for has ended${got.none ? ` and brought no survey: ${got.none}` : ""}.`)
     })
     return undefined
   }
@@ -380,6 +268,12 @@ export class Helpers {
    */
   ended(leadId: string): Batch | undefined { return this.unreported.get(leadId) }
   private unreported = new Map<string, Batch>()
+  /**
+   * Whether the model Rogue Scientist last brought in for a conversation answered anything: undefined while none has
+   * ended. A look that came back "(no reply)" is no look, and the keeper does not say that another model had looked.
+   */
+  answered(leadId: string): boolean | undefined { return this.answers.get(leadId) }
+  private answers = new Map<string, boolean>()
   /** Every helper of a conversation that is working right now. */
   running(leadId: string): Helper[] { return this.batches.get(leadId)?.helpers.filter(h => h.status === "running") ?? [] }
 
@@ -524,6 +418,7 @@ export class Helpers {
     if (lead.elsewhere || (!during && ["working", "waiting"].includes(lead.record.status)) || this.active(leadId)) return "a turn or a helper is still running"
     if (!this.findFor(ask)) return `${this.notStarted(ask)} is not available`
     this.spent.set(leadId, 0)
+    this.answers.delete(leadId)
     void this.request(lead, [ask], true, why).catch(err => this.lab.addNotice(leadId, "warn", `The other model could not be started: ${(err as Error).message}`))
     // A second opinion that takes long holds up the agent that waits for it (a model that reasons at length took
     // more than three minutes over three ideas, in a live run). At the limit it is ended, and the agent goes on.
@@ -801,15 +696,25 @@ export class Helpers {
       if (read && !("error" in read)) { try { setShare(this.lab.store, session.record.id, { lead: leadId, path: ask.path!, machines: read.machines, at: Date.now(), ...(ask.from ? { from: ask.from } : {}) }) } catch { /* the path runs, unchecked */ } }
       batch.helpers.push({ sessionId: session.record.id, agent: provider.id, name: provider.name, task: ask.task, status: "running", started: Date.now(), ...(ask.path ? { path: ask.path } : {}), ...(ask.minutes ? { minutes: ask.minutes } : {}) })
       if (ask.path) { try { this.lab.store.set(pathTimeKey(session.record.id), { started: Date.now(), ...(ask.minutes ? { minutes: ask.minutes } : {}) }) } catch { /* roguescientist paths says it without its time */ } }
+      // what it was asked, so that it goes on after a restart where it was at work (resume)
+      if (ask.path && !lead.record.parentId && !batch.byRogueScientist && !batch.userSelected) { try { this.lab.store.set(pathAskKey(session.record.id), { lead: leadId, ask, started: Date.now(), ...(ask.minutes ? { minutes: ask.minutes } : {}) } satisfies PathAsk) } catch { /* it ends with the window, as before */ } }
       this.onHelper?.(leadId, session.record.id, first + i, first + asks.length)
     }
     const mine = batch.helpers.slice(first)
     this.log(leadId, "helpers.started", "roguescientist", `Started ${list(mine.map(h => h.name))} for "${lead.record.title}"`, { helpers: mine.map(h => ({ sessionId: h.sessionId, agent: h.agent, task: h.task })) })
     this.changed(leadId)
     batch.work ??= []
-    for (const [i, h] of mine.entries()) {
-      const ask = asks[i]!.ask
-      batch.work.push((async () => {
+    for (const [i, h] of mine.entries()) batch.work.push(this.work(lead, batch, h, asks[i]!.ask, this.brief(lead, asks[i]!.ask, h.sessionId)))
+  }
+
+  /**
+   * One helper of a batch, followed to its end: its first message, then for a research path of an open goal its
+   * next idea after each report, until its time is up, the goal ends or the one that leads ends it. `first` is the
+   * task, or for a path that goes on after a restart what it is told of that.
+   */
+  private async work(lead: LiveSession, batch: Batch, h: Helper, ask: HelperAsk, first: string) {
+      const leadId = lead.record.id
+      const asker = this.lab.providers.get(lead.record.provider)?.name ?? lead.record.provider
       const started = Date.now()
       // the time its task gave it: at its end the helper is stopped, with whatever it brought in itself
       // minutes awake: a computer that slept through a path's hour has not given it the hour (src/core/awake.ts)
@@ -820,7 +725,7 @@ export class Helpers {
         void this.lab.cancel(h.sessionId)
       }, h.minutes * 60_000) : undefined
       limit?.unref()
-      let end: TurnResult = batch.stopped ? { reason: "cancelled", output: "" } : await this.lab.ask(h.sessionId, this.brief(lead, ask, h.sessionId), { source: "collab", from: batch.byRogueScientist ? "Rogue Scientist" : batch.userSelected ? "you" : asker })
+      let end: TurnResult = batch.stopped ? { reason: "cancelled", output: "" } : await this.lab.ask(h.sessionId, first, { source: "collab", from: batch.byRogueScientist || h.of ? "Rogue Scientist" : batch.userSelected ? "you" : asker })
       // a helper that asked for helpers of its own has not answered yet when that turn ends: its answer is what it
       // says once they have reported to it
       const follow = async () => {
@@ -842,12 +747,12 @@ export class Helpers {
       // time reaches it by working (80 calls in 19 of its 40 minutes, in a live run, 2026-12-07) and was ended as
       // failed, with its jobs still running. Its time is its limit: the turn goes on as the next one, as it does
       // for the one that leads (board/keep.ts).
-      while (h.minutes && !batch.stopped && !h.ended && end.reason === "limit" && /tool rounds/i.test(end.error ?? "")) {
+      while (h.minutes && !batch.stopped && !h.ended && !this.closing && end.reason === "limit" && /tool rounds/i.test(end.error ?? "")) {
         end = await this.lab.ask(h.sessionId, ROUNDS_GO_ON, { source: "collab", from: "Rogue Scientist" })
         await follow()
       }
       if (end.reason === "completed") quiet = 0
-      else if (h.path && !batch.stopped && !h.ended && quiet < 1 && /nothing came from .+ for [\d.]+ minutes/.test(end.error ?? "")) {
+      else if (h.path && !batch.stopped && !h.ended && !this.closing && quiet < 1 && /nothing came from .+ for [\d.]+ minutes/.test(end.error ?? "")) {
         quiet++
         end = await this.lab.ask(h.sessionId, QUIET_GO_ON((end.error ?? "").replace(/[.\s]+$/, "")), { source: "collab", from: "Rogue Scientist" })
         continue
@@ -863,16 +768,84 @@ export class Helpers {
       if (!this.goesOn(lead, batch, h, end, did)) break
       this.reportedBeside(lead, h, end.output)
       went++
-      end = await this.lab.ask(h.sessionId, PATH_GO_ON(asker, h.minutes ? Math.max(0, Math.round(h.minutes - (Date.now() - started) / 60_000)) : undefined, h.minutes), { source: "collab", from: "Rogue Scientist" })
+      end = await this.lab.ask(h.sessionId, PATH_GO_ON(asker, h.minutes ? Math.max(0, Math.round(h.minutes - (Date.now() - started) / 60_000)) : undefined, h.of ?? h.minutes), { source: "collab", from: "Rogue Scientist" })
       }
       limit?.clear()
+      // Rogue Scientist is closing: the path is not at its end, and goes on at the next start (pause, resume)
+      if (this.closing) return
+      try { this.lab.store.set(pathAskKey(h.sessionId), null) } catch { /* resumed at most once more, and ended then */ }
       h.output = end.output
       h.status = end.reason === "completed" ? "completed" : end.reason === "cancelled" ? "stopped" : "failed"
       if (h.status !== "completed") h.error = end.reason === "cancelled" ? h.ended ?? batch.timedOut ?? "stopped by the person before it finished" : end.error ?? `turn ${end.reason}`
       this.changed(leadId)
-        this.endedBeside(lead, batch, h)
-      })())
+      this.endedBeside(lead, batch, h)
+  }
+
+  /** Rogue Scientist is closing: each research path at work is written down as paused, to go on at the next start. */
+  private closing = false
+  pause(now = Date.now()) {
+    this.closing = true
+    for (const batch of this.batches.values()) for (const h of batch.helpers) {
+      if (h.status !== "running" || !h.path) continue
+      try { if (this.lab.store.get<PathAsk | null>(pathAskKey(h.sessionId), null)) this.lab.store.set(pathPausedKey(h.sessionId), { at: now } satisfies PathPaused) } catch { /* its last entry says when */ }
     }
+  }
+
+  /**
+   * The research paths that were at work when Rogue Scientist closed go on, each in its own conversation, for the
+   * minutes it had left: the time Rogue Scientist was closed is not counted. Until 2026-12-15 every path ended with
+   * the window, and the one that leads started new ones (the comparison with the harnesses of Anthropic and OpenAI,
+   * which keep an agent's work across a restart). A path goes on only where the goal of the one that leads is open,
+   * the one that leads did not end it, and time is left. Says, for each conversation that leads, the paths that went on.
+   */
+  resume(now = Date.now()): Map<string, string[]> {
+    const went = new Map<string, string[]>(), byLead = new Map<string, Array<{ h: Helper; ask: HelperAsk; first: string }>>()
+    let rows: ReturnType<Store["sessions"]> = []
+    try { rows = this.lab.store.sessions(1_000_000).filter(r => r.parentId) } catch { return went }
+    for (const r of rows) {
+      let asked: PathAsk | null = null
+      try { asked = this.lab.store.get<PathAsk | null>(pathAskKey(r.id), null) } catch { continue }
+      if (!asked?.ask?.path) continue
+      const drop = () => { try { this.lab.store.set(pathAskKey(r.id), null); this.lab.store.set(pathPausedKey(r.id), null) } catch { /* looked at again at the next start */ } }
+      const lead = this.lab.session(asked.lead), path = this.lab.session(r.id)
+      const goal = (() => { try { return this.lab.store.get<{ objective?: string; until?: number; owner?: string } | null>(`kept:${asked.lead}`, null) } catch { return null } })()
+      const ended = (() => { try { return this.lab.store.get<PathEnded | null>(pathEndedKey(r.id), null) } catch { return null } })()
+      if (!lead || !path || ended || !goal?.objective || (goal.until ?? 0) <= now + 60_000 || this.lab.spaceOf(lead) !== "laboratory") { drop(); continue }
+      if (goal.owner && goal.owner !== this.lab.store.mark() && this.lab.store.live(goal.owner)) continue // another Rogue Scientist keeps it
+      if (path.record.status === "working" || path.record.status === "waiting" || this.batches.get(asked.lead)?.helpers.some(h => h.sessionId === r.id)) continue
+      let paused: number | undefined
+      try { paused = this.lab.store.get<PathPaused | null>(pathPausedKey(r.id), null)?.at } catch { /* read from its entries */ }
+      // after a crash nothing was written as it closed: its last entry is when it last worked
+      paused ??= (() => { try { return this.lab.store.lastItems(r.id, 1)[0]?.ts } catch { return undefined } })() ?? now
+      const used = Math.max(0, paused - asked.started - sleptBetween(asked.started, paused))
+      const of = asked.minutes, left = of ? Math.floor(of - used / 60_000) : undefined
+      if (left !== undefined && left < 1) { drop(); continue }
+      const provider = this.lab.providers.get(r.provider)
+      const h: Helper = { sessionId: r.id, agent: r.provider, name: provider?.name ?? r.provider, task: asked.ask.task, status: "running", started: now - used, path: asked.ask.path, ...(left !== undefined ? { minutes: left, of } : {}) }
+      try {
+        this.lab.store.set(pathPausedKey(r.id), null)
+        this.lab.store.set(pathTimeKey(r.id), { started: now - used, ...(of ? { minutes: of } : {}) })
+        this.lab.store.set(pathAskKey(r.id), { ...asked, started: now - used })
+      } catch { /* it goes on with what it had */ }
+      const kin = new Map(rows.map(x => [x.id, x.parentId]))
+      const under = (id: string | undefined) => { for (let x = id, n = 0; x && n < 8; x = kin.get(x), n++) if (x === r.id) return true; return false }
+      const jobs = (this.jobsNow?.() ?? []).filter(j => under(j.sessionId)).map(j => `${j.id} on ${j.machine}`)
+      byLead.set(asked.lead, [...(byLead.get(asked.lead) ?? []), { h, ask: asked.ask, first: PATH_RESUMED(paused, now, left, of, jobs) }])
+    }
+    for (const [leadId, paths] of byLead) {
+      const lead = this.lab.session(leadId)!
+      let batch = this.batches.get(leadId)
+      const fresh = !batch
+      batch ??= { id: uid("b"), leadId, startedAt: now, state: "running", helpers: [], unknown: [] }
+      this.batches.set(leadId, batch)
+      batch.work ??= []
+      for (const p of paths) { batch.helpers.push(p.h); batch.work.push(this.work(lead, batch, p.h, p.ask, p.first)) }
+      went.set(leadId, paths.map(p => p.h.path!))
+      this.log(leadId, "helpers.resumed", "roguescientist", `Went on after a restart: ${list(paths.map(p => `${p.h.path} (${p.h.name})`))}`)
+      this.changed(leadId)
+      if (fresh) void this.finish(lead, batch, 0).catch(() => { /* each path's end was said when it happened */ })
+    }
+    return went
   }
 
   /**
@@ -890,7 +863,7 @@ export class Helpers {
    * path asked only for words ends with its answer, as before.
    */
   private goesOn(lead: LiveSession, batch: Batch, h: Helper, end: TurnResult, did: boolean): boolean {
-    if (!h.path || lead.record.parentId || batch.stopped || h.ended || end.reason !== "completed" || !did) return false
+    if (!h.path || lead.record.parentId || batch.stopped || h.ended || this.closing || end.reason !== "completed" || !did) return false
     if (this.lab.spaceOf(lead) !== "laboratory" || !kept.get(lead.record.id)?.objective) return false
     try { if (this.lab.store.get<PathEnded | null>(pathEndedKey(h.sessionId), null)) return false } catch { /* it goes on */ }
     return true
@@ -910,7 +883,7 @@ export class Helpers {
   /** What a path did, said with its end: how long it worked, what it wrote in the score file and how often it reported. */
   private account(lead: LiveSession, h: Helper): string {
     const parts: string[] = []
-    if (h.started) parts.push(`It worked for ${span(Date.now() - h.started - sleptBetween(h.started))}${h.minutes ? ` of its ${h.minutes} minutes` : ""}.`)
+    if (h.started) parts.push(`It worked for ${span(Date.now() - h.started - sleptBetween(h.started))}${h.of ?? h.minutes ? ` of its ${h.of ?? h.minutes} minutes` : ""}.`)
     try {
       const read = readScoreFile(lead.record.cwd), own = (read?.rows ?? []).filter(r => String(r.row.path ?? "").trim() === h.path)
       const scores = own.filter(r => !r.out && !r.outside && Number.isFinite(r.score)).map(r => r.score)
@@ -967,11 +940,18 @@ export class Helpers {
     // goal is open its next turn begins with the keeper's one line (src/board/keep.ts), once for this round. Nothing
     // is said about what to do in it.
     if (!batch.byRogueScientist && !batch.userSelected && !lead.record.parentId && batch.helpers.every(h => h.path)) { try { this.saidStarted(lead, batch, asks.length) } catch { /* it goes on when the report comes */ } }
+    return this.finish(lead, batch, dropped)
+  }
 
+  /** Waits for every helper of a batch, then gives the one that asked what they came to. */
+  private async finish(lead: LiveSession, batch: Batch, dropped: number): Promise<TurnResult | undefined> {
+    const leadId = lead.record.id
     // every helper of the batch, also the ones started beside the first while these were at work
     for (let seen = 0; seen < (batch.work?.length ?? 0);) { const upTo = batch.work!.length; await Promise.all(batch.work!.slice(seen, upTo)); seen = upTo }
+    if (this.closing) return undefined
 
     this.batches.delete(leadId)
+    if (batch.byRogueScientist) this.answers.set(leadId, batch.helpers.some(h => !!(h.output ?? "").trim()))
     this.changed(leadId)
     this.log(leadId, "helpers.finished", "roguescientist", batch.helpers.map(h => `${h.name}: ${h.status}`).join(", "))
     if (!this.lab.session(leadId)) return undefined // the asking conversation was removed in the meantime
@@ -1035,95 +1015,3 @@ export class Helpers {
   }
 }
 
-/**
- * The beginning of a reply as one line of plain words: no headings, list marks or emphasis. Code and tables are
- * left out, since a row of a table cut off in the middle says nothing; a name with an underscore in it stays whole.
- * A link is its words without its address, and a line drawn across the reply is not part of what it says.
- */
-export function excerpt(markdown: string, max: number): string {
-  // a line drawn across the reply (a rule, or a heading with a rule beside it) is decoration, and a link reads as its words
-  const lines = markdown.replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1").split("\n").filter(l => !/^\s*\|/.test(l) && !/^\s*[-─═*_]{3,}\s*$/.test(l) && !/[─═━]{5,}/.test(l))
-  // the entries of a list were on lines of their own: a mark between them keeps them apart on one line
-  const plain = lines.map(l => (/^\s*(?:[-*+]|\d+\.)\s+/.test(l) ? "\u0001" : "") + l.replace(/^\s*(?:#{1,6}|[-*+]|\d+\.|>)\s+/, "").replace(/[*`]/g, "").replace(/(^|[^\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "$1").trim())
-    .filter(l => l.replace("\u0001", "")).join(" ").replace(/([.:;,]?) \u0001/g, (_m, end: string) => (end === ":" ? ": " : `${end} · `)).replace(/\u0001/g, "")
-  return oneLine(plain, max)
-}
-/** A task as the asking conversation shows it: its beginning, and how much more there is. */
-function askShown(task: string): string {
-  const line = task.trim().replace(/\s+/g, " ")
-  if (line.length <= ASK_SHOWN + 40) return line
-  const head = line.slice(0, ASK_SHOWN), at = head.lastIndexOf(" ")
-  const kept = (at > ASK_SHOWN * 0.6 ? head.slice(0, at) : head).trimEnd()
-  const more = line.slice(kept.length).trim().split(" ").length
-  return `${kept} … (${more} more words, the whole task is in that agent's conversation)`
-}
-
-const BRIEF_OPENING = "You are helping another agent inside Rogue Scientist."
-const REPORT_OPENING = /^(?:The (?:agents? you asked for ha(?:s|ve)|helper selected by the user has) finished\.|Rogue Scientist brought in another model because )/
-
-/**
- * How the messages Rogue Scientist itself carries between agents read in the transcript. A helper's pane shows its task
- * rather than the standing preamble around it; the asking pane shows one line per helper rather than every reply
- * in full, since each reply is already on screen in that helper's own pane. What was sent stays stored word for word.
- */
-/** One helper's part of the message that carries the results back, as it was sent. */
-export interface ReportRow { name: string; agent: string; status: "finished" | "stopped" | "failed"; error?: string; task: string; reply: string }
-/**
- * The results message taken apart again: who answered, how it ended, and its own words. Read from the text that was
- * sent, so a conversation opened again later shows what one in progress shows. Undefined for any other message.
- */
-export function parseReport(text: string): { rows: ReportRow[]; extra: string[] } | undefined {
-  return readReport(text)
-}
-/**
- * The results a message carried back, read once for the message as it stands (keptFor): the conversation asks of
- * every message whether it is one, each time it is drawn. For reading only.
- */
-export const reportOf = keptFor((message: Extract<Item, { kind: "user" }>) => readReport(message.text))
-function readReport(text: string): { rows: ReportRow[]; extra: string[] } | undefined {
-  if (!REPORT_OPENING.test(text)) return undefined
-  const heads = [...text.matchAll(/^## (.+?) \(([^)\n]*)\): (finished|stopped|failed)([^\n]*)\nTask: ([^\n]*)/gm)]
-  if (!heads.length) return undefined
-  const tail = /^(?:Not available here, so never started:|\d+ more helpers? (?:was|were) asked for|These are the helpers' own reports)/m
-  const rows = heads.map((m, i): ReportRow => {
-    // what the helper answered: from under its heading to the next heading, or to the closing lines of the report
-    let body = text.slice(m.index! + m[0].length, heads[i + 1]?.index ?? text.length)
-    if (i === heads.length - 1) { const end = body.search(tail); if (end >= 0) body = body.slice(0, end) }
-    const reply = body.trim()
-    return { name: m[1]!, agent: m[2]!, status: m[3] as ReportRow["status"], error: m[3] === "failed" ? m[4]!.replace(/^:\s*/, "") || undefined : undefined, task: m[5]!, reply: reply === "(no reply)" ? "" : reply }
-  })
-  return { rows, extra: text.split("\n").filter(l => /^Not available here, so never started:|^\d+ more helpers? (was|were) asked for/.test(l)) }
-}
-/** The task a helper was handed, without the standing preamble around it. Undefined for any other message. */
-export function parseBrief(text: string): string | undefined {
-  if (!text.startsWith(BRIEF_OPENING)) return undefined
-  return /\n\nTask:\n([\s\S]+)$/.exec(text)?.[1]?.trim() || undefined
-}
-
-export function presentHandoff(text: string): { label: string; text: string } | undefined {
-  if (text.startsWith(BRIEF_OPENING)) { const task = parseBrief(text); return task ? { label: "task", text: task } : undefined }
-  const report = parseReport(text)
-  if (!report) return undefined
-  const rows = report.rows.flatMap(r => {
-    const reply = excerpt(r.reply, REPLY_SHOWN)
-    return [`${r.status === "finished" ? "✓" : r.status === "stopped" ? "■" : "✗"} ${r.name} ${r.status}${r.error ? `: ${r.error}` : ""} · ${oneLine(r.task, TASK_LABEL)}`, ...(reply ? [`  ${reply}`] : [])]
-  })
-  return { label: "results", text: [...rows, ...report.extra, report.rows.length === 1 ? "The full reply is in that agent's own conversation." : "The full replies are in those agents' own conversations."].join("\n") }
-}
-
-/**
- * How an agent's protocol lines read in the transcript. What is stored stays exactly what the agent wrote;
- * this only changes how it is shown, so a request for help reads as one instead of as stray markup.
- */
-export function presentable(text: string): string {
-  if (!text.includes("<roguescientist")) return text
-  const who = (attrs: string, key: string) => new RegExp(`${key}="([^"]+)"`).exec(attrs)?.[1] ?? "another agent"
-  return text
-    // while the reply is still arriving, a request that has not been closed yet already reads as one
-    .replace(/<roguescientist-delegate\s+([^>]*)>((?:(?!<\/roguescientist-delegate>)[\s\S])*)$/, (_m, attrs: string, body: string) => `<roguescientist-delegate ${attrs}>${body.replace(/<\/?[a-z-]*$/, "")}</roguescientist-delegate>`)
-    .replace(/<\/?roguescientist[a-z-]*(\s[^>]*)?$/, "")
-    .replace(/<roguescientist-delegate\s+([^>]*)>([\s\S]*?)<\/roguescientist-delegate>/g, (_m, attrs: string, body: string) => `\n\n> **Asks ${who(attrs, "agent")} for help:** ${askShown(body)}\n\n`)
-    .replace(/<roguescientist-message\s+([^>]*)>([\s\S]*?)<\/roguescientist-message>/g, (_m, attrs: string, body: string) => `\n\n> **To ${who(attrs, "to")}:** ${body.trim().replace(/\n+/g, " ")}\n\n`)
-    .replace(/<roguescientist-blocker>([\s\S]*?)<\/roguescientist-blocker>/g, (_m, body: string) => `\n\n> **Blocked:** ${body.trim().replace(/\n+/g, " ")}\n\n`)
-    .replace(/\n{3,}/g, "\n\n").trim()
-}

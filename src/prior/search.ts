@@ -11,7 +11,7 @@
  * gives a simulated one that asks nothing of the web ("sim"). ROGUESCIENTIST_PROVIDERS holds here as for agents: a
  * service that is not loaded carries no search, so a test can never reach a real one.
  */
-import { claudeSearchRoute } from "../providers/claude-search"
+import { claudeSearchRoute } from "./claude-search"
 import type { Link } from "./store"
 
 export interface Searched {

@@ -11,7 +11,7 @@ import { useActive, useApp, useStoreStamp, useTheme, useTopic } from "./context"
 import { Section } from "./section"
 import { ideasView, type IdeaTone } from "./kit/ideas"
 import { fit } from "./kit/layout"
-import { agentMark } from "./kit/marks"
+import { agentMark } from "../core/marks"
 
 /** How often the record is read again. */
 const LOOK_MS = 3000

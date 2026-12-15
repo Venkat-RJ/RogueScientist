@@ -12,7 +12,7 @@
  */
 import { spreadOf, spreadShown, type Lines } from "../../board/lines"
 import type { Direction } from "../../board/directions"
-import type { ScoreRead } from "./board"
+import type { ScoreRead } from "../../board/score"
 
 export interface Breadth {
   /** `over`: the count of lines the attempts are spread as if over. Not there with fewer than two lines or no attempt by a path. */

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { createRemoteJWKSet, jwtVerify } from "jose"
 import lockfile from "proper-lockfile"
 import { rogueScientistHome } from "../store/paths"
-import { openSignInUrl } from "../ui/terminal-links"
+import { openSignInUrl } from "../core/process"
 
 const issuer = "https://auth.openai.com"
 export const chatGPTResource = "https://api.openai.com/v1"

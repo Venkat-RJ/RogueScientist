@@ -4,10 +4,10 @@
  * The keyboard side (no answer by accident while typing) runs against the real interface in e2e.test.ts.
  */
 import { describe, expect, test } from "bun:test"
-import { standingScope } from "../src/core/lab"
+import { standingScope } from "../src/core/permissions"
 import type { AgentEvent, PermissionRequest, Provider } from "../src/core/types"
 import { bodyWindow, requestText, wrapLine } from "../src/ui/request-text"
-import { makeLab, until } from "./helpers"
+import { makeLab, until, untimed } from "./helpers"
 
 const OPTIONS = [{ id: "allow", label: "Allow once", kind: "allow" as const }, { id: "always", label: "Always allow Bash this session", kind: "allow-always" as const }, { id: "deny", label: "Deny", kind: "deny" as const }]
 const req = (over: Partial<PermissionRequest> = {}): PermissionRequest => ({ id: "r1", tool: "Bash", toolKind: "exec", title: "rm -rf build", options: OPTIONS, ...over })
@@ -149,7 +149,7 @@ function asker(opts: { remembers?: boolean; resume?: boolean } = {}) {
         subscribe: f => { subs.add(f); return () => subs.delete(f) },
         send: async (prompt: string) => {
           emit({ type: "turn-start" }); emit({ type: "session", nativeId: "native-1" })
-          emit({ type: "permission", request: { id: `r${opened}.${++n}`, tool: prompt.startsWith("write") ? "Write" : "Bash", toolKind: "exec", title: `command ${n}`, agentRemembers: opts.remembers || undefined, options: OPTIONS } })
+          emit({ type: "permission", request: { id: `r${opened}.${++n}`, tool: untimed(prompt).startsWith("write") ? "Write" : "Bash", toolKind: "exec", title: `command ${n}`, agentRemembers: opts.remembers || undefined, options: OPTIONS } })
         },
         respondPermission: async (id, optionId) => { log.push(`${id}:${optionId}`); emit({ type: "permission-resolved", id, optionId, by: "user" }); emit({ type: "text", id: `t${id}`, text: "ok" }); emit({ type: "turn-end", reason: "completed" }) },
         cancel: async () => { emit({ type: "turn-end", reason: "cancelled" }) }, close: async () => { log.push("closed"); emit({ type: "closed" }) },

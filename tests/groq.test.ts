@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { connectGroq, groqChatModels, groqProvider } from "../src/providers/groq"
-import { makeLab, tempDir, until } from "./helpers"
+import { makeLab, tempDir, timed, until } from "./helpers"
 
 const BASE = "https://api.groq.com/openai/v1"
 const listed = [{ id: "qwen/qwen3.8-27b", active: true, context_window: 262144 }, { id: "openai/gpt-oss-120b", context_window: 131072 }, { id: "whisper-large-v3", context_window: 448 },
@@ -64,7 +64,7 @@ test("a conversation on Groq: the key with every request, and the model with the
       expect((await lab.waitForTurn(thinker.record.id)).reason).toBe("completed")
       expect(bodies[2]!.tools).toBeUndefined()
       expect(bodies[2]!.messages[0]).toEqual({ role: "system", content: "You are asked to think and to answer in words. You have no tools here: nothing can be run, read or searched, and nothing has to be. Be direct." })
-      expect(bodies[2]!.messages.at(-1)!.content).toBe("What has not been looked at?")
+      expect(bodies[2]!.messages.at(-1)!.content).toEqual(timed("What has not been looked at?"))
     } finally { await lab.shutdown() }
   } finally {
     mock.mockRestore()

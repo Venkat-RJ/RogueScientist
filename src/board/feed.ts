@@ -1,6 +1,6 @@
 /**
  * What a board is drawn from: files a program appends its numbers to while it runs. A board names them
- * (src/ui/kit/blocks.ts); this reads them, and keeps reading as they grow.
+ * (src/core/blocks.ts); this reads them, and keeps reading as they grow.
  *
  *   - Only files under the conversation's directory are read, and never through a link that leads out of it.
  *   - Reading is all that happens: nothing here writes, runs or sends anything.
@@ -25,10 +25,9 @@ import { rememberRow, rowHash } from "./row-identity"
 export type Cell = number | string
 export type Row = Record<string, Cell>
 /**
- * The file an experiment's score is written to (src/ui/kit/board.ts says what it is for). It is read whole up to the
+ * The file an experiment's score is written to (src/board/score.ts says what it is for). It is read whole up to the
  * size the judge reads (FEED_LIMITS.score), so that its rows have the numbers the judge and the agent give them.
  */
-export { SCORE_FILE } from "../core/name"
 import { SCORE_FILE } from "../core/name"
 /** A value at one end of a column: the value, the row of the file it stood in (from 1), and that row. */
 export interface Extreme { v: number; at: number; row?: Row }
@@ -146,7 +145,7 @@ export interface SourceData {
   error?: string
   /** Saved judge disproofs for the score file (src/board/judge.ts), checked against rows by contents. */
   disproved?: Disproved[]
-  /** What one panel's reading of the source left out (panelData in src/ui/kit/board.ts), said under that panel. Not set here. */
+  /** What one panel's reading of the source left out (panelData in src/board/panels.ts), said under that panel. Not set here. */
   notes?: string[]
   /** A panel that keeps only some rows: which, in words, and how many rows the source held. Not set here. */
   only?: { what: string; of: number }
@@ -544,7 +543,7 @@ export class Feed {
       f.line++
       const o = parseRow(line)
       if (!o || typeof o !== "object" || Array.isArray(o)) return // not a whole object: left out, like any line that says nothing
-      // a row that takes earlier rows back, as readScore reads it (src/ui/kit/board.ts), a list of them too: kept over
+      // a row that takes earlier rows back, as readScore reads it (src/board/score.ts), a list of them too: kept over
       // every row read, so that a long file still knows what was taken back once the rows are no longer held
       const { retracts, note } = o as Record<string, unknown>
       for (const k of Array.isArray(retracts) ? retracts : [retracts]) {

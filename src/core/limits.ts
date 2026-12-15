@@ -4,7 +4,7 @@
  * `account/rateLimits/read`); Claude Code sends one window at a time, with the share used and its kind
  * (`rate_limit_event`). Both become named windows here, so what Rogue Scientist keeps and shows does not depend on the agent.
  */
-import type { LimitWindow, Limits } from "../core/types"
+import type { LimitWindow, Limits } from "./types"
 
 type Update = { windows: LimitWindow[]; reached?: string | null }
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)

@@ -1,5 +1,5 @@
 import type { Item } from "../core/types"
-import { presentable, presentHandoff } from "../collab/helpers"
+import { presentHandoff, presentable } from "../core/handoff"
 import { unmark } from "./preview-text"
 import { wrapLine } from "./request-text"
 

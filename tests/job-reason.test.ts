@@ -16,6 +16,13 @@ test("a failed job's reason is the last thing its program wrote, not the exit co
   expect(failureReason(undefined, "Starting a on kaggle.\nThat machine has none of the project's files: this job named no inputs.\n")).toBeUndefined()
 })
 
+test("a job that was killed (exit 137) is said as killed, with the last line it wrote before, not that line alone", () => {
+  // a container killed for its memory on a benchmark night read as nothing at all (2026-12-15)
+  expect(failureReason("Command exited with code 137.", "Starting train on local.\nepoch 3/40 loss 0.412\nCommand exited with code 137.\n")).toBe("Killed (exit 137): something outside the program ended it, the system or Docker, most often for its memory. The last line it wrote before: epoch 3/40 loss 0.412")
+  expect(failureReason("Command exited with code 137.", "Starting train on local.\n")).toBe("Killed (exit 137): something outside the program ended it, the system or Docker, most often for its memory, before it wrote anything.")
+  expect(failureReason("Command exited with code 1.", "Starting train on local.\nepoch 3/40\n")).toBe("epoch 3/40")
+})
+
 test("Rogue Scientist's own reason stands as it is, and a program that wrote nothing is said to have written nothing", () => {
   expect(failureReason('"python" is not a program on this computer. It has python3 (/usr/bin/python3).', "Starting a on local.\n")).toBe('"python" is not a program on this computer. It has python3 (/usr/bin/python3).')
   expect(failureReason("Command exited with code 3.", "Starting a on local.\nCommand exited with code 3.\n")).toBe("Command exited with code 3, and the program wrote nothing.")

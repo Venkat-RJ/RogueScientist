@@ -12,8 +12,10 @@ import { NativeImage, resolveImageRenderProtocol, type BoxRenderable, type Mouse
 import { useRenderer, useTerminalDimensions } from "@opentui/react"
 import { useTheme } from "../context"
 import { BOLD } from "../primitives"
-import type { Theme } from "../theme"
-import { precise, shortAll, type PlotLine } from "./board"
+import type { Theme } from "../../config/theme"
+import { shortAll } from "./board"
+import { type PlotLine } from "./plot"
+import { precise } from "../../core/format"
 import { fit, scaleEnds } from "./layout"
 import { hexRgb, mixRgb, rasterPlot, scaleOf, ticks, type RasterLine } from "./raster"
 

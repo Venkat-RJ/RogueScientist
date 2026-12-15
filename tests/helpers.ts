@@ -1,3 +1,4 @@
+import { expect } from "bun:test"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,6 +10,10 @@ import type { Provider } from "../src/core/types"
 
 process.env.ROGUESCIENTIST_SIM_SPEED = "200"
 
+/** A message as it was written, without the time Rogue Scientist puts in front of every message it sends (clockLine). */
+export const untimed = (sent: string) => sent.replace(/^Now: [^\n]*\n\n/, "")
+/** What a model is sent for `text`, as a matcher: the line of the time first (Lab.send), then the text. */
+export const timed = (text: string) => expect.stringMatching(new RegExp(`^Now: [^\\n]*\\n\\n${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`))
 export function tempDir(prefix = "roguescientist-test-") { return mkdtempSync(join(tmpdir(), prefix)) }
 
 export async function makeLab(overrides: Partial<Config> = {}, providers: Provider[] = [simProvider], dir = tempDir()) {

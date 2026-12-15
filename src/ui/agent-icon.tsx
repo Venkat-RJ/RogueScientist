@@ -10,7 +10,7 @@
 import { useTheme } from "./context"
 import { RenderedPicture, useImageMode } from "./kit/chart"
 import { fitPicture, openPicture, plateFor } from "./kit/pictures"
-import { agentMark } from "./kit/marks"
+import { agentMark } from "../core/marks"
 import { hexRgb } from "./kit/raster"
 
 const FILES: Record<string, string> = { GPT: "openai.png", Claude: "anthropic.png", Gemini: "gemini.png", "Gemini API": "gemini.png", "Hugging Face": "../services/hf.png", NVIDIA: "nvidia.png", Grok: "grok.png" }

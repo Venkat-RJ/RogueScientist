@@ -7,7 +7,7 @@ import { lastLocalScore } from "../compute/metrics"
 import type { Item } from "../core/types"
 import { keptFor } from "../core/kept"
 import { verifiedScores } from "../research/evidence"
-import type { Panel } from "../ui/kit/blocks"
+import type { Panel } from "../core/blocks"
 import type { Row, SourceData } from "./feed"
 
 import { choosePacking, type PackingPair } from "./packing-comparison"

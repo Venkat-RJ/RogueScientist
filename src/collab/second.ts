@@ -10,16 +10,21 @@
  * on, so a turn "at the work itself" is the other model taking over for that stretch: its attempts are rows of the
  * same score file, and the agent that was leading goes on from what it reached.
  */
-import type { Lab, LiveSession } from "../core/lab"
+import type { Lab } from "../core/lab"
+import type { LiveSession } from "../core/session-types"
 import type { Provider } from "../core/types"
-import type { HelperAsk } from "../collab/helpers"
-import { SCORE_FILE, latestBrief, precise } from "../ui/kit/board"
-import { readScoreFile } from "./judge"
-import { kept, targetText, type SecondLevel } from "./keep"
-import { stillReached } from "../providers/limits"
-import { ideasOf } from "../collab/ideas"
+import type { HelperAsk } from "../core/handoff"
+import { SCORE_FILE } from "../core/name"
+import { latestBrief } from "../core/blocks"
+import { clockAt, precise } from "../core/format"
+import { readScoreFile } from "../board/judge"
+import { kept } from "../board/keep"
+import { targetText } from "../board/goal"
+import { NO_END, type SecondLevel } from "../board/plateau"
+import { stillReached } from "../core/limits"
+import { ideasOf } from "./ideas"
 import { lastAssistantText } from "../core/reduce"
-import { DIRECTION_FORM } from "./directions"
+import { DIRECTION_FORM } from "../board/directions"
 import { SURVEY } from "../prior/survey"
 
 /** The makers of the models an agent runs on, as far as a name says: two agents of one family think alike more than two of different ones. */
@@ -32,9 +37,14 @@ export function familyOf(p: { id: string; name: string }): string {
  * Who is asked: an agent of another family when one is available, otherwise another agent, otherwise another model
  * of the same agent, and failing all of these the same agent again, which at least starts without the conversation
  * that led to the plateau. `prefer` (ROGUESCIENTIST_SECOND, an agent's id or name) is taken when it is available.
+ *
+ * An agent whose service has said that a usage limit is reached, with the time it passes still ahead, is not asked,
+ * as for the views from outside (chooseFreshAll). In a race on Kaggle Titanic the agent said its work was finished,
+ * and Codex was asked to look at the record twice, eight minutes apart, after it had said the first time that its
+ * limit held until January: both looks were "(no reply)", and the goal ended on the agent's word (2026-12-15).
  */
-export function chooseSecond(lab: Lab, lead: LiveSession, prefer = process.env.ROGUESCIENTIST_SECOND): { provider: Provider; model?: string; same: boolean } | undefined {
-  const all = lab.pathChoices()
+export function chooseSecond(lab: Lab, lead: LiveSession, prefer = process.env.ROGUESCIENTIST_SECOND, now = Date.now()): { provider: Provider; model?: string; same: boolean } | undefined {
+  const all = lab.pathChoices().filter(p => p.id === lead.record.provider || !stillReached(lab.limits.get(p.id), now))
   if (!all.length) return undefined
   const wanted = prefer?.trim().toLowerCase()
   const named = wanted ? all.find(p => p.id.toLowerCase() === wanted || p.name.toLowerCase() === wanted) : undefined
@@ -68,7 +78,7 @@ export const HANDS_MS = Number(process.env.ROGUESCIENTIST_HANDS_MS) || 15 * 60_0
 const few = (text: unknown, max: number) => { const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : ""; return t.length > max ? t.slice(0, max - 1) + "…" : t }
 
 /** What the other model is told: the problem as the brief has it, what was tried and what each attempt reached, and what is wanted of it. */
-export function secondTask(level: SecondLevel, lead: LiveSession, leadName: string, still: number, minutes = 10, claim?: string, tries?: number): string {
+export function secondTask(level: SecondLevel, lead: LiveSession, leadName: string, still: number, minutes = 10, claim?: string, tries?: number, finished?: boolean): string {
   const cwd = lead.record.cwd
   const brief = latestBrief([...lead.history, ...lead.items])?.brief
   const read = readScoreFile(cwd)
@@ -91,6 +101,23 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
     read?.best ? `Best so far: ${precise(read.best.score)} (${lower ? "lower" : "higher"} is better), after ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}.` : "",
     rows.length ? `What was tried, newest first (every attempt is a row of ${SCORE_FILE}):\n${rows.join("\n")}` : "",
   ].filter(Boolean).join("\n")
+  // The agent said the work is finished: whether the record shows that is what is asked, with the noise of the
+  // measure and the time the person gave that is left. Until 2026-12-15 this question named gains shrunk inside the
+  // noise as a reason the work was finished. In three races on Kaggle Titanic the agent said "Finished:" 3 and 10
+  // minutes into an hour on exactly that ground, and the model asked agreed in seconds; the same model, asked to go
+  // on, then gained a point with methods published years ago (a sharper measure, models voting, pseudo-labels). The
+  // person: the fix is the question, not a rule that keeps the agent working.
+  if (claim && finished) {
+    const left = aim && aim.until < NO_END && aim.until > Date.now() ? Math.round((aim.until - Date.now()) / 60_000) : undefined
+    return [
+      `A check is wanted. ${leadName} is working in this directory on the problem below and now says that the work is finished. Its reason: ${claim}${/[.!?]$/.test(claim) ? "" : "."}`,
+      about,
+      read?.noise !== undefined ? `The noise of the measure, as ${SCORE_FILE} says it: ${precise(read.noise)}.` : `${SCORE_FILE} says no noise of its measure.`,
+      left !== undefined ? `Of the time the person gave, ${left} ${left === 1 ? "minute is" : "minutes are"} left: it runs until ${clockAt(aim!.until)}.` : "",
+      `You have about two minutes, and the other agent waits for you meanwhile. Open a file only when your answer depends on what is in it, and two files at most. Do not change any file and run no command.`,
+      `Reply first with one sentence: does the record show that the result is at what the problem allows, yes or no, and why. That a few attempts found nothing better is not such a reason, and neither are gains that have shrunk inside the noise of the measure: the noise is the limit of the measure, not of the problem. If the record does not show it, name at most three methods, known or new, that were not used and could still bring a gain, the most promising first, each with the cheapest way to find out.`,
+    ].filter(Boolean).join("\n\n")
+  }
   // the agent said the goal cannot be reached: that claim is what is to be judged, from the record and not from its telling
   if (claim) return [
     `A check is wanted. ${leadName} is working in this directory on the problem below and now says that the goal cannot be reached. Its reason: ${claim}${/[.!?]$/.test(claim) ? "" : "."}`,
@@ -113,14 +140,14 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
 }
 
 /** The request for the helper, or why nobody can be asked. */
-export function secondAsk(lab: Lab, lead: LiveSession, level: SecondLevel, still: number, claim?: string, tries?: number): { ask: HelperAsk; who: string } | undefined {
+export function secondAsk(lab: Lab, lead: LiveSession, level: SecondLevel, still: number, claim?: string, tries?: number, finished?: boolean): { ask: HelperAsk; who: string } | undefined {
   const chosen = chooseSecond(lab, lead)
   if (!chosen) return undefined
   const leadName = lab.providers.get(lead.record.provider)?.name ?? "Another agent"
   // ideas are wanted quickly; a turn at the work itself gets the agent's usual model
   const model = chosen.model ?? (level === "opinion" ? quickModel(lab, chosen.provider) : undefined)
   const who = chosen.provider.name + (model ? ` (${model})` : chosen.same ? ", in a conversation of its own" : "")
-  return { ask: { agent: chosen.provider.id, ...(model ? { model } : {}), task: secondTask(level, lead, leadName, still, undefined, claim, tries) }, who }
+  return { ask: { agent: chosen.provider.id, ...(model ? { model } : {}), task: secondTask(level, lead, leadName, still, undefined, claim, tries, finished) }, who }
 }
 
 /**
@@ -231,7 +258,7 @@ export const CROSS = "Say also which other field has solved a problem of this sh
 /** What every question to a mind from outside ends with: the view across fields, and each direction on a line that can be kept as a row. */
 const ENDS = `${CROSS} ${DIRECTION_FORM}`
 
-/** How long minds asked for a few lines may think before Rogue Scientist ends them: before the first paths, and in a further round of a plateau (ROGUESCIENTIST_START_MS). */
+/** How long minds asked for a few lines may think before Rogue Scientist ends them: in a further round of a plateau (ROGUESCIENTIST_START_MS). Until 2026-12-15 also before the first paths. */
 export const START_MS = Number(process.env.ROGUESCIENTIST_START_MS) || 5 * 60_000
 /**
  * How long after minds from outside were last heard they are asked again, while the best still has hardly moved
@@ -240,35 +267,6 @@ export const START_MS = Number(process.env.ROGUESCIENTIST_START_MS) || 5 * 60_00
  * times an hour, from allowances that are small. ROGUESCIENTIST_AGAIN_MINUTES names another time.
  */
 export const againMs = (pathMinutes: number) => (Number(process.env.ROGUESCIENTIST_AGAIN_MINUTES) || Math.max(60, pathMinutes)) * 60_000
-/**
- * What a mind is asked before the first research path: the problem as the brief has it, that nothing was tried, and
- * what the one that leads has in mind where its brief says so. It is asked for what an agent beginning on this would
- * be least likely to take, and for the view across fields. A few lines, of every agent: the work has not begun and
- * waits for none of them longer than START_MS.
- */
-export function startTask(lead: LiveSession): string {
-  const all = [...lead.history, ...lead.items]
-  const brief = latestBrief(all)?.brief
-  const first = all.find(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as { text?: string } | undefined
-  const minded = (brief?.approaches ?? []).map(a => `- ${few(a.name + (a.why ? `: ${a.why}` : ""), 200)}`)
-  return [
-    "A view from outside is wanted, and only that. You are asked to think: you have no tools here and need none. Your one answer is all that is wanted of you.",
-    "Agents are about to begin work on the problem below. Nothing has been tried yet.",
-    [
-      brief?.problem ? `Problem: ${few(brief.problem, 900)}` : first?.text ? `What the person asked for, in their words: ${few(first.text, 600)}` : "",
-      brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
-    ].filter(Boolean).join("\n"),
-    minded.length ? `What the one that leads them has in mind so far:\n${minded.join("\n")}` : "",
-    `Do not solve it, and do not aim at a score. Name the one direction that an agent beginning on this would be least likely to take and that you think most worth a look: the question it would answer, why the answer could matter, and the first thing someone would do to look into it. ${CROSS} A few lines and no more: several models are asked this at the same time, and their answers are read together. ${DIRECTION_FORM}`,
-  ].filter(Boolean).join("\n\n")
-}
-/** The requests before the first paths, one for each agent that is asked at a plateau, each on its usual effort. */
-export function startAsks(lab: Lab, lead: LiveSession): Array<{ ask: HelperAsk; who: string }> {
-  const task = startTask(lead)
-  return chooseFreshAll(lab, lead).map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), task }, who: c.provider.name + (c.model ? ` (${c.model})` : "") }))
-}
-/** Where it is kept that the minds were asked before the first paths of a conversation: once for a run, also after a restart. */
-export const startKey = (leadId: string) => `start:asked:${leadId}`
 
 /** What the fresh mind is told: the problem in the person's own words and as the brief has it, how long the work has stood, and every approach that was taken, a line each. */
 export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = false): string {

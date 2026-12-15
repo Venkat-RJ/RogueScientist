@@ -11,9 +11,12 @@
  */
 import { readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
-import { SCORE_FILE, outWords, outsideWords, precise, preciseAll, type ScoreRow } from "../ui/kit/board"
+import { SCORE_FILE } from "../core/name"
+import { outWords, outsideWords, type ScoreRow } from "./score"
+import { precise, preciseAll } from "../core/format"
 import { readScoreFile } from "./judge"
-import { provenanceLine, provenanceOf } from "./provenance"
+import { provenanceOf } from "./provenance"
+import { provenanceLine } from "./provenance-text"
 
 /** A file larger than this is named and not read: instructions are written before the agent starts, and must not wait. */
 const MOST_BYTES = 8 * 1024 * 1024

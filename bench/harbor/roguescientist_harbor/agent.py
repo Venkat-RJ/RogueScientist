@@ -19,7 +19,6 @@ from harbor.models.agent.context import AgentContext
 # A benchmark must measure one version of Rogue Scientist. bench/run.sh exports a snapshot of a commit and points
 # ROGUESCIENTIST_BENCH_SOURCE at it, so edits made to the working tree during a long run never reach a trial.
 REPO = Path(os.environ.get("ROGUESCIENTIST_BENCH_SOURCE") or Path(__file__).resolve().parents[3])
-# What Rogue Scientist needs to run headless. No tests, tools, screenshots or artwork.
 # The same for every task and every inner agent: it describes the situation, not any task. Rogue Scientist passes it on
 # through its ordinary `instructions` setting. Turn it off with --ak unattended_hint=false.
 UNATTENDED_HINT = (
@@ -30,7 +29,10 @@ UNATTENDED_HINT = (
     "redirected to a file, and then checked from a separate command."
 )
 
-SHIPPED = ["src", "bin", "package.json", "bun.lock", "tsconfig.json", "assets/roguescientist.cells.json"]
+# What goes into the container. `assets` goes whole, 752 KB of pictures: one file of it was named here, the character
+# changed, the file left the repository and no task could start any more (found by a check on Terminal-Bench 4.1,
+# 2026-12-15). bench/harbor/tests/test_agent.py now packs the archive, which no check did before.
+SHIPPED = ["src", "bin", "package.json", "bun.lock", "tsconfig.json", "assets"]
 APP = "$HOME/roguescientist-app"
 # Rogue Scientist is started through its own launcher, as a person starts it. The launcher starts Bun in Rogue Scientist's directory:
 # started in the task's directory, Bun would take a .env, bunfig.toml or tsconfig.json it finds there as its own.

@@ -22,6 +22,11 @@ export function failureReason(error: string | undefined, log: string): string | 
   // not write this file" (a live run, 2026-12-08)
   const whole = log.split("\n"), outputs = whole.findLastIndex(line => line.trim() === "Could not retrieve requested artifacts:")
   const last = (outputs < 0 ? whole : whole.slice(0, outputs)).map(said).filter(line => line && line !== error?.trim() && !OWN.some(own => own.test(line))).at(-1)
+  // Exit 137 is a kill (128 and signal 9): by the system, by Docker for a container's memory, or by a person. The
+  // last line the program wrote was before it, and says nothing of why: a container's kill on a benchmark night
+  // read as "used about 0.0 of the 15 processor cores" (2026-12-15).
+  const killed = error ? /^Command exited with code (137|9)\.$/.exec(error.trim()) : null
+  if (killed) return `Killed (exit ${killed[1]}): something outside the program ended it, the system or Docker, most often for its memory${last ? `. The last line it wrote before: ${last}` : ", before it wrote anything."}`
   return last ?? (error ? `${said(error).replace(/\.$/, "")}, and the program wrote nothing.` : undefined)
 }
 

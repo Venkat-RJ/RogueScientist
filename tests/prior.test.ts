@@ -12,9 +12,9 @@ import { NoSearch, searchRoutes, searchWeb, simSearchRoute, type SearchRoute } f
 import { addRow, addressKey, bestClaimed, claimOrder, keepSurvey, linesOfWork, nearSearches, priorDir, readBefore, readRows, readSurvey, searchedBefore, sameClaim, sourcesOf, standingOf, surveyOf, workName, type PriorRow } from "../src/prior/store"
 import { SURVEY, SURVEY_SKILL, SURVEY_TITLE, plainOf, plainRows, recordHas, recordSaid, sameLine, surveyParts, surveySaid, surveyTask } from "../src/prior/survey"
 import { FOLD_SAID, bestLine, countsLine, pageLines, priorView, surveyLine } from "../src/ui/kit/prior"
-import { pathOf } from "../src/collab/helpers"
-import { THOUGHT } from "../src/board/second"
-import { searchReader } from "../src/providers/claude-search"
+import { pathOf } from "../src/core/name"
+import { THOUGHT } from "../src/collab/second"
+import { searchReader } from "../src/prior/claude-search"
 import { TOOLS } from "../src/providers/tools"
 import { tempDir } from "./helpers"
 
@@ -442,7 +442,7 @@ describe("the literature survey, in words", () => {
   })
   test("what it is told: the problem, the tools, and the skill whole, which is one file", () => {
     const task = surveyTask({ problem: "Pack n unit squares into the smallest square", measure: "the side, lower is better", asked: "pack 11 squares", minutes: 60, launcher: "roguescientist", has: recordHas(rows) })
-    expect(task.split("\n\n")[0]).toBe("A literature survey is wanted, and only that: what is published on the problem below, found, read and kept for every agent of this project. Rogue Scientist asks you for it before the first research paths, and they wait for it. You have 60 minutes at most: Rogue Scientist ends you then, and what is kept by then stays.")
+    expect(task.split("\n\n")[0]).toBe("A literature survey is wanted, and only that: what is published on the problem below, found, read and kept for every agent of this project. The agent that leads the work asked for it, and goes on working while you read. You have 60 minutes at most: Rogue Scientist ends you then, and what is kept by then stays.")
     expect(task).toContain("Problem: Pack n unit squares into the smallest square\nMeasured: the side, lower is better\nWhat the person asked for, in their words: pack 11 squares")
     expect(task).toContain("`roguescientist research kaggle ...` and `roguescientist research hf ...` (`roguescientist research --help` lists them)")
     expect(task).toContain("The record already holds 1 search, 2 pages read and 2 sources with a note, from agents of this project before you")
@@ -475,9 +475,9 @@ describe("the literature survey, in words", () => {
     const project = tempDir()
     for (const row of rows) addRow(project, row)
     const said = surveySaid(project, { who: "Claude (fable)", report: "The best known is 3.8771." }, true)
-    expect(said.startsWith("The literature survey that Rogue Scientist started before the first research paths has ended (Claude (fable)). It searched the web and read sources, and ran nothing. Research paths no longer wait for it. The survey, as it wrote it and not checked by anyone:\n\nThe best known is 3.8771.\n\nThe project's record of prior work")).toBe(true)
+    expect(said.startsWith("The literature survey you asked for has ended (Claude (fable)). It searched the web and read sources, and ran nothing. The survey, as it wrote it and not checked by anyone:\n\nThe best known is 3.8771.\n\nThe project's record of prior work")).toBe(true)
     const none = surveySaid(tempDir(), { who: "Claude (fable)", none: "Rogue Scientist ended it after the 60 minutes it had" })
-    expect(none).toBe("The literature survey that Rogue Scientist started before the first research paths (Claude (fable)) brought no survey: Rogue Scientist ended it after the 60 minutes it had. Research paths no longer wait for it.\n\nThe project's record of prior work (.roguescientist-research/prior-work/record.jsonl) holds nothing: no search was made and no page was read.")
+    expect(none).toBe("The literature survey you asked for (Claude (fable)) brought no survey: Rogue Scientist ended it after the 60 minutes it had.\n\nThe project's record of prior work (.roguescientist-research/prior-work/record.jsonl) holds nothing: no search was made and no page was read.")
     // a long survey is given by its beginning, and the whole of it is in the file it was kept as
     expect(surveySaid(project, { who: "x", report: "a".repeat(41_000) }).includes("… (cut here; 1,000 more characters are in the survey's own conversation)")).toBe(true)
     // one as long as a real one was (16,227 characters) is given whole
@@ -551,9 +551,9 @@ describe("the literature survey, in words", () => {
     const whoOf = (id: string) => ({ sv: "the survey", p1: "anneal-gaps" })[id]
     const text = (rows: PriorRow[], width: number, f: Partial<Parameters<typeof priorView>[2]> = {}) => priorView(rows, width, { now, lowerIsBetter: true, whoOf, ...f }).lines.map(l => l.parts.map(p => p.t).join("").trimEnd())
     test("the head says how the survey stands and what the record holds, the works and their lines first", () => {
-      expect(surveyLine([], { now })).toEqual({ t: "No literature survey has been started. Rogue Scientist starts one when a brief is on the Board, before the first research paths.", tone: "muted" })
+      expect(surveyLine([], { now })).toEqual({ t: "No literature survey has been asked for. The agent that leads asks for one when it judges it needs it.", tone: "muted" })
       expect(surveyLine([], { now, canSearch: false }).t).toBe("No literature survey is started here: no signed-in service can carry a search of the web.")
-      expect(surveyLine(day, { now })).toEqual({ t: "The literature survey is at work since 14:00 and is ended by 15:00 at the latest. Research paths wait for it.", tone: "run" })
+      expect(surveyLine(day, { now })).toEqual({ t: "The literature survey is at work since 14:00 and is ended by 15:00 at the latest.", tone: "run" })
       expect(surveyLine(ended, { now }).t).toBe("The literature survey ended at 14:19 after 19 minutes and went to the agent.")
       expect(surveyLine([...day, { kind: "survey", at: at(19), by: "sv", state: "failed", why: "it was stopped before it finished." }], { now }).t).toBe("The literature survey ended at 14:19 after 19 minutes and brought no survey: it was stopped before it finished.")
       // its hour is over and the record has no end of it

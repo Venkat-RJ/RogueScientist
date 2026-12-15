@@ -8,7 +8,7 @@ import { RenderedPicture, useImageMode } from "./kit/chart"
 import { openPicture, type Opened } from "./kit/pictures"
 import { hexRgb, type RGB } from "./kit/raster"
 import { drawMark, drawShape, drawTile, markAlone } from "./kit/tiles"
-import { agentMark } from "./kit/marks"
+import { agentMark } from "../core/marks"
 import { iconFile } from "./agent-icon"
 import { serviceMark } from "./service-icon"
 

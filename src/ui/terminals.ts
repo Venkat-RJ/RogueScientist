@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { HubSignInLink, isHubSignIn } from "./terminal-links"
-import { childEnv } from "../providers/emitter"
+import { childEnv } from "../core/process"
 
 /**
  * The shells behind terminal panes. They live here, outside the interface tree: a pane is taken off

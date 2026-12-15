@@ -186,7 +186,7 @@ says, and nothing is estimated. Codex reports its windows together (the share
 used of a 5 hour and a weekly window, each with the time it starts afresh);
 Claude Code reports one window at a time; Antigravity writes a used-up
 allowance as an ordinary reply, which is read as the notice it is and not as
-an answer. `src/providers/limits.ts` makes all of them into named windows, the
+an answer. `src/core/limits.ts` makes all of them into named windows, the
 lab keeps the last word for each agent (and in the store, so a restart still
 knows it), and an update replaces only the windows it names. No research path
 is started on a provider whose limit is reached, until the window it named
@@ -314,7 +314,8 @@ few (`bestMoved`, `spark`), the bar of a research path, the day between
 two entries, and what the two cards of Rogue Scientist's own doing show:
 `viewsOf` reads the views from outside from the conversations Rogue
 Scientist started with its note ("fresh-mind-…", begun within three
-minutes of it), `surveyCard` counts the survey's searches, pages and
+minutes of it; a run of before 2026-12-15, when it asked for them before
+the first paths, still holds such a note), `surveyCard` counts the survey's searches, pages and
 notes in the project's record of prior work between the survey's start
 and its end. `src/ui/chat-cards.tsx` draws the cards (`PathsCard`,
 `ViewsCard`, `SkillCard`) and puts the icon of a place before its name in
@@ -509,6 +510,16 @@ research path, and a request names as many paths as the lead wants.
   ends it (`roguescientist path end NAME "why"`), when the minutes the lead gave it
   are up, when the goal ends, or after a turn in which it ran nothing: that
   is named to it once, and the next such turn ends it.
+- **A path survives a restart.** What a path was asked is kept beside it
+  (`path:ask`, `src/collab/reports.ts`). When Rogue Scientist closes,
+  `Helpers.pause` writes each path at work as paused (`path:paused`), and its
+  turn ends with the window. At the next start `Helpers.resume`, called in
+  `src/boot.ts` before the keeper takes the goal up again, starts each in its
+  own conversation for the minutes it had left: the time closed or asleep is
+  not counted. Its first message is `PATH_RESUMED` (`src/collab/prompts.ts`).
+  A path of an ended goal, one the lead ended, or one with less than a minute
+  left does not go on, and its record is cleared. The lead's note of the
+  restart names the paths that went on (`restartNote`, `src/board/keep.ts`).
 - **The lead's turns begin on what happens.** When its request has started
   its paths, its next turn begins with what the request came to: the paths
   started, the models with no path and the compute given to none
@@ -522,7 +533,7 @@ research path, and a request names as many paths as the lead wants.
   brought in is at work any more, it is told so once. When a path ends, the
   lead is told if that model has no path left.
 - **Experiments of one idea start together.** `roguescientist compute batch`
-  (`src/compute/cli.ts`) starts them as jobs that carry the idea's name,
+  (`src/commands/compute.ts`) starts them as jobs that carry the idea's name,
   waits, and gives one table back. The jobs of a batch are one idea in the
   Sub agents pane.
 - **Nothing here is a count in Rogue Scientist's code.** How many paths, which model,
@@ -723,8 +734,9 @@ program that starts a new file for every attempt. A source names at most
 the last 24 runs by name, and a table lists that many. A source that a heat
 map uses is read wider, up to 144 runs, so that a sweep written as a file
 for each pair of settings (12 values of each) reaches the map whole; more
-than that is said under the map, with what to do. `src/ui/kit/board.ts` turns
-the rows into what a panel draws, as pure functions, and
+than that is said under the map, with what to do. The rows a panel reads are
+chosen by `src/board/panels.ts`; `src/ui/kit/plot.ts`, `runs.ts`, `cells.ts`
+and `score-view.ts` turn them into what a panel draws, as pure functions, and
 `src/ui/board-pane.tsx` draws it and looks at the files again once a second.
 
 **The pane.** When a reply that carries a board has arrived, also in the
@@ -801,7 +813,7 @@ never sees its board. It writes a description, and the picture is drawn in a
 pane it cannot look at. So two things stand in for its eyes.
 
 The first is in the instructions every agent is given with the block kinds
-(`BLOCKS_HINT` in `src/ui/kit/blocks.ts`): which panels suit which work.
+(`BLOCKS_HINT` in `src/core/blocks.ts`): which panels suit which work.
 Training: a line for every step, and a `plot` of the loss by powers of ten.
 A search that tries one thing after another: a row for each attempt with the
 time it ended and its score, and a `plot` with `best`. A sweep: a file for
@@ -835,7 +847,8 @@ helper, and not after a turn that was cancelled or failed.
 `ROGUESCIENTIST_BOARD_FEEDBACK=off` turns it off.
 
 The third is the board itself, saved where the agent can open it
-(`src/board/seen.ts`). A few seconds after a board is drawn, and again when
+(`src/board/seen.ts` holds what was drawn, `src/ui/board-text.ts` writes it
+out). A few seconds after a board is drawn, and again when
 its files change, the pane writes `board.txt` and a `panel-N.png` for every
 panel that is a picture to `<home>/boards/<conversation>/`. The text says
 what each panel shows as it is drawn (its figures, its scale, its notes),
@@ -888,7 +901,7 @@ row it takes, so that its best row is one the judge can run on. A row the
 judge did not confirm no longer counts as the best (see below), and the best
 row after it is judged at the end of the agent's next turn.
 
-**One reader of the score file.** `readScore` in `src/ui/kit/board.ts` is
+**One reader of the score file.** `readScore` in `src/board/score.ts` is
 how Rogue Scientist reads `roguescientist-score.jsonl` everywhere: the score panel and its
 list of attempts, the judge (`readScoreFile` and `bestRow` in
 `src/board/judge.ts`), what the next conversation in the directory is told
@@ -966,12 +979,12 @@ with no score says anew (a row that was taken back says nothing). A later row
 with a score says the noise of its own score, and `noiseOf` gives the noise a
 row is read against: its own, or the measure's where it says none. So a row
 appended later decides nothing about the rows before it. `bestSteps` in
-`src/ui/kit/board.ts` is the one place that says which rows were a best when
+`src/board/score.ts` is the one place that says which rows were a best when
 written: `real`, better than the last such by more than the noise, and
 `near`, better than every row before and not by more than that. The Attempts
 list, the count of paths that improved the best (`improvedBy`), the note of a
 new best (`bestNotice`) and the chart's note all read it. `realGain` in
-`src/board/keep.ts` takes the noise as one more measure a gain has to pass,
+`src/board/plateau.ts` takes the noise as one more measure a gain has to pass,
 so a best within it starts no count anew and is announced to nobody. The
 order gate (`missingBeforePaths`) starts no path while the measure has no
 noise written. On the screen the word is "noise": "Spread" is taken, for how
@@ -998,7 +1011,7 @@ note to the next start is a stretch closed (`closedFor`, three minutes or
 more). Stretches that touch or overlap become one. How long a best score has
 stood, how long it took to reach, and the hour before a further round of
 minds from outside are read against it (`gone` in `stoodSaid`, `stoodAgain`
-and `standStep`, `src/board/keep.ts`): they are time worked. Where time is
+and `standStep`, `src/board/stood.ts`): they are time worked. Where time is
 left out the sentence says how much, since its clock times and its lengths no
 longer add up.
 
@@ -1033,7 +1046,7 @@ number calls it (`name`): a row with a note and no score may carry a name of
 its own and names no measure. Where an agent leads research paths it is the
 last such row of the one that leads: a row that names a path (`path`) and
 gives a number under another name changes nothing, once a row that names no
-path has given a number a name (`measureSteps` in `src/ui/kit/board.ts`, which
+path has given a number a name (`measureSteps` in `src/board/score.ts`, which
 the reader and the heading of the score chart both use). A row written under another name stays in the record with its
 number and counts toward nothing: not the best, not the gain, not the scale
 of the chart. The one reader of the file (`readScore`) marks it as it marks a
@@ -1119,12 +1132,12 @@ judge found and what the person typed start turns too.
 Where the agent can bring in sub agents it leads, and a score that stands
 still ends nothing: `roguescientist goal` says for how long it has stood, and what to
 do about it is the agent's choice. Rogue Scientist adds views from outside to that
-choice (`chooseFreshAll` in `src/board/second.ts`, `askFresh` in
+choice (`chooseFreshAll` in `src/collab/second.ts`, `askFresh` in
 `src/collab/helpers.ts`): the strongest model of each other family and every
 agent kept for thinking (`thinks_only`) are asked once, in conversations that
 have no tools (`thinks` in `OpenOptions`), and their answers wake the lead
 together. Where it cannot (`helpers: off`), Rogue Scientist
-steps in by itself on a plateau (`src/board/second.ts`): after two turns in a
+steps in by itself on a plateau (`src/collab/second.ts`): after two turns in a
 row without real gain another model is asked for ideas, after four it has a
 turn at the work itself, and after six the agent is no longer asked to go on.
 
@@ -1181,7 +1194,7 @@ from it: `breadthOf` gathers the spread, the directions with no answer and
 
 `src/board/directions.ts` holds what minds from outside named: `directionsIn`
 reads the lines an answer ends with (`DIRECTION_FORM`, added to every
-question in `src/board/second.ts`), `directionsOf` makes the rows (one row
+question in `src/collab/second.ts`), `directionsOf` makes the rows (one row
 for names that share half their words), and `directionsMissing` says what a
 request for paths is held back for. `src/collab/directions.ts` reads them
 from the record: the answers are the conversations of the minds (only those
@@ -1236,7 +1249,7 @@ as training (Experiment 028).
   benchmark can write every measurement to one file. `"where"` keeps only the
   rows whose columns hold the values it names (at most 4 columns and 12
   values; 1000000 and "1000000" count as one value). Both are applied in one
-  place, `panelData` in `src/ui/kit/board.ts`, which the pane, the saved
+  place, `panelData` in `src/board/panels.ts`, which the pane, the saved
   board.txt and the checks after a turn all read through.
 - A plot's bottom runs by powers of ten with `"xscale":"log"`, which needs
   `"x"`. With `"take"` (last, min, max or median) and an `"x"`, the rows that
@@ -1297,7 +1310,7 @@ so three entries there reach every agent on every service: `web_search`,
   (`searchRoutes`, `searchWeb`): the first that is there and answers, with
   what the ones before it said. A route is one object (`SearchRoute`: an id,
   a name, `unready`, `search`), so another service is one more entry.
-- `src/providers/claude-search.ts` is the one route there is. It starts the
+- `src/prior/claude-search.ts` is the one route there is. It starts the
   Claude command with only its web search switched on, checks from the
   command's first event that it had that one tool, no MCP server and the
   subscription's sign-in, and ends the command the moment the search returns
@@ -1347,29 +1360,34 @@ so three entries there reach every agent on every service: `web_search`,
   reads, and a test holds the two together, with the fields it asks a note
   for and the fields `note_source` takes.
 
-### The literature survey before the first research paths
+### The literature survey, when the lead asks for it
 
-The survey is a step of the order (see "The order is held, not coached" under Sub agents and research paths), held where
-the others are: `h.gate` in `src/boot.ts`. `surveyBefore` there starts it
-and says what a request for paths waits for.
+The lead asks with `roguescientist survey "what to look for"` (`survey` in
+`src/commands/research.ts`), which writes the ask to the store
+(`surveyWantedKey`, with what it wants looked at). The lead is told in
+`ORCHESTRATE` (`src/collab/prompts.ts`) that the survey is there; when to ask
+is its judgement. Nothing waits for it: the gate (`h.gate` in `src/boot.ts`)
+holds no request for paths on its account. Until 2026-12-15 Rogue Scientist
+started it itself when a brief was on the Board, and paths waited for it.
+The views from outside before the first paths went the same way that day:
+the lead is told that `roguescientist think` is there, and the gate holds
+nothing back for a view either.
 
-- It is started from `lab.onReply` and `lab.onTurnEnd`, so it begins when
-  the brief arrives in the middle of the lead's first turn and works beside
-  the baseline. `surveyKey` in the store keeps that it was started: once
-  for a run, also after a restart.
-- It is not started for a conversation that is no lead in the Laboratory,
-  for one that has a child that is a research path, where
-  `ROGUESCIENTIST_SURVEY=off`, or where `searchRoutes()` is empty or no
-  route answered at the start.
+- `surveyAsked` in `src/boot.ts` starts it, from `lab.onReply` and
+  `lab.onTurnEnd`. It reads the ask at most every two seconds, not at every
+  piece of a reply. `surveyKey` keeps when a survey was started: one that
+  began after the ask is not started again, and a later ask starts another.
+- Where `searchRoutes()` is empty, no route answered at the start, or no
+  agent may be given research, a row `failed` is written, a notice is shown
+  and the lead is told why. `ROGUESCIENTIST_SURVEY=off` switches it off.
 - `Helpers.askSurvey` (`src/collab/helpers.ts`) makes the conversation: a
   child of the lead titled `↳ prior-work · A literature survey`, with the
   lead's permission mode (the readers of Kaggle and Hugging Face are
   commands), on the lead's agent and model. A turn that ends at the number
   of tool calls of one turn goes on as the next. `awakeTimeout` ends it
   after `PATH_MINUTES`, counted in minutes awake.
-- While `Helpers.surveys(leadId)` holds it, the gate adds one more missing
-  thing to a request for paths. When it ends, `wake` tells the lead once,
-  with `surveySaid`.
+- While `Helpers.surveys(leadId)` holds it, no second one starts. When it
+  ends, `wake` tells the lead once, with `surveySaid`.
 - A row `survey` is written to the record when it starts and when it ends.
   At its end `keepSurvey` writes the survey as written to `survey.md`
   beside the record, and the row names the file. The lead gets it whole,
@@ -1378,11 +1396,11 @@ and says what a request for paths waits for.
   When Rogue Scientist is closed while it works, no end is written and
   nobody is told. At the restart the record still has it as started: that
   is written as cut, and the survey is started again, on the record the
-  first one left.
+  first one left. `cutBy` (`src/board/keep.ts`) gives `survey: true`, and
+  the lead's note of the restart says it starts again.
 - Its title matches `SURVEY` and not `THOUGHT`. Where a child that only
-  thought is told from a research path (`beforeFirst` in `src/boot.ts`,
-  the paths listed for a fresh mind in `src/board/second.ts`), the survey
-  is told from both: it is neither.
+  thought is told from a research path (the paths listed for a fresh mind
+  in `src/collab/second.ts`), the survey is told from both: it is neither.
 
 ### The Prior work page
 

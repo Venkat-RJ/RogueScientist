@@ -1211,7 +1211,7 @@ describe("the inbox", () => {
 
 describe("the theme picker", () => {
   const { Themes } = require("../src/ui/overlays/themes") as typeof import("../src/ui/overlays/themes")
-  const { THEMES } = require("../src/ui/theme") as typeof import("../src/ui/theme")
+  const { THEMES } = require("../src/config/theme") as typeof import("../src/config/theme")
   async function picker(H: number) {
     const calls = { previewed: [] as string[], kept: [] as string[], closed: 0 }
     const app: any = { setTheme: (name: string, preview?: boolean) => { (preview ? calls.previewed : calls.kept).push(name) }, close: () => { calls.closed++ } }

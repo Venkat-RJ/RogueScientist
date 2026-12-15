@@ -5,185 +5,27 @@
  */
 import type {
   AgentEvent, AgentSession, AttentionItem, Availability, Item, JobState, Limits, ModelInfo, NativeSessionRef, OpenOptions, PermissionMode, Spent, Usage,
-  PermissionOption, PermissionRequest, Provider, SessionRecord, Source, Space, Target,
+  PermissionRequest, Provider, SessionRecord, Source, Space, Target,
 } from "./types"
-import { cut, defaultModelId, short, SPACE_NAME, uid, type Effort } from "./types"
+import { SPACE_NAME, cut, defaultModelId, short, uid } from "./types"
+import { clockAt, clockLine } from "./format"
 import { spentBefore } from "./spent"
 import { Bus } from "./bus"
-import { mergeLimits, namedATime, stillReached } from "../providers/limits"
+import { mergeLimits, namedATime, stillReached } from "./limits"
 import { findItem, lastAssistantText, reduceItems, settleOpen } from "./reduce"
 import { Store } from "../store/db"
 import { tildify } from "../store/paths"
 import type { Config, ResearchRole } from "../config/schema"
 import type { LoadedConfig } from "../config/config"
-import type { Dirent } from "node:fs"
-import { readdir, realpath, stat } from "node:fs/promises"
-import { dirname, join, relative, sep } from "node:path"
+import { realpath } from "node:fs/promises"
+import { dirname, relative, sep } from "node:path"
 import { sleptBetween } from "./awake"
+import { projectFile, projectFileLogged, projectFileSaid } from "./project-file"
+import { FILES_KEPT, editedPaths, listDirectory, listingChanges, writtenSummary, type Listing } from "./listing"
+import { ENDED_BADLY, jobName, lasted, settleBackground, type RunningJob, type Tool } from "./background"
+import { standingScope } from "./permissions"
+import type { LabOptions, LiveSession, PromptOrigin, TurnEnd } from "./session-types"
 
-type Tool = Extract<Item, { kind: "tool" }>
-
-// ── what a turn's commands wrote ──────────────────────────────────────────────────────────────────────────────
-
-/** The files under a directory at one moment, by path from the directory, with their size and when each was last written. */
-export interface Listing {
-  files: Map<string, { size: number; mtime: number }>
-  /** Every entry was read: the limits did not cut the listing short. */
-  whole: boolean
-}
-/** How much of a directory is listed: entries read, and levels below it. */
-export const LISTED = { most: 5000, depth: 8 }
-/** Directories a listing does not go into, besides hidden ones: installed packages and caches, which are not a turn's work. */
-const UNLISTED = new Set(["node_modules", "__pycache__", ".venv", "venv"])
-
-/**
- * The files under a directory, without opening any and without following links. Hidden directories, installed
- * packages and caches are left out, and so are the directories in `skip` (by path from `root`). At most `most`
- * entries and `depth` levels: `whole` says whether the limits cut it short.
- */
-export async function listDirectory(root: string, skip: string[] = [], limits = LISTED): Promise<Listing> {
-  const files = new Map<string, { size: number; mtime: number }>()
-  let read = 0, whole = true
-  const walk = async (rel: string, level: number): Promise<void> => {
-    let entries: Dirent[]
-    try { entries = await readdir(rel ? join(root, rel) : root, { withFileTypes: true }) } catch { return }
-    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    const dirs: string[] = [], here: string[] = []
-    for (const e of entries) {
-      if (++read > limits.most) { whole = false; break }
-      const path = rel ? `${rel}/${e.name}` : e.name
-      if (e.isFile()) here.push(path)
-      else if (e.isDirectory() && !e.name.startsWith(".") && !UNLISTED.has(e.name) && !skip.includes(path)) dirs.push(path)
-    }
-    await Promise.all(here.map(async path => { try { const st = await stat(join(root, path)); files.set(path, { size: st.size, mtime: st.mtimeMs }) } catch { /* gone again */ } }))
-    for (const path of dirs) {
-      if (level >= limits.depth || read > limits.most) { whole = false; break }
-      await walk(path, level + 1)
-    }
-  }
-  await walk("", 1)
-  return { files, whole }
-}
-
-export type WrittenFile = { path: string; size: number; change: "new" | "changed" | "removed" }
-/**
- * What changed between two listings of a directory, by path. A file the first listing may have missed, because the
- * limits cut it short, is new only when it was written after `since`; and what is missing from a listing that was cut
- * short may only lie beyond its limits, so nothing is said to be removed unless both listings are whole.
- */
-export function listingChanges(before: Listing, now: Listing, since: number): WrittenFile[] {
-  const out: WrittenFile[] = []
-  for (const [path, f] of now.files) {
-    const was = before.files.get(path)
-    if (!was) { if (before.whole || f.mtime >= since - 2000) out.push({ path, size: f.size, change: "new" }) }
-    else if (was.size !== f.size || was.mtime !== f.mtime) out.push({ path, size: f.size, change: "changed" })
-  }
-  if (before.whole && now.whole) for (const [path, f] of before.files) if (!now.files.has(path)) out.push({ path, size: f.size, change: "removed" })
-  return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-}
-
-/**
- * What a turn's commands wrote, in one line: a file by its path and what happened to it, and a directory that holds
- * three or more of them as a count. "Written by commands: RESULT.md (new), timings.jsonl (new), 12 new files in runs/".
- */
-export function writtenSummary(files: Array<Pick<WrittenFile, "path" | "change">>, most = 6): string {
-  const groups = new Map<string, typeof files>()
-  for (const f of files) { const cut = f.path.indexOf("/"), key = cut < 0 ? f.path : f.path.slice(0, cut + 1); groups.set(key, [...(groups.get(key) ?? []), f]) }
-  const one: Array<{ text: string; n: number }> = [], many: Array<{ text: string; n: number }> = []
-  for (const [key, list] of groups) {
-    if (!key.endsWith("/") || list.length < 3) { for (const f of list) one.push({ text: `${f.path} (${f.change})`, n: 1 }); continue }
-    const same = list.every(f => f.change === list[0]!.change) ? list[0]!.change : undefined, n = list.length
-    many.push({ n, text: same === "new" ? `${n} new files in ${key}` : same === "changed" ? `${n} files changed in ${key}` : same === "removed" ? `${n} files removed from ${key}` : `${n} files in ${key}` })
-  }
-  const all = [...one, ...many], left = all.slice(most).reduce((n, p) => n + p.n, 0)
-  return `Written by commands: ${all.slice(0, most).map(p => p.text).join(", ")}${left ? `, and ${left} more ${left === 1 ? "file" : "files"}` : ""}`
-}
-/** How many of a turn's written files its "files" entry lists by name; the rest are counted. */
-const FILES_KEPT = 200
-
-/** The files the turn's edits name, by path from the directory: what the agent reported changing itself. */
-function editedPaths(items: Item[], dirs: string[]): Set<string> {
-  const out = new Set<string>()
-  const rel = (p: string) => {
-    let x = p.replace(/\t.*$/, "").trim()
-    for (const d of dirs) if (x.startsWith(d + "/")) { x = x.slice(d.length + 1); break }
-    return x.replace(/^(?:[ab]\/|\.\/)/, "")
-  }
-  for (const it of items) {
-    if (it.kind !== "tool" || it.toolKind !== "edit" || it.status === "denied" || it.status === "error" || it.status === "cancelled") continue
-    for (const p of it.paths ?? []) out.add(rel(p))
-    for (const m of (it.diff ?? "").matchAll(/^(?:---|\+\+\+) (.+)$/gm)) if (m[1]!.trim() !== "/dev/null") out.add(rel(m[1]!))
-    const named = /^(?:Edit|Write|Create|Update|Delete)\s+(\S.*)$/.exec(it.title)?.[1]
-    if (named) out.add(rel(named))
-  }
-  return out
-}
-
-// ── what runs on in the background ────────────────────────────────────────────────────────────────────────────
-
-/** A length of time in its two largest units: "52s", "4m 10s", "1h 2m". */
-export function lasted(ms: number): string {
-  const sec = Math.max(0, Math.floor(ms / 1000)), min = Math.floor(sec / 60), h = Math.floor(min / 60)
-  return sec < 60 ? `${sec}s` : min < 60 ? (sec % 60 ? `${min}m ${sec % 60}s` : `${min}m`) : min % 60 ? `${h}h ${min % 60}m` : `${h}h`
-}
-/** A background command as the person knows it: what the agent said it is for when it said (Claude Code does), otherwise the command. */
-export function jobName(row: Tool): string {
-  const input = row.input && typeof row.input === "object" ? (row.input as Record<string, unknown>) : {}
-  return typeof input.description === "string" && input.description.trim() ? input.description.replace(/\s+/g, " ").trim() : row.title
-}
-/** A command an agent left running in the background, as its row last said. */
-export interface RunningJob { sessionId: string; itemId: string; what: string; since: number; outputFile?: string }
-/** The ends of a background command that are news: it did not finish. */
-// "stopped" is the agent's own doing (Claude Code's TaskStop or KillShell, as the adapter records it): its row says so,
-// and it is not a failure for the Inbox. A kill from anywhere else, or a failure, is.
-const ENDED_BADLY = new Set<JobState["state"]>(["killed", "failed"])
-/**
- * What runs on after its call (a subagent, a command left in the background) does not outlive the agent's process.
- * When that is gone, what its rows last said was running is recorded as stopped, so that nothing is shown as running
- * that is not. Returns the same array when nothing was running.
- */
-export function settleBackground(items: Item[], now = Date.now()): Item[] {
-  const runs = (i: Item) => i.kind === "tool" && (i.subagent?.state === "running" || i.job?.state === "running")
-  if (!items.some(runs)) return items
-  return items.map(i => (i.kind !== "tool" || !runs(i) ? i : {
-    ...i,
-    ...(i.subagent?.state === "running" ? { subagent: { ...i.subagent, state: "stopped" as const } } : {}),
-    ...(i.job?.state === "running" ? { job: { ...i.job, state: "stopped" as const, endedAt: now } } : {}),
-  }))
-}
-
-/** One "always allow" answer that still holds. */
-export interface Standing {
-  /** What it covers, in words. */
-  what: string
-  /** The tool Rogue Scientist itself answers for from then on, when the answer is kept by Rogue Scientist. */
-  tool?: string
-  /** The agent was told too and may hold a record of its own, which lasts as long as its process. */
-  agent: boolean
-}
-
-/**
- * What an "always allow" answer to a request covers, as a phrase. An agent that keeps the answer itself
- * (Codex) remembers exactly what it asked about; otherwise Rogue Scientist answers for the whole tool from then on.
- */
-export function standingScope(req: PermissionRequest, option: PermissionOption | undefined, agent: string): string {
-  if (req.covers) return req.covers
-  if (req.agentRemembers) {
-    const what = option?.label.match(/^Always allow (.+?)(?: this session)?$/i)?.[1]
-    return `${what ?? "what was asked here"}, for the rest of this ${agent} session`
-  }
-  return `every later ${req.tool} request in this conversation`
-}
-
-/** Who a prompt is from: the person at the keyboard, unless it says otherwise. */
-export interface PromptOrigin { source?: "user" | "collab"; from?: string }
-export interface TurnEnd {
-  reason: string
-  error?: string
-  /** Transcript items belonging to this turn, before the next queued message starts. */
-  items: readonly Item[]
-  startedAt?: number
-}
 type ModePreface = { text: string; from: Space }
 const modePrefaceKey = (sessionId: string) => `mode-preface:${sessionId}`
 
@@ -200,82 +42,6 @@ const busy = (r: SessionRecord) => r.status === "working" || r.status === "waiti
 const brief = (text: string, max = 200) => short(text.replace(/\s+/g, " ").trim(), max)
 /** A message that is the /steer command, and what follows the word. */
 export const steerArg = (text: string): string | undefined => { const m = /^\/steer(?:\s+([\s\S]*))?$/i.exec(text.trim()); return m ? (m[1] ?? "").trim() : undefined }
-
-export interface LiveSession {
-  record: SessionRecord
-  /** The reasoning effort asked for this conversation alone (a path the one that leads gave its own). Kept while Rogue Scientist runs. */
-  effort?: Effort
-  /** Read-only prefix loaded from another application's history file. */
-  history: Item[]
-  historyLoaded: boolean
-  items: Item[]
-  connCatalog?: string
-  conn?: AgentSession
-  unsubscribe?: () => void
-  /** Where the entries of the current agent connection begin in `items`: an agent's ids mean something within one connection only. */
-  connFrom: number
-  pending: PermissionRequest[]
-  /** Tools the user chose "always allow" for, this session only. */
-  allowed: Set<string>
-  /** Every "always allow" the person gave here that still holds, in words: shown to them, and what "ask again" takes back. */
-  standing: Standing[]
-  permissionMode: PermissionMode
-  /** It only thinks: its connection is given no tools and nothing about the project (a fresh mind, board/second.ts). */
-  thinks?: boolean
-  turnStartedAt?: number
-  /** The prompt or, for a turn initiated by the agent, the preceding item. */
-  turnBoundary?: { id: string; prompt: boolean }
-  /** When the agent last said anything in this turn: a word, a tool's output, a change of state. What it is doing when nothing comes is said from this. */
-  heardAt?: number
-  queued?: boolean
-  /** Its turn runs beside the agents that are counted: it holds no slot and gives none on (one that only thinks, see acquire). */
-  beside?: boolean
-  /** What Rogue Scientist tells the agent in front of the person's next message, once: set when the mode changed after the agent had started. */
-  preface?: string
-  /** Prompts sent while a turn was running; each is sent when the turn before it completes. */
-  backlog: Array<{ text: string; opts: PromptOrigin }>
-  /**
-   * What the person typed that did not reach the agent: a message queued behind a turn that was stopped or failed,
-   * one for a conversation whose turn another Rogue Scientist process is running, or one whose turn could not be recorded.
-   * The conversation says so each time. The interface hands the texts back with Lab.takeUnsent.
-   */
-  unsent: string[]
-  /** The turn in progress is run by another Rogue Scientist process (a second window, `roguescientist run` in another terminal): shown here, driven only there. */
-  elsewhere?: boolean
-  /** When the store was last asked about a conversation that is running elsewhere. */
-  lookedAt?: number
-  /** Separate from the in-memory status so a failed write can retry against the same owner. */
-  storedOwner?: string
-  /** Only a new conversation may put back a row that is missing. */
-  creating?: boolean
-  /** Set while the record could not be stored, to what the database said. It is tried again until it is stored. */
-  unsaved?: string
-  /** A failed write has been reported in this conversation and nothing has been stored since. */
-  failing?: boolean
-  dirty: Set<string>
-  seq: Map<string, number>
-  nextSeq: number
-  loaded: boolean
-  turnTimer?: ReturnType<typeof setInterval>
-  /** Set when Rogue Scientist itself stopped the turn for running too long, so that is not mistaken for a person's choice. */
-  /** Rogue Scientist itself is stopping the turn, not a person: what whoever waits for the turn is told, and what is said about messages that were queued behind it. */
-  limitHit?: { why: string; unsent: string }
-  /** The conversation's directory as it was when the turn in progress began, being read or read: what its commands wrote is told from it at the end. */
-  listing?: { at: number; list: Promise<(Listing & { root: string }) | undefined> }
-  waiters: Array<(end: { reason: string; error?: string }) => void>
-}
-
-export interface LabOptions {
-  store: Store
-  config: LoadedConfig
-  providers: Provider[]
-  /** Instructions that apply across sessions, including helpers and headless runs. */
-  sharedInstructions?: string
-  /** Loads a native transcript on demand. Injected so the core stays free of file-format knowledge. */
-  loadNativeItems?: (ref: NativeSessionRef) => Promise<Item[]>
-  /** Tells the Lab whether a session is currently in front of the user. */
-  isVisible?: (sessionId: string) => boolean
-}
 
 export class Lab {
   readonly bus = new Bus()
@@ -841,14 +607,19 @@ export class Lab {
       }
       history = history.slice(-40)
     }
+    // the person's own word about this project, where the folder holds one (project-file.ts)
+    const project = s.thinks ? undefined : projectFile(s.record.cwd)
     const conn = provider.open({
       history, sessionId: s.record.id, cwd: s.record.cwd, model: s.record.model, effort: s.effort, resume: s.record.nativeId, permissionMode: s.permissionMode,
       // one that only thinks is told nothing of the project, the Laboratory or the other agents: its question holds all it needs
       ...(s.thinks ? { thinks: true } : {}),
-      instructions: s.thinks ? undefined : [this.config.instructions, this.sharedInstructions, this.instructionsFor?.(s), catalog].filter(x => x?.trim()).join("\n\n") || undefined,
+      instructions: s.thinks ? undefined : [this.config.instructions, project && projectFileSaid(project), this.sharedInstructions, this.instructionsFor?.(s), catalog].filter(x => x?.trim()).join("\n\n") || undefined,
       settings: this.config.providers[provider.id], mcpServers: this.config.mcp_servers, led: this.spaceOf(s) === "laboratory",
     })
     s.conn = conn
+    // said in the activity log once for a conversation, and again only where the file has changed since
+    if (project && s.connProject !== project.text) this.log(s, "instructions.project", "roguescientist", projectFileLogged(project), { path: project.path, characters: project.text.length })
+    s.connProject = project?.text
     s.connCatalog = catalog
     s.connFrom = s.items.length // whatever came before is from an earlier connection, whose ids this one may use again
     s.unsubscribe = conn.subscribe(e => {
@@ -870,7 +641,7 @@ export class Lab {
   /** Send a prompt. Never throws: failures become a visible notice and an inbox item. */
   /** The person's message into the turn that runs, shown in the conversation where it was said. False: no turn of this process runs, or its agent takes none. */
   private steer(s: LiveSession, text: string, opts: PromptOrigin & { gently?: boolean } = {}): boolean {
-    if (!busy(s.record) || s.elsewhere || !s.conn?.steer?.(text, { gently: opts.gently })) return false
+    if (!busy(s.record) || s.elsewhere || !s.conn?.steer?.(`${clockLine(Date.now())}\n\n${text}`, { gently: opts.gently })) return false
     const source = opts.source ?? "user"
     this.setItems(s, [...s.items, { kind: "user", id: uid("u"), ts: Date.now(), text, source, from: opts.from }])
     this.log(s, "turn.steered", source === "user" ? "user" : "roguescientist", `Said while the agent worked: ${brief(text, 120)}`)
@@ -911,7 +682,7 @@ export class Lab {
       // it is: with a swarm at work, twenty paths that ended were twenty lines in the chat and would have been
       // twenty turns of the one that leads, one after another (a live run, 2026-12-07).
       const more = source === "collab" && s.backlog.some(b => b.opts.source === "collab")
-      s.backlog.push({ text, opts })
+      s.backlog.push({ text, opts: { ...opts, at: opts.at ?? Date.now() } })
       if (!more) this.setItems(s, reduceItems(s.items, { type: "notice", level: "info", text: `Queued for when this turn ends: ${brief(text, 80)}${source === "collab" ? " (and what else Rogue Scientist has to report by then)" : ""}` }))
       return
     }
@@ -984,7 +755,10 @@ export class Lab {
       this.watchTurn(s)
       // what Rogue Scientist has to tell the agent since it started (a change of mode) goes in front of the person's words, once
       note = source === "user" ? this.takeModePreface(s) : undefined
-      await conn.send([catalogUpdate, note?.text, text].filter(Boolean).join("\n\n"))
+      // The time goes first, outside the instructions (clockLine); a message of the person's that waited behind a
+      // turn says when it was written, since "in an hour" means from then.
+      const now = Date.now(), waited = source === "user" && opts.at !== undefined && now - opts.at >= 60_000 ? `The person wrote this at ${clockAt(opts.at)}.` : undefined
+      await conn.send([clockLine(now), catalogUpdate, note?.text, waited, text].filter(Boolean).join("\n\n"))
       if (s.conn === conn) s.connCatalog = catalog
     } catch (err) {
       if (note) this.restoreModePreface(s, note)

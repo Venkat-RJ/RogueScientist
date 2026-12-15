@@ -7,13 +7,14 @@
 import { useMemo } from "react"
 import { useTheme } from "./context"
 import { BOLD, Spinner, clock } from "./primitives"
-import { fit, span, wrapText } from "./kit/layout"
+import { fit, wrapText } from "./kit/layout"
+import { span } from "../core/format"
 import { outcomeLine } from "./kit/runtime"
 import { Card, cardInner } from "./kit/components"
 import type { Outcome } from "./kit/derive"
 import { gainText, scoreText, type Attempt, type AttemptTurn, type Attempts } from "./kit/attempts"
 import { breadthRows, type Breadth } from "./kit/breadth"
-import { agentMark, type Mark } from "./kit/marks"
+import { agentMark, type Mark } from "../core/marks"
 
 const MARK: Record<Attempt["kind"], string> = { best: "★", tie: "=", worse: "·", failed: "✗", out: "✗" }
 /** A row with a note and no score was tried and did not fail: it does not get the cross. */
@@ -46,7 +47,6 @@ export function writtenRows(text: string, width: number): string[] {
   }
   return [fit("wrote " + files[0]!, width)]
 }
-
 
 function Row({ a, all, width, widths, selected, open, turn, outcome, from, by, onPress }: {
   a: Attempt; all: Attempts; width: number; widths: { score: number; step: number }; selected: boolean; open: boolean

@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test"
 import { reduceItems, settleOpen, TYPED_KEPT } from "../src/core/reduce"
-import type { AgentEvent, Item } from "../src/core/types"
-import { Lab, type TurnEnd } from "../src/core/lab"
+import type { AgentEvent, Item, OpenOptions, Provider } from "../src/core/types"
+import { clockLine } from "../src/core/format"
+import { Lab } from "../src/core/lab"
+import { type TurnEnd } from "../src/core/session-types"
 import { Store, StoreError } from "../src/store/db"
 import { simProvider } from "../src/providers/sim"
 import { makeLab, tempDir, until } from "./helpers"
@@ -168,6 +170,26 @@ describe("transcript reducer", () => {
 })
 
 describe("lab sessions", () => {
+  test("every message a model is sent begins with the time, in the message and never in the instructions", async () => {
+    const sent: string[] = [], instructions: Array<string | undefined> = []
+    const provider: Provider = { ...simProvider, open(o: OpenOptions) {
+      instructions.push(o.instructions)
+      const conn = simProvider.open(o), send = conn.send.bind(conn)
+      conn.send = text => { sent.push(text); return send(text) }
+      return conn
+    } }
+    const { lab } = await makeLab({}, [provider])
+    const s = lab.createSession({ target: { provider: "sim" }, cwd: "/tmp" })
+    await lab.send(s.record.id, "summarize the project"); await lab.waitForTurn(s.record.id)
+    // a message of the person's that waited behind a turn says when it was written: "in an hour" means from then
+    await lab.send(s.record.id, "and the tests", { at: Date.now() - 5 * 60_000 }); await lab.waitForTurn(s.record.id)
+    expect(sent[0]).toMatch(/^Now: [A-Z][a-z]+day \d{4}-\d\d-\d\d \d\d:\d\d( \([^)]+\))?\.\n\nsummarize the project$/)
+    expect(sent[1]).toMatch(/^Now: .+\.\n\nThe person wrote this at \d\d:\d\d\.\n\nand the tests$/)
+    expect(clockLine(new Date(2026, 11, 15, 14, 9).getTime())).toStartWith("Now: Tuesday 2026-12-15 14:09")
+    // the conversation shows the person's words as written, and the instructions, kept the same so the cache holds, carry no time
+    expect(s.items.flatMap(i => (i.kind === "user" ? [i.text] : []))).toEqual(["summarize the project", "and the tests"])
+    expect(instructions.length).toBeGreaterThan(0); expect(instructions.some(t => t?.includes("Now: "))).toBe(false)
+  })
   test("a turn streams, records tools, usage and a native id, and persists", async () => {
     const { lab, store } = await makeLab()
     const s = lab.createSession({ target: { provider: "sim" }, cwd: "/tmp" })

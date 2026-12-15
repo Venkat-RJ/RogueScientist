@@ -7,19 +7,23 @@ import { DIRECTION_FORM } from "../src/board/directions"
 import { pathEndedKey, shareOf } from "../src/compute/share"
 import { Database } from "bun:sqlite"
 import { join } from "node:path"
-import { pathLine, pathReports, pathsNow, reportsOf } from "../src/collab/reports"
-import { Helpers, type HelperAsk, HELPER_TOOL, MAX_HELPERS_PER_REQUEST, ORCHESTRATE, PATH_MINUTES, parseDelegates, pathOf, presentable, presentHandoff } from "../src/collab/helpers"
+import { pathAskKey, pathLine, pathPausedKey, pathReports, pathTimeKey, pathsNow, reportsOf, type PathAsk } from "../src/collab/reports"
+import { HELPER_TOOL, Helpers, MAX_HELPERS_PER_REQUEST } from "../src/collab/helpers"
+import { ORCHESTRATE } from "../src/collab/prompts"
+import { pathOf } from "../src/core/name"
+import { PATH_MINUTES, parseDelegates, presentHandoff, presentable, type HelperAsk } from "../src/core/handoff"
 import { writeFileSync } from "node:fs"
-import { kept } from "../src/board/keep"
+import { kept, restartNote } from "../src/board/keep"
+import { clockAt } from "../src/core/format"
 import { readScoreFile } from "../src/board/judge"
-import { CROSS, chooseFresh, chooseFreshAll, freshAsk, freshAsks, freshTask, lastThought, startAsks } from "../src/board/second"
+import { CROSS, chooseFresh, chooseFreshAll, chooseSecond, freshAsk, freshAsks, freshTask, lastThought } from "../src/collab/second"
 import { Collab, patternWorkflow } from "../src/collab/runner"
 import { simProvider } from "../src/providers/sim"
 import { Store } from "../src/store/db"
 import type { Config } from "../src/config/schema"
 import type { OpenOptions, Provider } from "../src/core/types"
-import type { LiveSession } from "../src/core/lab"
-import { makeLab, tempDir, until } from "./helpers"
+import type { LiveSession } from "../src/core/session-types"
+import { makeLab, tempDir, until, untimed } from "./helpers"
 
 const claude: Provider = { ...simProvider, id: "claude", name: "Sim Claude", kind: "native", category: "native" }
 const codex: Provider = { ...simProvider, id: "codex", name: "Sim Codex", kind: "native", category: "native" }
@@ -415,6 +419,87 @@ describe("helpers on request", () => {
     } finally { kept.delete(lead.record.id); await t.helpers.stop(lead.record.id) }
   }, 40_000)
 
+  test("a research path at work when Rogue Scientist closes goes on at the next start, in its own conversation, for the minutes it had left; one the lead ended does not", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const leadId = lead.record.id, end = Date.now() + 3_600_000
+    kept.set(leadId, { since: Date.now(), until: end, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "the lowest score" })
+    let again: Awaited<ReturnType<typeof makeLab>> | undefined, next: Helpers | undefined
+    try {
+      // what the keeper writes for the next start (board/keep.ts save)
+      t.lab.store.set(`kept:${leadId}`, { since: Date.now(), until: end, asked: 1, still: 0, objective: "the lowest score" })
+      void t.lab.send(leadId, 'delegate @codex#steady~30 "slow work on steady" @claude#done~30 "slow work on done"')
+      const idOf = (path: string) => t.children(lead).find(k => k.title.startsWith(`↳ ${path}`))?.id
+      await until(() => !!idOf("steady") && !!idOf("done") && t.lab.session(idOf("steady")!)?.record.status === "working" && t.lab.session(idOf("done")!)?.record.status === "working", 8000)
+      const steady = idOf("steady")!, done = idOf("done")!
+      // what each was asked is kept beside it, so that it can go on
+      expect(t.lab.store.get<PathAsk | null>(pathAskKey(steady), null)).toMatchObject({ lead: leadId, ask: { agent: "codex", path: "steady", minutes: 30 }, minutes: 30 })
+      // the one that leads ends "done" (roguescientist path end) while its turn is still running
+      t.lab.store.set(pathEndedKey(done), { at: Date.now(), why: "does not pay" })
+      // Rogue Scientist closes: the paths at work are written down as paused, and their record is not cleared
+      const paused = Date.now()
+      t.helpers.pause(paused)
+      await t.lab.shutdown()
+      await settle(100)
+      expect(t.lab.store.get<unknown>(pathPausedKey(steady), null)).toEqual({ at: paused })
+      expect(t.lab.store.get<PathAsk | null>(pathAskKey(steady), null)?.ask.path).toBe("steady")
+      // twelve of its thirty minutes had gone by when it closed
+      t.lab.store.set(pathAskKey(steady), { ...t.lab.store.get<PathAsk>(pathAskKey(steady), {} as PathAsk), started: paused - 12 * 60_000 })
+      // opened again five minutes later, on the same home
+      again = await makeLab({ permission_mode: "allow-all" }, [claude, codex], t.dir)
+      next = new Helpers(again.lab)
+      const opened = paused + 5 * 60_000
+      const went = next.resume(opened)
+      expect([...went]).toEqual([[leadId, ["steady"]]])
+      // the one the lead ended does not go on, and nothing of it is kept to go on later
+      expect(again.store.get(pathAskKey(done), null)).toBeNull()
+      expect(again.store.get(pathPausedKey(done), null)).toBeNull()
+      // the time closed is not counted: its clock starts again where it stood
+      expect(again.store.get<unknown>(pathTimeKey(steady), null)).toEqual({ started: opened - 12 * 60_000, minutes: 30 })
+      expect(again.store.get<unknown>(pathPausedKey(steady), null)).toBeNull()
+      expect(next.active(leadId)?.helpers.map(h => [h.path, h.minutes, h.status])).toEqual([["steady", 18, "running"]])
+      // it is told in its own conversation what happened and what is left
+      const told = () => again!.lab.session(steady)?.items.filter(i => i.kind === "user" && i.source === "collab").map(i => (i as { text: string }).text) ?? []
+      await until(() => told().some(x => x.startsWith("Rogue Scientist was closed from")), 6000)
+      expect(told().at(-1)).toBe(`Rogue Scientist was closed from ${clockAt(paused)} to ${clockAt(opened)}, and your turn ended with it: a command that was running then may not have finished, so look at what is there before you go on. Your path goes on: about 18 of its 30 minutes are left, and the time Rogue Scientist was closed is not counted. No job you started runs now.`)
+      // a second look finds it at work already, and starts nothing
+      expect(next.resume(opened).size).toBe(0)
+      // what the one that leads is told of the restart names it
+      expect(restartNote({ plan: [], jobs: [], went: ["steady"] })).toContain("A research path of yours was at work when it closed, and goes on where it was, for the minutes it had left: steady.")
+      // the goal is open, so it goes on after each report; once the one that leads ends it, its record of what it was
+      // asked is cleared and it does not go on again
+      again.store.set(pathEndedKey(steady), { at: Date.now(), why: "enough" })
+      await until(() => next!.active(leadId)?.helpers[0]?.status !== "running", 15_000)
+      expect(again.store.get(pathAskKey(steady), null)).toBeNull()
+    } finally { kept.delete(leadId); await next?.stop(leadId); await again?.lab.shutdown() }
+  }, 40_000)
+
+  test("a path does not go on when its time was used up, the goal has ended, or the one that leads is gone", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const leadId = lead.record.id, now = Date.now()
+    const path = (name: string, started: number, of = leadId) => {
+      const s = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: `↳ ${name} · work`, parentId: leadId, role: "helper" })
+      t.lab.store.set(pathAskKey(s.record.id), { lead: of, ask: { agent: "codex", task: "work", path: name, minutes: 30 }, started, minutes: 30 } satisfies PathAsk)
+      t.lab.store.set(pathPausedKey(s.record.id), { at: now - 60_000 })
+      return s.record.id
+    }
+    try {
+      t.lab.store.set(`kept:${leadId}`, { since: now, until: now + 3_600_000, asked: 1, still: 0, objective: "the lowest score" })
+      const late = path("late", now - 31 * 60_000), open = path("open", now - 5 * 60_000), orphan = path("orphan", now - 60_000, "gone")
+      // thirty of its thirty minutes had gone by: it does not go on; the one whose lead is gone neither
+      expect([...t.helpers.resume(now)]).toEqual([[leadId, ["open"]]])
+      for (const id of [late, orphan]) expect(t.lab.store.get(pathAskKey(id), null)).toBeNull()
+      await t.helpers.stop(leadId)
+      // the goal has ended: nothing goes on, and nothing is kept to go on later
+      t.lab.store.set(`kept:${leadId}`, null)
+      const after = path("after", now - 60_000)
+      expect(t.helpers.resume(now).size).toBe(0)
+      expect(t.lab.store.get(pathAskKey(after), null)).toBeNull()
+      expect(open).toBeTruthy()
+    } finally { await t.helpers.stop(leadId) }
+  }, 20_000)
+
   test("a fresh mind is asked when the score has hardly moved: another family, the highest effort, nothing to run, and its one answer wakes the one that leads", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" })
@@ -443,41 +528,24 @@ describe("helpers on request", () => {
     // an agent whose service said its limit is reached is not asked: with none of another family, nobody is
     t.lab.limits.set("claude", { provider: "claude", at: Date.now(), reached: "weekly", windows: [{ label: "weekly", usedPercent: 100, resetsAt: Date.now() + 3_600_000 }] } as never)
     expect(freshAsk(t.lab, lead, fact)).toBeUndefined()
+    // Nor is it asked to check a claim: in the race of 2026-12-15 Codex, at its limit until January, was asked to
+    // look at the record twice and gave no answer either time. The other model of the lead's family is taken instead.
+    expect(chooseSecond(t.lab, lead)).toMatchObject({ provider: { id: "codex" }, same: true })
+    t.lab.limits.delete("claude")
+    expect(chooseSecond(t.lab, lead)).toMatchObject({ provider: { id: "claude" }, same: false })
   }, 30_000)
 
-  // The person, 2026-12-09, of three ways to keep the paths of a run from all asking alike: all three were to be built
-  test("before the first paths the minds are asked what an agent beginning here would be least likely to take, and for the view across fields", async () => {
-    const grok: Provider = { ...simProvider, id: "grok-cli", name: "Grok via Grok Build", kind: "native", category: "native" }
-    const t = await setup({ permission_mode: "allow-all" }, [claude, codex, grok])
+  // The person, 2026-12-09, of three ways to keep the paths of a run from all asking alike: all three were to be built.
+  // The views before the first paths became the judgement of the one that leads on 2026-12-15 (roguescientist think);
+  // the view across fields stays in what a mind is asked at a plateau.
+  test("the question at a plateau asks for the view across fields, in both its lengths", async () => {
+    const t = await setup({ permission_mode: "allow-all" }, [claude, codex])
     const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" })
     void t.lab.send(lead.record.id, "say hello to the squares")
     await until(() => t.idle(lead) && t.answers(lead).length > 0, 6000)
-    const asks = startAsks(t.lab, lead)
-    expect(asks.map(a => a.who)).toEqual(["Sim Claude", "Grok via Grok Build"])
-    // a few lines of each, on its usual effort: the work has not begun and waits for none of them long
-    for (const a of asks) expect(a.ask.effort).toBeUndefined()
-    const task = asks[0]!.ask.task
-    expect(task).toContain("Agents are about to begin work on the problem below. Nothing has been tried yet.")
-    expect(task).toContain("What the person asked for, in their words: say hello to the squares")
-    expect(task).toContain("Name the one direction that an agent beginning on this would be least likely to take")
-    expect(task).toContain(CROSS)
-    expect(task).not.toContain("come to a stand")
-    // the question at a plateau asks for the view across fields too, in both its lengths
     const fact = "The best score has hardly moved for 8h 50m."
     expect(freshTask(t.lab, lead, fact)).toEndWith(`${CROSS} ${DIRECTION_FORM}`)
     expect(freshTask(t.lab, lead, fact, true)).toContain(`${CROSS} A few lines and no more`)
-    expect(t.helpers.thinks(lead.record.id)).toBe(false)
-    expect(t.helpers.askFresh(lead.record.id, asks, "", 60_000, true)).toBeUndefined()
-    expect(t.helpers.thinks(lead.record.id)).toBe(true)
-    expect(t.notices(lead).join(" ")).toContain("Before the first research paths, Rogue Scientist asked Sim Claude and Grok via Grok Build what an agent beginning on this problem would be least likely to take. They have seen the brief and nothing else, and only think; the agent hears their answers when the last has come, within 1 minute.")
-    await until(() => t.reports(lead).some(r => r.startsWith("Before the first research paths")), 8000)
-    const told = t.reports(lead).filter(r => r.startsWith("Before the first research paths"))
-    expect(told.length).toBe(1)
-    expect(told[0]).toStartWith("Before the first research paths, Rogue Scientist asked Sim Claude and Grok via Grok Build what an agent beginning on this problem would be least likely to take, and which other field has solved a problem of its shape. Each has seen the problem as your brief has it and nothing else, nor what the other says, and ran nothing: they only thought. What they say, as written and not checked by anyone:\n\nFrom Sim Claude:\n\n")
-    expect(told[0]).not.toContain("The best score has hardly moved")
-    expect(t.helpers.thinks(lead.record.id)).toBe(false)
-    const kids = t.children(lead).filter(k => k.title.startsWith("↳ fresh-mind"))
-    expect(kids.map(k => k.title.split(" · ")[1])).toEqual(["A view before the work begins", "A view before the work begins"])
   }, 30_000)
 
   // The person, 2026-12-09, of their Grok sign-in: the model from Grok was to be used, as one more fresh mind
@@ -997,6 +1065,36 @@ describe("what agents are told", () => {
     expect(toHelper.instructions).toStartWith("Prefer small changes."); expect(toHelper.instructions).toContain('<roguescientist-delegate agent="ID">')
     expect(toHelper.instructions).toContain("Agents here: claude (Sim Claude; models: sim-1, sim-2), codex (Sim Codex; models: sim-1, sim-2). The agents you bring in cannot bring in others.")
   })
+  // The person asked, 2026-12-15, whether Rogue Scientist has a file of its own like the AGENTS.md of other agents:
+  // it had none, and nothing could be said to it for one project alone.
+  test("the project's AGENTS.md is given to the one that leads and to its helper, after the person's own instructions, and said once in the activity log", async () => {
+    const rec = recording()
+    const t = await setup({ instructions: "Prefer small changes." }, rec.providers)
+    writeFileSync(join(t.dir, "AGENTS.md"), "\n# This project\n\nThe held-out rows are never trained on.\n")
+    const lead = t.start('delegate @codex "write the tests"')
+    await t.asked(lead)
+    await t.answer(lead, "allow")
+    await t.reported(lead)
+    const [toLead, toHelper] = [rec.seen.find(s => s.provider === "claude")!, rec.seen.find(s => s.provider === "codex")!]
+    for (const told of [toLead, toHelper]) {
+      expect(told.instructions).toStartWith("Prefer small changes.\n\nThe person keeps instructions for the agents that work in this project in AGENTS.md")
+      expect(told.instructions).toContain("The file reads:\n\n# This project\n\nThe held-out rows are never trained on.\n\n") // whole, and before what Rogue Scientist says itself
+    }
+    expect(toLead.instructions!.indexOf("never trained on")).toBeLessThan(toLead.instructions!.indexOf('<roguescientist-delegate agent="ID">'))
+    const logged = t.store.events({ type: "instructions.project" })
+    expect(logged.map(e => e.summary)).toEqual(["AGENTS.md of the project given to the agent, 55 characters", "AGENTS.md of the project given to the agent, 55 characters"])
+    expect(new Set(logged.map(e => e.sessionId))).toEqual(new Set([lead.record.id, t.children(lead)[0]!.id]))
+  })
+  test("a folder with no AGENTS.md, or an empty one, adds nothing and logs nothing", async () => {
+    const rec = recording()
+    const t = await setup({ instructions: "Prefer small changes." }, rec.providers)
+    writeFileSync(join(t.dir, "AGENTS.md"), "  \n\n")
+    const lead = t.start("hello")
+    await until(() => t.idle(lead) && lead.items.some(i => i.kind === "assistant"), 6000)
+    expect(rec.seen[0]!.instructions).toStartWith("Prefer small changes.")
+    expect(rec.seen[0]!.instructions).not.toContain("AGENTS.md")
+    expect(t.store.events({ type: "instructions.project" })).toEqual([])
+  })
   test("alone, an agent may still ask for another of its own kind; with helpers off it still knows the available models", async () => {
     // Experiment 006 ran Rogue Scientist with Codex only: Codex was never told it could ask, and used a subagent of its own the person could not watch
     const alone = recording()
@@ -1031,7 +1129,7 @@ describe("what agents are told", () => {
     const leadProvider = { ...rec.providers[0]!, open(opts: OpenOptions) {
       const conn = rec.providers[0]!.open(opts)
       const send = conn.send.bind(conn)
-      conn.send = text => { prompts.push(text); return send(text) }
+      conn.send = text => { prompts.push(untimed(text)); return send(text) }
       return conn
     } }
     const other = { ...rec.providers[1]!, listModels: async () => { await settle(20); return models() } }

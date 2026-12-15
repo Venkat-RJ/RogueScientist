@@ -10,8 +10,10 @@ import { loadConfig, type SaveResult } from "../src/config/config"
 import { patternWorkflow } from "../src/collab/runner"
 import { Emitter } from "../src/providers/emitter"
 import { simProvider } from "../src/providers/sim"
-import { BLOCKS_HINT, LAB_HINT, REPLY_HINT } from "../src/ui/kit/blocks"
-import { tempDir, until } from "./helpers"
+import { BLOCKS_HINT, LAB_HINT, REPLY_HINT } from "../src/core/blocks"
+import { tempDir, until, untimed } from "./helpers"
+import { surveyKey, surveyWantedKey } from "../src/prior/survey"
+import { keeping, kept } from "../src/board/keep"
 
 // boot reads its home from the environment: each test gets a throwaway one, with the scripted agent only and no look
 // at other applications' history, so nothing here can reach a real agent or a real home
@@ -41,7 +43,7 @@ test("a queued prompt does not hide a score claim in the turn that just ended", 
           subscribe: events.subscribe,
           async send(prompt) {
             events.emit({ type: "turn-start" })
-            if (prompt === "report the score") {
+            if (untimed(prompt) === "report the score") {
               finishFirst = () => {
                 events.emit({ type: "text", id: "score-claim", text: "The best is 2.1234." })
                 events.emit({ type: "turn-end", reason: "completed" })
@@ -226,7 +228,7 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     expect(told).toContain(BLOCKS_HINT); expect(told).toContain("whenever you want to check that a chart shows what you mean it to.\n\n" + LAB_HINT); expect(told).toContain('"type":"plot"'); expect(told).toContain("never invent a figure")
     expect(told).toContain('"type":"brief"'); expect(told).toContain("never call it a leaderboard score"); expect(told).toContain("Do not change the program that judges the work")
     // and what is known of models at research, as a fact about itself and with nothing of what to try
-    expect(told).toContain(KNOWN_OF_THE_LEAD); expect(KNOWN_OF_THE_LEAD).toContain("countering it is yours"); expect(KNOWN_OF_THE_LEAD).not.toMatch(/\byou (?:should|must|have to)\b|\u2014/i)
+    expect(told).toContain(KNOWN_OF_THE_LEAD); expect(KNOWN_OF_THE_LEAD).toContain("countering it is yours"); expect(KNOWN_OF_THE_LEAD).toContain("It knows far more than it uses"); expect(KNOWN_OF_THE_LEAD).not.toMatch(/\byou (?:should|must|have to)\b|\u2014/i)
     // In General mode: the forms a reply can hold, and nothing of boards, score files or briefs
     const general = core.lab.createSession({ target: { provider: "sim" }, cwd })
     const plainly = core.lab.instructionsFor!(general)!
@@ -268,9 +270,11 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
   })
 })
 
-// The person, 2026-12-09, of asking other models before the first paths and not only at a plateau: all three were to be built
+// The person, 2026-12-09, of asking other models before the first paths and not only at a plateau: all three were to
+// be built, and the first paths waited for their answers. On 2026-12-15, after a race on Kaggle Titanic: there is a
+// time to seek an opinion from others, and the one that leads knows it. It asks with roguescientist think.
 describe("before the first research paths", () => {
-  test("the minds are asked once a brief is on the Board, a request for paths waits for them, and their answers come together", async () => {
+  test("nobody is asked for a view of itself, no request for paths waits for one, and the one that leads is told how to ask", async () => {
     process.env.ROGUESCIENTIST_SIM_STANDINS = "1"
     const core = start(undefined, true), cwd = core.workspace.tab.cwd
     delete process.env.ROGUESCIENTIST_SIM_STANDINS
@@ -280,41 +284,50 @@ describe("before the first research paths", () => {
     const texts = (kind: string) => core.lab.session(id)!.items.filter(i => i.kind === kind).map(i => (i as { text: string }).text)
     void core.lab.send(id, "say hello to the squares")
     await until(() => idle() && texts("assistant").length > 0, 6000)
-    // no brief yet: nobody is asked
-    expect(core.store.get(`start:asked:${id}`, null)).toBeNull()
     const brief = { type: "brief", problem: "Pack n unit squares into the smallest square", measure: "the side of the box, lower is better", data: [], approaches: [{ name: "annealing from the known layouts", state: "queued" }], rejected: [], findings: [], next: [] }
     core.lab.session(id)!.items.push({ id: "brief-1", kind: "assistant", ts: Date.now(), text: "The brief.\n\n```roguescientist\n" + JSON.stringify(brief) + "\n```\n" } as never)
-    // the request for paths in the same reply finds the round begun, and waits for it
     void core.lab.send(id, 'delegate @claude#amber "search for a smaller packing"')
-    await until(() => texts("notice").some(t => t.startsWith("Before the first research paths")), 8000)
-    expect(texts("notice").find(t => t.startsWith("Before the first research paths"))).toContain("Rogue Scientist asked Sim Claude what an agent beginning on this problem would be least likely to take. It has seen the brief and nothing else, and only thinks")
-    expect(core.store.get<{ at: number } | null>(`start:asked:${id}`, null)?.at).toBeGreaterThan(0)
+    // the request is held back for what the order asks for, and for nothing else
     await until(() => texts("user").some(t => t.includes("the sub agents were not started")), 8000)
-    expect(texts("user").find(t => t.includes("the sub agents were not started"))).toMatch(/the views from outside that Rogue Scientist asked for before the first paths \(they reach you together, by \d\d:\d\d at the latest\)/)
-    await until(() => texts("user").some(t => t.startsWith("Before the first research paths, Rogue Scientist asked Sim Claude")), 8000)
-    const told = texts("user").filter(t => t.startsWith("Before the first research paths, Rogue Scientist asked Sim Claude"))
-    expect(told[0]).toContain("It has seen the problem as your brief has it and nothing else, and ran nothing: it only thought. What it says, as written and not checked by anyone:")
-    // what it was asked: the problem of the brief, what the one that leads has in mind, and the view across fields
-    const kid = core.store.sessions(100).find(r => r.parentId === id && r.title.startsWith("↳ fresh-mind"))!
-    expect(kid.title).toBe("↳ fresh-mind · A view before the work begins")
-    const asked = core.store.firstItems(kid.id, 4).map(i => ("text" in i ? i.text : "")).join("\n")
-    expect(asked).toContain("Problem: Pack n unit squares into the smallest square"); expect(asked).toContain("- annealing from the known layouts")
-    expect(asked).toContain("which other field has solved a problem of this shape")
-    // asked once for a run: a later turn asks nobody again
+    expect(texts("user").find(t => t.includes("the sub agents were not started"))).not.toContain("views from outside")
     await until(idle, 8000)
-    void core.lab.send(id, "say hello again")
-    await until(() => idle() && texts("assistant").length > 2, 8000)
-    expect(core.store.sessions(100).filter(r => r.parentId === id && r.title.startsWith("↳ fresh-mind")).length).toBe(1)
+    expect(texts("notice").some(t => t.startsWith("Before the first research paths"))).toBe(false)
+    expect(core.store.sessions(100).filter(r => r.parentId === id && r.title.startsWith("↳ fresh-mind"))).toHaveLength(0)
+    expect(core.lab.instructionsFor!(core.lab.session(id)!)).toContain('roguescientist think AGENT "question" puts one question to an agent that only thinks')
+    await core.shutdown(); core.store.close()
+  }, 40_000)
+})
+
+// The person, 2026-12-15, after "Finished:" ten minutes into an hour on Kaggle Titanic with no path started: what stood
+// then is said, as facts, with what the model asked to look at the record answers
+describe("a claim that the work is finished", () => {
+  test("the answer of the model that looked comes with the time left and the paths started", async () => {
+    process.env.ROGUESCIENTIST_SIM_STANDINS = "1"
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    delete process.env.ROGUESCIENTIST_SIM_STANDINS
+    await core.lab.refreshProviders()
+    const lead = core.lab.createSession({ target: { provider: "codex" }, cwd, space: "laboratory" }), id = lead.record.id
+    const texts = () => core.lab.session(id)!.items.filter(i => i.kind === "user").map(i => untimed((i as { text: string }).text))
+    // the goal as the keeper holds it, without a turn begun by it: a check is not started while a turn runs
+    kept.set(id, { objective: "Lower the loss", since: Date.now(), until: Date.now() + 50 * 60_000 } as never)
+    expect(keeping.keeper!.second!(id, "opinion", 0, "the gains are inside the noise", undefined, true)).toBeDefined()
+    await until(() => texts().some(t => t.includes("the record was put to it to look at")), 15000)
+    expect(texts().find(t => t.includes("the record was put to it to look at"))).toMatch(/the agent said the work is finished, and the record was put to it to look at\. When it said so, (49|50) minutes of the time the person gave were left \(until \d\d:\d\d\) and no research path had been started\./)
+    kept.delete(id)
     await core.shutdown(); core.store.close()
   }, 40_000)
 })
 
 // The person, 2026-12-12, of a run in which the one that led started five paths before its first search of the web
-// and 23 sub agents made none, asked where the survey was, and then said yes to building it
-describe("the literature survey before the first research paths", () => {
-  test("it starts once a brief is on the Board, a request for paths waits for it, and its report reaches the one that leads with what the record holds", async () => {
+// and 23 sub agents made none, asked where the survey was, and then said yes to building it. On 2026-12-15, after a race
+// on Kaggle Titanic in which the one that led finished three minutes in with the survey still reading: the agents know
+// enough, they try things themselves first, and the literature is pulled in when they need it. So the one that leads
+// asks for it (roguescientist survey), and nothing waits for it.
+describe("the literature survey, when the one that leads asks for it", () => {
+  const brief = (problem: string) => ({ type: "brief", problem, measure: "the side of the box, lower is better", data: [], approaches: [], rejected: [], findings: [], next: [] })
+  test("none starts by itself and no path waits for one; asked, it starts with what was asked, and its report reaches the one that leads", async () => {
     const search = process.env.ROGUESCIENTIST_SEARCH
-    process.env.ROGUESCIENTIST_SEARCH = "sim"; process.env.ROGUESCIENTIST_START_MINDS = "off"
+    process.env.ROGUESCIENTIST_SEARCH = "sim"
     try {
       process.env.ROGUESCIENTIST_SIM_STANDINS = "1"
       const core = start(undefined, true), cwd = core.workspace.tab.cwd
@@ -326,68 +339,70 @@ describe("the literature survey before the first research paths", () => {
       const surveys = () => core.store.sessions(100).filter(r => r.parentId === id && r.title.startsWith("↳ prior-work"))
       void core.lab.send(id, "say hello to the squares")
       await until(() => idle() && texts("assistant").length > 0, 6000)
-      // no brief yet: nothing is surveyed
-      expect(surveys()).toEqual([]); expect(core.store.get(`survey:asked:${id}`, null)).toBeNull()
       // "slow" in the problem makes the simulated survey take a while, as a real one does
-      const brief = { type: "brief", problem: "Pack n unit squares into the smallest square, by a slow search", measure: "the side of the box, lower is better", data: [], approaches: [], rejected: [], findings: [], next: [] }
-      core.lab.session(id)!.items.push({ id: "brief-1", kind: "assistant", ts: Date.now(), text: "The brief.\n\n```roguescientist\n" + JSON.stringify(brief) + "\n```\n" } as never)
+      core.lab.session(id)!.items.push({ id: "brief-1", kind: "assistant", ts: Date.now(), text: "The brief.\n\n```roguescientist\n" + JSON.stringify(brief("Pack n unit squares into the smallest square, by a slow search")) + "\n```\n" } as never)
+      // a brief on the Board and a request for paths: no survey is started, and the request is not held for one
       void core.lab.send(id, 'delegate @claude#amber "search for a smaller packing"')
-      await until(() => texts("notice").some(t => t.startsWith("Before the first research paths, Rogue Scientist started a literature survey")), 8000)
-      expect(texts("notice").find(t => t.startsWith("Before the first research paths, Rogue Scientist started a literature survey"))).toBe("Before the first research paths, Rogue Scientist started a literature survey with Sim Codex (sim-1): it searches the web for what is published on this problem, reads the works and notes each in the project's record by its line of work. Research paths wait for it, 60 minutes at most. The Prior work tab shows it as it grows.")
+      await until(() => idle() && texts("assistant").length > 1, 8000)
+      expect(surveys()).toEqual([]); expect(core.store.get(surveyKey(id), null)).toBeNull()
+      expect(texts("user").join("\n")).not.toContain("literature survey")
+      // the one that leads asks (roguescientist survey "..." writes this), and it starts as its turn goes on
+      core.store.set(surveyWantedKey(id), { at: Date.now(), focus: "packings of squares proved optimal, and the bounds on the side" })
+      void core.lab.send(id, "say hello again")
+      const started = "Rogue Scientist started the literature survey the agent asked for, with Sim Codex (sim-1): it searches the web for what is published on this problem, reads the works and notes each in the project's record by its line of work, 60 minutes at most. Nothing waits for it. The Prior work tab shows it as it grows."
+      await until(() => texts("notice").includes(started), 8000)
       expect(surveys().map(r => r.title)).toEqual(["↳ prior-work · A literature survey"])
-      // what it was asked: the problem as the brief has it, the three tools, and how a literature survey is done, from the skill
+      // what it was asked: what the one that leads wants looked at, the problem as the brief has it, the three tools, and the skill
       const asked = core.store.firstItems(surveys()[0]!.id, 4).map(i => ("text" in i ? i.text : "")).join("\n")
-      expect(asked).toContain("A literature survey is wanted, and only that"); expect(asked).toContain("Problem: Pack n unit squares into the smallest square")
+      expect(asked).toContain("A literature survey is wanted, and only that"); expect(asked).toContain("The agent that leads the work asked for it, and goes on working while you read.")
+      expect(asked).toContain("What the agent that leads wants looked at, in its words: packings of squares proved optimal, and the bounds on the side")
+      expect(asked).toContain("Problem: Pack n unit squares into the smallest square")
       expect(asked).toContain("note_source writes into the project's record what a work holds"); expect(asked).toContain("Run no experiment and change no file of the work.")
       expect(asked).toContain("How a literature survey is done here:"); expect(asked).toContain("## Lines of work")
-      // the request for paths that came with it is not started, and says what it waits for
-      await until(() => texts("user").some(t => t.includes("the sub agents were not started")), 8000)
-      expect(texts("user").find(t => t.includes("the sub agents were not started"))).toMatch(/the literature survey that Rogue Scientist started when the brief was on the Board \(it reaches you when it ends, by \d\d:\d\d at the latest\)/)
-      expect(core.store.sessions(100).filter(r => r.parentId === id).length).toBe(1)
       // its end reaches the one that leads once, with the survey as written and what the record holds
-      await until(() => texts("user").some(t => t.startsWith("The literature survey that Rogue Scientist started before the first research paths has ended")), 12_000)
-      const told = texts("user").filter(t => t.startsWith("The literature survey that Rogue Scientist started before the first research paths"))
+      await until(() => texts("user").some(t => t.startsWith("The literature survey you asked for has ended")), 12_000)
+      const told = texts("user").filter(t => t.startsWith("The literature survey you asked for"))
       expect(told.length).toBe(1)
-      expect(told[0]).toContain("Research paths no longer wait for it. The survey, as it wrote it and not checked by anyone:")
+      expect(told[0]).toContain("The survey, as it wrote it and not checked by anyone:")
+      expect(told[0]).not.toContain("wait")
       expect(told[0]).toContain("The project's record of prior work (.roguescientist-research/prior-work/record.jsonl) holds nothing: no search was made and no page was read.")
       const rows = readFileSync(join(cwd, ".roguescientist-research/prior-work/record.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l) as { kind: string; state: string; lead: string; by: string; file?: string })
       expect(rows.map(r => `${r.kind} ${r.state}`)).toEqual(["survey started", "survey ended"])
       // the survey as it was written is kept as a file beside the record, and the row of its end says where
       expect(rows[1]!.file).toBe(".roguescientist-research/prior-work/survey.md")
       const kept = readFileSync(join(cwd, ".roguescientist-research/prior-work/survey.md"), "utf8")
-      // the survey reaches the one that leads whole, as it was kept
-      expect(kept.trim().length).toBeGreaterThan(0); expect(kept.trim().length).toBeLessThan(40_000); expect(told[0]).toContain(kept.trim())
+      expect(kept.trim().length).toBeGreaterThan(0); expect(told[0]).toContain(kept.trim())
       expect(rows[0]!.lead).toBe(id); expect(rows[0]!.by).toBe(surveys()[0]!.id)
-      // a request for paths after it is no longer held for it, and no second survey is started
+      // a later turn starts no second survey for the same ask; a new ask, later in the work, does
       await until(idle, 8000)
-      void core.lab.send(id, 'delegate @claude#amber "search for a smaller packing"')
-      await until(() => texts("user").filter(t => t.includes("the sub agents were not started")).length > 1 || core.store.sessions(100).filter(r => r.parentId === id).length > 1, 8000)
-      expect(texts("user").filter(t => t.includes("the sub agents were not started")).at(-1) ?? "").not.toContain("the literature survey")
+      void core.lab.send(id, "say hello once more")
+      await until(() => idle() && texts("assistant").length > 4, 8000)
       expect(surveys().length).toBe(1)
+      core.store.set(surveyWantedKey(id), { at: Date.now(), focus: "what else" })
+      void core.lab.send(id, "and again")
+      await until(() => surveys().length === 2, 8000)
       await core.shutdown(); core.store.close()
     } finally {
       if (search === undefined) delete process.env.ROGUESCIENTIST_SEARCH; else process.env.ROGUESCIENTIST_SEARCH = search
-      delete process.env.ROGUESCIENTIST_START_MINDS
     }
   }, 40_000)
 
   test("a survey that was cut when Rogue Scientist was closed is started again, and one that ended is not", async () => {
     const search = process.env.ROGUESCIENTIST_SEARCH
-    process.env.ROGUESCIENTIST_SEARCH = "sim"; process.env.ROGUESCIENTIST_START_MINDS = "off"
+    process.env.ROGUESCIENTIST_SEARCH = "sim"
     try {
       process.env.ROGUESCIENTIST_SIM_STANDINS = "1"
       const core = start(undefined, true), cwd = core.workspace.tab.cwd
       delete process.env.ROGUESCIENTIST_SIM_STANDINS
       await core.lab.refreshProviders()
-      const brief = { type: "brief", problem: "Pack n unit squares into the smallest square", measure: "the side of the box, lower is better", data: [], approaches: [], rejected: [], findings: [], next: [] }
       const record = join(cwd, ".roguescientist-research/prior-work/record.jsonl")
       const states = () => readFileSync(record, "utf8").trim().split("\n").map(l => JSON.parse(l) as { kind: string; state?: string; why?: string }).filter(r => r.kind === "survey").map(r => r.state + (r.why ? `: ${r.why}` : ""))
-      const open = (id: string) => { core.lab.session(id)!.items.push({ id: "brief-1", kind: "assistant", ts: Date.now(), text: "The brief.\n\n```roguescientist\n" + JSON.stringify(brief) + "\n```\n" } as never) }
       const surveys = (id: string) => core.store.sessions(100).filter(r => r.parentId === id && r.title.startsWith("↳ prior-work"))
-      // as a restart finds it: the survey was started in an earlier life of the program, and the record has no end of it
+      // as a restart finds it: the survey was asked for and started in an earlier life of the program, and the record has no end of it
       const cut = core.lab.createSession({ target: { provider: "codex" }, cwd, space: "laboratory" }).record.id
-      open(cut)
-      core.store.set(`survey:asked:${cut}`, { at: Date.now() - 120_000 })
+      core.lab.session(cut)!.items.push({ id: "brief-1", kind: "assistant", ts: Date.now(), text: "The brief.\n\n```roguescientist\n" + JSON.stringify(brief("Pack n unit squares into the smallest square")) + "\n```\n" } as never)
+      core.store.set(surveyWantedKey(cut), { at: Date.now() - 121_000, focus: "the bounds" })
+      core.store.set(surveyKey(cut), { at: Date.now() - 120_000 })
       mkdirSync(join(cwd, ".roguescientist-research/prior-work"), { recursive: true })
       writeFileSync(record, JSON.stringify({ kind: "survey", at: Date.now() - 120_000, by: "gone", lead: cut, state: "started", ends: Date.now() + 3_480_000 }) + "\n")
       void core.lab.send(cut, "say hello to the squares")
@@ -401,23 +416,21 @@ describe("the literature survey before the first research paths", () => {
       await core.shutdown(); core.store.close()
     } finally {
       if (search === undefined) delete process.env.ROGUESCIENTIST_SEARCH; else process.env.ROGUESCIENTIST_SEARCH = search
-      delete process.env.ROGUESCIENTIST_START_MINDS
     }
   }, 40_000)
 
-  test("no survey is started where nothing can carry a search of the web", async () => {
+  test("asked where nothing can carry a search of the web, none is started, and the one that leads is told why", async () => {
     process.env.ROGUESCIENTIST_SIM_STANDINS = "1"
     const core = start(undefined, true), cwd = core.workspace.tab.cwd
     delete process.env.ROGUESCIENTIST_SIM_STANDINS
     await core.lab.refreshProviders()
     const lead = core.lab.createSession({ target: { provider: "codex" }, cwd, space: "laboratory" }), id = lead.record.id
-    const idle = () => core.lab.session(id)!.record.status !== "working"
-    const brief = { type: "brief", problem: "Pack n unit squares into the smallest square", measure: "the side of the box, lower is better", data: [], approaches: [], rejected: [], findings: [], next: [] }
-    core.lab.session(id)!.items.push({ id: "brief-1", kind: "assistant", ts: Date.now(), text: "The brief.\n\n```roguescientist\n" + JSON.stringify(brief) + "\n```\n" } as never)
+    const texts = (kind: string) => core.lab.session(id)!.items.filter(i => i.kind === kind).map(i => (i as { text: string }).text)
+    core.store.set(surveyWantedKey(id), { at: Date.now(), focus: "the bounds" })
     void core.lab.send(id, "say hello to the squares")
-    await until(() => idle() && core.lab.session(id)!.items.some(i => i.kind === "assistant" && i.id !== "brief-1"), 6000)
+    await until(() => texts("notice").includes("No literature survey was started: no signed-in service here can carry a search of the web."), 6000)
     expect(core.store.sessions(100).filter(r => r.parentId === id && r.title.startsWith("↳ prior-work"))).toEqual([])
-    expect(core.store.get(`survey:asked:${id}`, null)).toBeNull()
+    await until(() => texts("user").some(t => t.startsWith("The literature survey you asked for was not started: no signed-in service here can carry a search of the web.")), 6000)
     await core.shutdown(); core.store.close()
   }, 20_000)
 })
@@ -483,10 +496,10 @@ describe("the pace of the best, looked at while a goal is kept", () => {
   test("a best that is slow is said to the one that leads once, and forgotten when the pace is back", async () => {
     // A live run (a competition, 2026-12-12) gained in 180 steps what it had gained in a tenth of the time before, and
     // nothing was said in fourteen hours: every hundredth of the way began the count of a standstill anew.
-    const names = ["ROGUESCIENTIST_IDLE_LOOK_MS", "ROGUESCIENTIST_AGAIN_MINUTES", "ROGUESCIENTIST_START_MINDS", "ROGUESCIENTIST_SURVEY"] as const
+    const names = ["ROGUESCIENTIST_IDLE_LOOK_MS", "ROGUESCIENTIST_AGAIN_MINUTES", "ROGUESCIENTIST_SURVEY"] as const
     const was = names.map(n => process.env[n])
     // a look every 50 ms, and a research path that has 1.2 seconds: the round the pace is read by
-    Object.assign(process.env, { ROGUESCIENTIST_IDLE_LOOK_MS: "50", ROGUESCIENTIST_AGAIN_MINUTES: "0.02", ROGUESCIENTIST_START_MINDS: "off", ROGUESCIENTIST_SURVEY: "off" })
+    Object.assign(process.env, { ROGUESCIENTIST_IDLE_LOOK_MS: "50", ROGUESCIENTIST_AGAIN_MINUTES: "0.02", ROGUESCIENTIST_SURVEY: "off" })
     const core = start(undefined, true), cwd = core.workspace.tab.cwd
     const { kept } = await import("../src/board/keep")
     let id = ""

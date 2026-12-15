@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { connectGoogle, geminiChatModels, googleProvider } from "../src/providers/google"
-import { agentMark } from "../src/ui/kit/marks"
+import { agentMark } from "../src/core/marks"
 import { makeLab, tempDir, until } from "./helpers"
 
 const BASE = "https://generativelanguage.googleapis.com/v1beta/openai"

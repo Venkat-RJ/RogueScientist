@@ -19,8 +19,7 @@ import type { SessionRecord, Spent } from "../core/types"
 import type { ComputeJob, ComputeResource } from "../compute/types"
 import { spentBefore } from "../core/spent"
 import { listCost, priceOf, type Price } from "./prices"
-import { dollars, hours, tokens } from "../ui/kit/spent"
-import { span } from "../ui/kit/layout"
+import { dollars, hours, span, tokens } from "../core/format"
 
 /** What the sums are read from: the store, as far as it is needed. */
 export interface SpentStore {

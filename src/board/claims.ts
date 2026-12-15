@@ -11,7 +11,9 @@
  * score), and that is of the size of the scores in the file. A number any row holds in any of its fields, or the
  * baseline, is backed by the file.
  */
-import { SCORE_FILE, outWords, precise, type ScoreRead } from "../ui/kit/board"
+import { SCORE_FILE } from "../core/name"
+import { outWords, type ScoreRead } from "./score"
+import { precise } from "../core/format"
 
 /** A number as the reply wrote it. `percent`: with a % after it, which can stand for a share (91.23% for 0.9123). */
 export interface Said { text: string; value: number; decimals: number; percent: boolean }

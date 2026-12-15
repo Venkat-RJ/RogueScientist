@@ -141,13 +141,13 @@ const S: Scenario[] = [
   // the pictures a training run saves after each epoch, beside its loss
   { name: "28-board-pictures", steps: cols => [{ waitFor: AGENTS_FOUND }, ...say("board with samples for the training"), ...boardOpen(cols), { waitFor: "Waiting for pictures", timeout: 15000 },
     { spawn: ["bun", join(root, "tools/board-demo.ts"), ".", "--pictures", "--interval", "120", "--steps", "40"] }, { waitFor: "8 pictures", timeout: 20000 }, { wait: 1500 }, { shot: "28a-board-pictures" }] },
-  { name: "29-laboratory-compute", config: "default_mode: laboratory\n", setup: endedJobs, steps: () => [{ waitFor: AGENTS_FOUND }, ...say("Summarise what this project does"), ...done(), ...leader("p", "c"), { waitFor: "Last jobs", timeout: 15000 }, { wait: 800 }, { shot: "29-laboratory-compute" }] },
+  { name: "29-laboratory-compute", config: "default_mode: laboratory\n", setup: endedJobs, steps: () => [{ waitFor: AGENTS_FOUND }, ...say("Summarise what this project does"), ...done(), ...leader("p", "c"), { waitFor: ["Last jobs", "more below"], timeout: 15000 }, { wait: 800 }, { shot: "29-laboratory-compute" }] },
   // ten jobs at once on this computer: each has its row in Compute, and the pane scrolls to the rest
-  { name: "29c-laboratory-many-jobs", config: "default_mode: laboratory\n", setup: endedJobs, steps: () => [{ waitFor: AGENTS_FOUND }, ...say("Summarise what this project does"), ...done(), ...leader("p", "c"), { waitFor: "Last jobs", timeout: 15000 },
+  { name: "29c-laboratory-many-jobs", config: "default_mode: laboratory\n", setup: endedJobs, steps: () => [{ waitFor: AGENTS_FOUND }, ...say("Summarise what this project does"), ...done(), ...leader("p", "c"), { waitFor: ["Last jobs", "more below"], timeout: 15000 },
     { spawn: ["sh", "-c", `for i in 1 2 3 4 5 6 7 8 9 10; do "${join(root, "bin/roguescientist")}" compute submit --runtime local --name "search-shard-$i" -- sleep 40 >/dev/null; done`] },
-    { waitFor: "search-shard-8", timeout: 30000 }, { wait: 2500 }, { shot: "29c-many-jobs" }, { scroll: [100, 8, 8] }, { wait: 400 }, { shot: "29c-many-jobs-scrolled" }] },
+    { waitFor: ["search-shard-8", "8 jobs on", "9 jobs on", "10 jobs on"], timeout: 30000 }, { wait: 2500 }, { shot: "29c-many-jobs" }, { scroll: [100, 8, 8] }, { wait: 400 }, { shot: "29c-many-jobs-scrolled" }] },
   // the edges of the Laboratory's frames are dragged with the mouse: Compute's bottom edge down, the conversation's right edge to the right
-  { name: "29b-laboratory-drag", config: "default_mode: laboratory\n", setup: endedJobs, steps: () => [{ waitFor: AGENTS_FOUND }, ...say("Summarise what this project does"), ...done(), ...leader("p", "c"), { waitFor: "Last jobs", timeout: 15000 }, { wait: 800 }, { shot: "29b-before" },
+  { name: "29b-laboratory-drag", config: "default_mode: laboratory\n", setup: endedJobs, steps: () => [{ waitFor: AGENTS_FOUND }, ...say("Summarise what this project does"), ...done(), ...leader("p", "c"), { waitFor: ["Last jobs", "more below"], timeout: 15000 }, { wait: 800 }, { shot: "29b-before" },
     { drag: [100, 13, 100, 23] }, { wait: 400 }, { shot: "29b-compute-taller" }, { drag: [65, 30, 80, 30] }, { wait: 400 }, { shot: "29b-chat-wider" }] },
 ]
 

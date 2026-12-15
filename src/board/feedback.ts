@@ -8,8 +8,9 @@
  * Pure but for `dataFiles`, which lists file names under the conversation's directory and reads none of them.
  */
 import { relative, sep } from "node:path"
-import { blockLimitsText, panelNumber, parseBlock, type Board, type Panel } from "../ui/kit/blocks"
-import { byOf, columnsOf, kindOf, numbers, panelData, panelTitle, precise, statsOf, whereOf, whereWords } from "../ui/kit/board"
+import { blockLimitsText, panelNumber, parseBlock, type Board, type Panel } from "../core/blocks"
+import { byOf, columnsOf, kindOf, numbers, panelData, panelTitle, statsOf, whereOf, whereWords } from "./panels"
+import { precise } from "../core/format"
 import type { SourceData } from "./feed"
 
 /** How a message of this kind begins. An agent's reply to it is an answer to Rogue Scientist, not a new request of the person. */

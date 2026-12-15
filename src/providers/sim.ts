@@ -44,6 +44,7 @@ class SimSession implements AgentSession {
   private wordsOnly?: "once" | "always"
   /** It was told it will need the person: its next answer to "go on" ends with a line that says so. */
   private needsPerson = false
+  private isFinished = false
   private nativeId = `sim-${Math.random().toString(36).slice(2, 10)}`
   /** Part of every item id. The turn count starts again with each connection, and an id that repeats in a conversation would write a new answer into an old item. */
   private tag = Math.random().toString(36).slice(2, 8)
@@ -86,8 +87,10 @@ class SimSession implements AgentSession {
     if (!this.cancelled) emit({ type: "text", id, text })
   }
 
-  private async script(whole: string, n: number, emit: (e: AgentEvent) => void) {
+  private async script(sent: string, n: number, emit: (e: AgentEvent) => void) {
     const id = (s: string) => `t${this.tag}-${n}-${s}`
+    // the time every message begins with (clockLine) selects nothing: the script reads what comes after it
+    const whole = sent.replace(/^Now: [^\n]*\n\n/, "")
     // what helpers it asked for have reported back: wrap up, and do not ask again
     if (/^The agents? you asked for ha(s|ve) finished\./.test(whole)) {
       const reports = [...whole.matchAll(/^## (.+?) \([^)]*\): (finished|stopped|failed)/gm)].map(m => `${m[1]} ${m[2]}`)
@@ -113,6 +116,12 @@ class SimSession implements AgentSession {
     if (this.needsPerson && p.startsWith("rogue scientist keeps you working")) {
       this.needsPerson = false
       await this.stream(id("a"), "I cannot start that without a name.\nNeed from you: the name of the model to use.", emit)
+      return
+    }
+    // one that holds its work to be finished: said at every request to go on, so also after another model has looked
+    if (/\bthen is finished\b/.test(p)) this.isFinished = true
+    if (this.isFinished && p.startsWith("rogue scientist keeps you working")) {
+      await this.stream(id("a"), "The last three attempts moved the score by less than its noise.\nFinished: the gains have shrunk to inside the noise of the measure.", emit)
       return
     }
     if (p.startsWith("rogue scientist keeps you working")) {

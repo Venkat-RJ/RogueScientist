@@ -8,8 +8,9 @@
 import type { Item } from "../../core/types"
 import { keptFor } from "../../core/kept"
 import type { SourceData } from "../../board/feed"
-import { beats, bestSteps, outWords, scoreCount, scorePanel } from "./board"
-import type { Panel } from "./blocks"
+import { scorePanel } from "./board"
+import { beats, bestSteps, outWords, scoreCount } from "../../board/score"
+import type { Panel } from "../../core/blocks"
 
 /** How an attempt stands: a new best when it was written, the same score as the best before it, a worse one, one that failed, one that no longer counts. */
 export type AttemptKind = "best" | "tie" | "worse" | "failed" | "out"

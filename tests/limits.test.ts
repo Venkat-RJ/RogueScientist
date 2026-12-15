@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { agoWords, antigravityLimit, claudeLimits, codexLimits, limitWords, limitsLine, mergeLimits, stillReached, windowName } from "../src/providers/limits"
+import { agoWords, antigravityLimit, claudeLimits, codexLimits, limitWords, limitsLine, mergeLimits, stillReached, windowName } from "../src/core/limits"
 
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 16)
 

@@ -99,8 +99,8 @@ roguescientist
 > Improve the score of this Kaggle solution. The metric is ROC-AUC on the
 > validation split, higher is better.
 
-The lead surveys prior work, writes a brief and measures a baseline, then
-starts the research paths. The Board fills with scored attempts as they come
+The lead writes a brief and measures a baseline, then starts the research
+paths, and asks for a survey of prior work when it needs one. The Board fills with scored attempts as they come
 in.
 
 **Keys:** `Ctrl+G` menu · `Ctrl+P` commands · `F2` conversations ·

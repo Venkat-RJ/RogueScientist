@@ -5,7 +5,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { parseArgs, plain, Stop } from "../src/cli"
+import { parseArgs } from "../src/commands/args"
+import { Stop } from "../src/commands/errors"
+import { plain } from "../src/commands/output"
 import { dirKey } from "../src/board/provenance"
 import { roguescientist, fixture, launcher, sleep, spawn, stopAll, stored, terminal, turnRunning, until } from "./cli-helpers"
 

@@ -1,11 +1,11 @@
 import type { Item } from "../../core/types"
 import { KEEP_OPENING } from "../../board/keep"
-import { reportOf } from "../../collab/helpers"
+import { reportOf } from "../../core/handoff"
 import { keptFold, keptFor } from "../../core/kept"
-import { bestInShort } from "../../board/provenance"
+import { bestInShort } from "../../board/provenance-text"
 import { asksOf, isSteps, type Steps } from "./derive"
 import { plainWords } from "./attempts"
-import { flat } from "./layout"
+import { flat } from "../../core/format"
 import { NAME } from "../../core/name"
 
 /**

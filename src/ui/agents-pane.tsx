@@ -12,13 +12,14 @@ import { isAbsolute, join } from "node:path"
 import { useEffect, useRef, useState } from "react"
 import type { AttentionItem, Item, SessionRecord, SubagentState } from "../core/types"
 import type { Run, StepState } from "../collab/runner"
-import { excerpt } from "../collab/helpers"
+import { excerpt } from "../core/handoff"
 import { tildify } from "../store/paths"
 import { plain, useActive, useApp, useKeys, useTheme, useTopic, type App } from "./context"
 import { BOLD, clamp, compact, crop, fitParts, listKeys, pad } from "./primitives"
 import { doingNow, span } from "./status-text"
 import { lastOutputLine } from "./transcript"
-import { STATE, flat, type State, type Tone } from "./kit/layout"
+import { STATE, type State, type Tone } from "../core/blocks"
+import { flat } from "../core/format"
 
 type Tool = Extract<Item, { kind: "tool" }>
 

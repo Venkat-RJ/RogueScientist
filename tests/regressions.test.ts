@@ -76,7 +76,8 @@ describe("regressions from live use", () => {
       const again = second.lab.session(id)!
       await second.lab.send(again.record.id, "what was the code word?"); await second.lab.waitForTurn(again.record.id)
       const last = seen.at(-1).map((m: any) => `${m.role}:${m.content}`)
-      expect(last.slice(1)).toEqual(["user:the code word is saffron", "assistant:ok", "user:what was the code word?"])
+      // the earlier turns as they were kept, and the new message with the time in front of it
+      expect(last.slice(1)).toEqual(["user:the code word is saffron", "assistant:ok", expect.stringMatching(/^user:Now: [^\n]*\n\nwhat was the code word\?$/)])
     } finally { server.stop(true) }
   })
 })
@@ -100,7 +101,7 @@ describe("regressions from review", () => {
   }, 15000)
 
   test("commands run by Rogue Scientist's own tools do not see credentials", async () => {
-    const { toolEnv, childEnv } = await import("../src/providers/emitter")
+    const { toolEnv, childEnv } = await import("../src/core/process")
     process.env.MY_PROVIDER_API_KEY = "k"; process.env.CLAUDE_CODE_OAUTH_TOKEN = "t"; process.env.CLAUDE_CODE_ENTRYPOINT = "cli"
     try {
       expect(toolEnv().MY_PROVIDER_API_KEY).toBeUndefined()

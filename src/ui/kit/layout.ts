@@ -3,9 +3,9 @@
  * returns rows of text, so it can be checked at every width without a terminal. The components in this directory
  * draw what these functions return and decide nothing about layout themselves.
  */
+import type { Bar, Metric, Series, State, TreeNode } from "../../core/blocks"
+import { flat } from "../../core/format"
 import { wrapLine } from "../request-text"
-
-export type Tone = "text" | "muted" | "faint" | "accent" | "agent" | "good" | "warn" | "error"
 
 const widthOf = (s: string) => Bun.stringWidth(s)
 /** Cut to a display width, with a mark where it was cut. */
@@ -17,50 +17,6 @@ export function fit(value: string, width: number): string {
   return out + "…"
 }
 export const padTo = (value: string, width: number) => { const v = fit(value, width); return v + " ".repeat(Math.max(0, width - widthOf(v))) }
-/** One line of plain words from any text. */
-export const flat = (text: string) => text.replace(/\s+/g, " ").trim()
-
-/**
- * Several texts as one line each, from where they stop saying the same thing. Tasks handed to several agents often
- * open with the same words, and a row has room for a few: these are the words that tell one from another. Every
- * word shown is the text's own; a mark says that the beginning was left out.
- */
-export function distinct(texts: string[]): string[] {
-  const words = texts.map(t => flat(t).split(" "))
-  if (words.length < 2) return words.map(w => w.join(" "))
-  let same = 0
-  while (words.every(w => same < w.length - 1 && w[same] === words[0]![same])) same++
-  // a few shared words are not worth a mark, and a text that is all shared has nothing else to show
-  if (same < 6) return words.map(w => w.join(" "))
-  return words.map(w => "… " + w.slice(same).join(" "))
-}
-
-// ── states ──────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** How a piece of work stands. One vocabulary for agents, tasks, tools and steps. */
-export type State = "running" | "done" | "waiting" | "blocked" | "failed" | "stopped" | "queued" | "idle"
-/** Each state has its own shape, so it is told apart without colour. */
-export const STATE: Record<State, { glyph: string; tone: Tone; word: string }> = {
-  running: { glyph: "◐", tone: "agent", word: "working" },
-  done: { glyph: "✓", tone: "good", word: "finished" },
-  waiting: { glyph: "●", tone: "warn", word: "waiting for you" },
-  blocked: { glyph: "!", tone: "warn", word: "blocked" },
-  failed: { glyph: "✗", tone: "error", word: "failed" },
-  stopped: { glyph: "■", tone: "warn", word: "stopped" },
-  queued: { glyph: "○", tone: "faint", word: "not started" },
-  idle: { glyph: "·", tone: "faint", word: "idle" },
-}
-export const STATES = Object.keys(STATE) as State[]
-
-/** How long something took, as short as says it. Nothing for a time that is not known. */
-export function span(ms: number | undefined): string {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return ""
-  const s = Math.round(ms / 1000)
-  if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`
-  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`
-}
-
 // ── text that folds ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Text as rows of a width: its own line breaks kept, long lines continued on the next row. */
@@ -77,22 +33,6 @@ export function fold(rows: string[], open: boolean, at: FoldAt): { rows: string[
   return { rows: rows.slice(0, at.shown), hidden: rows.length - at.shown, folds }
 }
 
-// ── trees ───────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** A node of a tree of agents, tasks or steps. Every field is what is known; nothing is filled in. */
-export interface TreeNode {
-  key: string
-  state?: State
-  /** Who or what: an agent, a task. */
-  name: string
-  /** A qualifier of the name: a model, a role. Gives way first when the row is narrow. */
-  detail?: string
-  /** What it is doing or was asked to do. */
-  note?: string
-  /** A figure at the right end: a time, a count. */
-  right?: string
-  children?: TreeNode[]
-}
 /** The least room a note is worth showing in beside a detail. */
 const NOTE_ROOM = 28
 export interface TreeRow { key: string; guide: string; state?: State; name: string; detail: string; note: string; right: string; depth: number }
@@ -182,9 +122,6 @@ export function tableLines(columns: string[], rows: string[][], width: number, g
   return { widths, head: lay(columns), rule: widths.map(n => "─".repeat(n)).join(" ".repeat(gap)), rows: body, tall: body.some(r => r.length > 1) }
 }
 
-// ── figures ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-export interface Metric { value: string; label: string; tone?: Tone; /** How the figure has moved: drawn small under it. */ trend?: number[] }
 /** The most cells a trend under a figure takes. */
 export const TREND_CELLS = 16
 /** Figures as tiles: as many in a row as fit, every tile of a row as wide as its content. */
@@ -231,7 +168,6 @@ export function scaleEnds(hi: number, lo: number): [string, string] {
   return [figure(hi, "", digits), figure(lo, "", digits)]
 }
 
-export interface Bar { label: string; value: number }
 export interface BarRows { labelW: number; barW: number; valueW: number; rows: Array<{ label: string; cells: number; value: string }> }
 /**
  * A bar for each value, all measured from zero so their lengths can be compared. Only the largest value fills the
@@ -253,7 +189,6 @@ export function barRows(items: Bar[], width: number, unit = ""): BarRows {
   }) }
 }
 
-export interface Series { name: string; values: number[] }
 export interface PlotRows {
   /** Each row as runs of dots; `series` says which line a run belongs to, -1 for empty space. */
   rows: Array<Array<{ text: string; series: number }>>

@@ -1,8 +1,8 @@
 /** Grok through xAI's own command (src/providers/grok-model.ts): what is read of its sign-in, its models and its plan. */
 import { expect, test } from "bun:test"
 import { grokLimits, grokLimitSaid, grokModels, grokSent, grokUsage } from "../src/providers/grok-model"
-import { familyOf } from "../src/board/second"
-import { agentMark } from "../src/ui/kit/marks"
+import { familyOf } from "../src/collab/second"
+import { agentMark } from "../src/core/marks"
 
 test("the sign-in and the models, as `grok models` says them (grok 2.0.15, 2026-12-09)", () => {
   const said = "You are logged in with cursor.com.\n\nDefault model: grok-4.7\n\nAvailable models:\n  * grok-4.7 (default)\n"

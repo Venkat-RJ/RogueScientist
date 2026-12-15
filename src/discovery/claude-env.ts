@@ -1,4 +1,4 @@
-import { localClientSearchPath } from "../discovery/local-login"
+import { localClientSearchPath } from "./local-login"
 
 /** What the Claude command is given of the person's environment: where its sign-in is, and nothing else of theirs. */
 export function claudeEnv(): Record<string, string> {

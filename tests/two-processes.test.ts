@@ -13,7 +13,7 @@ import { Store } from "../src/store/db"
 import type { Item } from "../src/core/types"
 import { simProvider } from "../src/providers/sim"
 import { Emitter } from "../src/providers/emitter"
-import { makeLab, tempDir, until } from "./helpers"
+import { makeLab, tempDir, until, untimed } from "./helpers"
 
 const root = join(import.meta.dir, "..")
 const CLOSED = "Rogue Scientist was closed while this turn was running. The agent process ended with it; send a message to continue."
@@ -40,7 +40,7 @@ describe("two Rogue Scientist processes on one home", () => {
       const agent = simProvider.open(options)
       const send = agent.send.bind(agent)
       agent.send = async prompt => {
-        prompts.push(prompt)
+        prompts.push(untimed(prompt))
         if (prompt.endsWith("\n\nreject this send")) throw new Error("Dispatch failed before the agent received the prompt")
         await send(prompt)
       }

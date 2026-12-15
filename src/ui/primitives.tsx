@@ -4,7 +4,7 @@ import { SyntaxStyle, TextAttributes } from "@opentui/core"
 import type { KeyEvent, InputRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/react"
 import { plain, useActive, useTheme } from "./context"
-import type { Theme } from "./theme"
+import type { Theme } from "../config/theme"
 import { wrapSpans } from "./request-text"
 
 export const clamp = (x: number, min: number, max: number) => Math.max(min, Math.min(x, max))

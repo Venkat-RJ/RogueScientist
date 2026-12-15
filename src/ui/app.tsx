@@ -4,7 +4,8 @@ import { useRenderer, useTerminalDimensions } from "@opentui/react"
 import type { SaveResult } from "../config/config"
 import type { Lab } from "../core/lab"
 import { titleFrom } from "../core/lab"
-import { goalArg, goalCommand, keeping } from "../board/keep"
+import { goalCommand, keeping } from "../board/keep"
+import { goalArg } from "../board/goal"
 import type { Workspace } from "../workspace/workspace"
 import type { Discovery } from "../discovery"
 import type { Collab } from "../collab/runner"
@@ -12,11 +13,11 @@ import type { Helpers } from "../collab/helpers"
 import type { ComputeService } from "../compute/service"
 import type { Dir } from "../workspace/layout"
 import { tildify } from "../store/paths"
-import { SWITCHED_TO_GENERAL } from "./kit/blocks"
-import { ActiveContext, AppContext, ThemeContext, chordLabel, keyboard, matches, plain, useTopic, type App as AppApi, type Mode, type OverlayName, type OverlayState } from "./context"
-import { themeByName } from "./theme"
+import { SWITCHED_TO_GENERAL } from "../core/blocks"
+import { ActiveContext, AppContext, ThemeContext, chordLabel, keyboard, matches, plain, useApp as useContextApp, useTheme, useTopic, type App as AppApi, type Mode, type OverlayName, type OverlayState } from "./context"
+import { themeByName } from "../config/theme"
 import { BOLD, clock, crop, cropStart, LineInput, pad } from "./primitives"
-import { limitsLine } from "../providers/limits"
+import { limitsLine } from "../core/limits"
 import { useOutside, type Terminal } from "./outside"
 import { basename } from "node:path"
 import { messageRows, modeEscape, MODE_SAID, statusHints, statusInfo } from "./status-text"
@@ -33,7 +34,6 @@ import { CollabOverlay } from "./overlays/collab"
 import { Help, modeMenu } from "./overlays/help"
 import { Themes } from "./overlays/themes"
 import { Boundary, Crashed } from "./boundary"
-import { useTheme } from "./context"
 
 export interface AppProps {
   lab: Lab; workspace: Workspace; discovery: Discovery; collab: Collab; helpers: Helpers
@@ -381,7 +381,6 @@ function StatusBar({ width, height, mode, toast }: { width: number; height: numb
     </box> : null}
   </>
 }
-import { useApp as useContextApp } from "./context"
 
 /** Which-key style menu: shows what the next key will do while a command mode is active. */
 function ModeMenu({ mode, W, H }: { mode: Mode; W: number; H: number }) {

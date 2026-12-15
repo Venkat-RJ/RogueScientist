@@ -30,6 +30,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import types
@@ -364,6 +365,22 @@ class ModelAccess(Case):
                 self.agent(self.box(), inner=provider)._credentials()
 
 
+class Shipped(Case):
+    """What the adapter packs for the container. The other checks link the box to the source, so none of them packs."""
+
+    def test_everything_the_adapter_packs_is_in_the_source(self):
+        self.assertEqual([], [rel for rel in adapter.SHIPPED if not (adapter.REPO / rel).exists()])
+
+    def test_archive_holds_what_roguescientist_starts_from(self):
+        archive = self.agent(self.box(), inner="sim")._bundle()
+        self.addCleanup(shutil.rmtree, archive.parent, True)
+        with tarfile.open(archive) as tar:
+            held = set(tar.getnames())
+        for rel in ("bin/roguescientist", "src/main.tsx", "src/cli.ts", "package.json", "bun.lock", "tsconfig.json"):
+            self.assertIn(rel, held)
+        self.assertEqual([], sorted(name for name in held if name.endswith((".DS_Store", "__pycache__"))))
+
+
 class Collected(Case):
     """What Harbor keeps with a trial: text only, and no credential the agent was given."""
 
@@ -608,7 +625,7 @@ class RealRogueScientist(Case):
 
 
 def names() -> list[str]:
-    return [f"{group.__name__}.{name}" for group in (ModelAccess, Collected, Packages, RealRogueScientist) for name in unittest.TestLoader().getTestCaseNames(group)]
+    return [f"{group.__name__}.{name}" for group in (ModelAccess, Shipped, Collected, Packages, RealRogueScientist) for name in unittest.TestLoader().getTestCaseNames(group)]
 
 
 def report() -> dict:

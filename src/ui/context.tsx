@@ -7,7 +7,7 @@ import type { Discovery } from "../discovery"
 import type { Collab } from "../collab/runner"
 import type { Helpers } from "../collab/helpers"
 import type { ComputeService } from "../compute/service"
-import { THEMES, type Theme } from "./theme"
+import { THEMES, type Theme } from "../config/theme"
 import type { Space, Target } from "../core/types"
 
 export type OverlayName = "palette" | "models" | "sessions" | "inbox" | "settings" | "collab" | "help" | "themes" | "logs"

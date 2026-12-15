@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { readScoreFile } from "../board/judge"
-import { pathOf } from "../collab/helpers"
+import { pathOf } from "../core/name"
 import { ideasOf as ideasSaid } from "../collab/ideas"
 import { lastLocalScore } from "../compute/metrics"
 import { ComputeService } from "../compute/service"
@@ -21,14 +21,14 @@ import { AgentIcon } from "./agent-icon"
 import { chordLabel, useActive, useApp, useTheme, useTopic } from "./context"
 import { Section } from "./section"
 import { BOLD, clock } from "./primitives"
-import { precise } from "./kit/board"
+import { precise } from "../core/format"
 import { fit } from "./kit/layout"
 import { pathsTree, type Tone, type TreeJob, type TreePath } from "./kit/paths-tree"
-import { agentMark } from "./kit/marks"
+import { agentMark } from "../core/marks"
 import { BETWEEN, LOGO, providerGrid } from "./kit/providers"
 import { lastRound, skeleton, skeletonLine } from "./kit/others"
 import { effortOf } from "../core/types"
-import { agoWords, stillReached } from "../providers/limits"
+import { agoWords, stillReached } from "../core/limits"
 
 /**
  * The part a model was brought in to play, from how its task begins. A person reads the list by these: a sub

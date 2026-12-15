@@ -1,8 +1,9 @@
 import { copyFile, lstat, mkdir, readdir, realpath, rm, stat, statfs } from "node:fs/promises"
-import { constants } from "node:fs"
+import { constants, existsSync } from "node:fs"
 import { availableParallelism, totalmem } from "node:os"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { capture, toolEnv } from "../providers/emitter"
+import { capture, toolEnv } from "../core/process"
+import { sandboxed } from "../core/sandbox"
 import { programMissing } from "./before-job"
 import { failure, readState, writeState } from "./state"
 import type { ComputeJob, ComputeProvider, ComputeResource, ComputeUsage, RunContext, RunResult } from "./types"
@@ -263,7 +264,10 @@ async function run(job: ComputeJob, ctx: RunContext): Promise<RunResult> {
   }
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>
   try {
-    proc = Bun.spawn(argv, {
+    // Inside the fence of core/sandbox.ts, writing in its own folders, the project and Rogue Scientist's home. A
+    // program that is not there is started as it is, so that its absence is said as before and not as the fence's.
+    const program = argv[0] ?? "", there = program.includes("/") ? existsSync(resolve(ctx.inputDir, program)) : !!Bun.which(program, { PATH: toolEnv().PATH ?? "" })
+    proc = Bun.spawn(there ? sandboxed(argv, [ctx.inputDir, ctx.outputDir, job.project]) : argv, {
       cwd: ctx.inputDir, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       env: {
         ...toolEnv(), PYTHONUNBUFFERED: "1",
@@ -293,11 +297,12 @@ async function run(job: ComputeJob, ctx: RunContext): Promise<RunResult> {
   let usage: ComputeUsage = { elapsedMs: 0 }
   // The last look at a job says how it ended, not how it ran: a job seen at 3 cores midway was recorded as 1.0
   // (a live run, 2026-12-07). So the looks are averaged, and the highest is kept beside the average.
-  let looks = 0, sum = 0, peak = 0
+  let looks = 0, sum = 0, peak = 0, held = 0
   const sample = () => {
     const now = readUsage(proc.pid, started)
     if (now.cpuPercent !== undefined) { looks++; sum += now.cpuPercent; peak = Math.max(peak, now.cpuPercent) }
-    usage = { ...usage, ...now, ...(looks ? { cpuAveragePercent: sum / looks, cpuPeakPercent: peak } : {}) }
+    if (now.memoryBytes !== undefined) held = Math.max(held, now.memoryBytes)
+    usage = { ...usage, ...now, ...(looks ? { cpuAveragePercent: sum / looks, cpuPeakPercent: peak } : {}), ...(held ? { memoryPeakBytes: held } : {}) }
     ctx.usage(usage)
   }
   const monitor = setInterval(sample, 1000)

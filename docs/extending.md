@@ -38,13 +38,15 @@ files and databases read-only. Register it in `src/discovery/index.ts`.
 
 A board panel is data in three places and a drawing in one.
 
-1. Add the variant to `Panel` in `src/ui/kit/blocks.ts` and its checks to
+1. Add the variant to `Panel` in `src/core/blocks.ts` and its checks to
    `panel()` there. Every source goes through `source()`, which keeps it under
    the conversation's directory. Add its form to `BLOCKS_HINT`, or no agent
    will know it exists.
-2. In `src/ui/kit/board.ts`, write the pure function that turns the rows read
-   for it into what is drawn, name its columns in `columnsOf` (so the panel
-   can say which column it is waiting for), and its title in `panelTitle`.
+2. In `src/ui/kit/` (beside `plot.ts`, `runs.ts`, `cells.ts` and
+   `score-view.ts`), write the pure function that turns the rows read for it
+   into what is drawn. In `src/board/panels.ts`, name its columns in
+   `columnsOf` (so the panel can say which column it is waiting for), and its
+   title in `panelTitle`.
 3. Draw it in `PanelView` in `src/ui/board-pane.tsx` with the components of
    `src/ui/kit`, and count its rows in `plotHeightFor`. A panel that is a
    picture (a heat map, a scatter, a drawing of the thing worked on) follows
@@ -81,7 +83,7 @@ the change was written and shows the reason itself when it was not, so say
 
 ## Add a theme
 
-Append one object to `THEMES` in `src/ui/theme.ts`. Components use colour
+Append one object to `THEMES` in `src/config/theme.ts`. Components use colour
 roles (`accent`, `agent`, `good`, `warn`, `error`, `muted` ...), never literal
 colours, so nothing else changes.
 

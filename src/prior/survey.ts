@@ -1,13 +1,18 @@
 /**
- * The literature survey: one sub agent that Rogue Scientist starts as soon as a brief is on the Board, before the first
- * research path, to find what is published on the problem and keep it for every agent of the project.
+ * The literature survey: one sub agent that finds what is published on the problem and keeps it for every agent of
+ * the project. The agent that leads asks for it (roguescientist survey "what to look for"), when it judges that it
+ * needs it, and nothing waits for it.
  *
  * Every agent can search the web and open a page (asked.ts), and in the first real run with those tools the one
  * that led searched three and a half minutes in, after it had started five paths, and in 29 minutes 23 sub agents
  * made no search and opened no page (a live run, 2026-12-12). An ability that is there is not a step that is taken.
- * The person looked at that run and asked where the survey was. So the survey is a step of the order, held as the
- * others are (board/order.ts): Rogue Scientist starts it, and a request for research paths that comes while it is at work is
- * not started. What it says is said to the one that leads when it ends, with what the record then holds.
+ * The person looked at that run and asked where the survey was. So the survey became a step of the order: Rogue
+ * Scientist started it as soon as a brief was on the Board, and research paths waited for it. Until 2026-12-15, when
+ * a race on Kaggle Titanic showed the other side: the one that led knew the problem, said it was finished three
+ * minutes in, and the survey went on reading for nobody. The person: the agents know enough, they try things
+ * themselves first, and the literature is pulled in when they need help to see wider. So it is asked for by the one
+ * that leads, which is told that it is there. What it says is said to the one that leads when it ends, with what the
+ * record then holds.
  *
  * The first survey that ran was asked for the best results and their sources, and it brought a list of addresses
  * with a number each. The person looked at that page and said it needs to be a literature survey (2026-12-12): the
@@ -30,8 +35,11 @@ export const SURVEY_NAME = "prior-work"
 export const SURVEY_TITLE = `↳ ${SURVEY_NAME} · A literature survey`
 /** A conversation that surveys prior work, by its title. */
 export const SURVEY = /^↳ prior-work · /
-/** Where it is kept that the survey of a conversation was started: once for a run, also after a restart. */
+/** Where it is kept that a survey of a conversation was started, and when: read against the ask, also after a restart. */
 export const surveyKey = (leadId: string) => `survey:asked:${leadId}`
+/** Where roguescientist survey keeps what the one that leads asked to be looked at; the window starts the survey from it. */
+export const surveyWantedKey = (leadId: string) => `survey:wanted:${leadId}`
+export interface SurveyWanted { at: number; focus: string }
 
 const few = (text: unknown, max: number) => { const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : ""; return t.length > max ? t.slice(0, max - 1) + "…" : t }
 const n = (v: number) => v.toLocaleString("en-US")
@@ -39,10 +47,11 @@ const one = (count: number, thing: string, things = `${thing}s`) => `${n(count)}
 const RECORD = join(PRIOR_DIR, "record.jsonl")
 
 /** What the survey is told: what is wanted and of which problem, the tools it has, and the skill whole. */
-export function surveyTask(f: { problem?: string; measure?: string; asked?: string; minutes: number; launcher: string; has?: string }): string {
+export function surveyTask(f: { problem?: string; measure?: string; asked?: string; focus?: string; minutes: number; launcher: string; has?: string }): string {
   return [
-    `A literature survey is wanted, and only that: what is published on the problem below, found, read and kept for every agent of this project. Rogue Scientist asks you for it before the first research paths, and they wait for it. You have ${f.minutes} ${f.minutes === 1 ? "minute" : "minutes"} at most: Rogue Scientist ends you then, and what is kept by then stays.`,
+    `A literature survey is wanted, and only that: what is published on the problem below, found, read and kept for every agent of this project. The agent that leads the work asked for it, and goes on working while you read. You have ${f.minutes} ${f.minutes === 1 ? "minute" : "minutes"} at most: Rogue Scientist ends you then, and what is kept by then stays.`,
     [
+      f.focus ? `What the agent that leads wants looked at, in its words: ${few(f.focus, 800)}` : "",
       f.problem ? `Problem: ${few(f.problem, 1200)}` : "",
       f.measure ? `Measured: ${few(f.measure, 600)}` : "",
       f.asked ? `What the person asked for, in their words: ${few(f.asked, 800)}` : "",
@@ -104,8 +113,8 @@ export function surveySaid(project: string, got: { who: string; report?: string;
   const has = rows.some(r => r.kind === "search" || r.kind === "page" || r.kind === "note") ? recordSaid(rows, lowerIsBetter, !!got.file, order) : `The project's record of prior work (${RECORD}) holds nothing: no search was made and no page was read.`
   const rest = got.report && got.report.length > MOST ? `${n(got.report.length - MOST)} more characters are in ${got.file ?? "the survey's own conversation"}` : ""
   const report = rest ? `${got.report!.slice(0, MOST)}\n… (cut here; ${rest})` : got.report
-  if (!report) return `The literature survey that Rogue Scientist started before the first research paths (${got.who}) brought no survey: ${got.none ?? "none came"}. Research paths no longer wait for it.\n\n${has}`
-  return `The literature survey that Rogue Scientist started before the first research paths has ended (${got.who}). It searched the web and read sources, and ran nothing. Research paths no longer wait for it. The survey, as it wrote it and not checked by anyone:\n\n${report}\n\n${has}`
+  if (!report) return `The literature survey you asked for (${got.who}) brought no survey: ${got.none ?? "none came"}.\n\n${has}`
+  return `The literature survey you asked for has ended (${got.who}). It searched the web and read sources, and ran nothing. The survey, as it wrote it and not checked by anyone:\n\n${report}\n\n${has}`
 }
 
 // ── the survey as written, read by its headings ─────────────────────────────────────────────────────────────────

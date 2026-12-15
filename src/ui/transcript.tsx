@@ -1,29 +1,30 @@
 import React, { memo, useContext, useEffect, useMemo, useState } from "react"
-import { agentMark } from "./kit/marks"
-import type { Item, JobState, SubagentState, ToolKind } from "../core/types"
+import { agentMark } from "../core/marks"
+import type { Item, JobState, SessionRecord, SubagentState, ToolKind } from "../core/types"
 import { PaneFramedContext, useTheme } from "./context"
 import { BOLD, ITALIC, Markdown, Spinner, UNDERLINE, clock, compact, crop, cropStart, subagentTokens } from "./primitives"
 import { purposeOf, shownTitle as calmTitle, span, titleOf } from "./status-text"
 import { rowId, segments, type Hit, type ItemFind, type Mark } from "./find-text"
-import type { Theme } from "./theme"
-import { parseBrief, parseReport, presentable, presentHandoff, reportOf } from "../collab/helpers"
+import type { Theme } from "../config/theme"
+import { parseBrief, parseReport, presentHandoff, presentable, reportOf } from "../core/handoff"
 import { keptFold, keptFor, keptSome } from "../core/kept"
 import { wrapLine } from "./request-text"
-import { bestInShort, withinInShort } from "../board/provenance"
+import { bestInShort, withinInShort } from "../board/provenance-text"
 import { diffKinds, diffStat } from "./diff-text"
 import { FoldCue, Mark as StateMark, RichText } from "./kit/components"
-import { asksOf, exitSays, isSteps, localLinks, planSteps, quietRows, stepsSummary, within, type Delegation, type Outcome, type Steps } from "./kit/derive"
-import { FOLD_TASK, flat, wrapText, type State } from "./kit/layout"
+import { asksOf, isSteps, localLinks, planSteps, quietRows, stepsSummary, type Delegation, type Outcome, type Steps } from "./kit/derive"
+import { exitSays, within } from "../core/stretch"
+import { FOLD_TASK, wrapText } from "./kit/layout"
+import { latestBoard, latestBrief, type State } from "../core/blocks"
+import { flat } from "../core/format"
 import { bestNote, cutRows, isStretch, lineOf, newestReply, stretchRows, stretchSays, type Stretch, type Voice } from "./kit/stretch"
-import { latestBoard, latestBrief } from "./kit/board"
 import { AgentIcon } from "./agent-icon"
 import { KEEP_OPENING } from "../board/keep"
 import { ChangedRow, DelegationCard, HANG, MARK_W, PlanCard, UNDER, ResultsCard, TaskCard, outcomeLine, planCount, writtenCount } from "./kit/runtime"
 import { NAME } from "../core/name"
 import { looksSaid, toolLooks, toolSaid, toolsChanged } from "./kit/acts"
 import { OwnIcon, PathsCard, Placed, SkillCard, ViewsCard, placedExtra, usePlaceWidth } from "./chat-cards"
-import { bestMoved, bestValue, dayOf, hourOf, isSurveyNote, isViewsNote, sameDay, spark, surveyCard, viewsOf, withHeadline, type SurveyCard, type ViewRow } from "./kit/chat"
-import type { SessionRecord } from "../core/types"
+import { bestMoved, bestValue, dayOf, hourOf, isSurveyNote, isViewsNote, sameDay, spark, surveyCard, surveyNoteWho, viewsOf, withHeadline, type SurveyCard, type ViewRow } from "./kit/chat"
 import type { PriorRow } from "../prior/store"
 
 // A call about other agents (wait for them, write to them, end them) has a mark of its own: "↳" is what goes before
@@ -678,10 +679,11 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
     case "notice":
     {
       const room = Math.max(8, width - 2 - MARK_W - 1)
-      // What Rogue Scientist started by itself before the first paths is a card that says how it stands now: the other
-      // models asked for a view, and the literature survey as a skill in use. The note's own words open under it.
+      // The literature survey the agent asked for is a card that says how it stands now, as a skill in use, and so are
+      // the views from outside in a run of before 2026-12-15, when Rogue Scientist asked for them itself. The note's
+      // own words open under it.
       if (item.level === "info" && !find && ((views && isViewsNote(item.text)) || (survey && isSurveyNote(item.text)))) {
-        const who = /literature survey with (.+?): it searches/.exec(item.text)?.[1]
+        const who = surveyNoteWho(item.text)
         return <box id={item.id} flexShrink={0} backgroundColor={selected ? c.raised : undefined} onMouseDown={(e: any) => { if (e.button === 0) { e.stopPropagation(); onToggle(item.id) } }}>
           {views && isViewsNote(item.text) ? <ViewsCard views={views} width={width} /> : <SkillCard survey={survey!} who={who} width={width} />}
           {expanded ? <box paddingLeft={4} paddingRight={1} flexShrink={0}>{wrapText(item.text, room - 2).map((row, i) => <text key={i} fg={c.faint} wrapMode="none">{row}</text>)}</box> : null}

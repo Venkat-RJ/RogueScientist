@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { alikeSaid, alikeBelow, distances, groupsOf, improvedBy, lineFacts, linesOf, linesText, lineState, lineTitle, placesOf, shareBar, wordsOf, type LinePath } from "../src/board/lines"
-import { readScore } from "../src/ui/kit/board"
+import { readScore } from "../src/board/score"
 
 const T0 = new Date(2026, 11, 9, 9, 0).getTime(), MIN = 60_000
 const path = (name: string, task: string, at: number, more: Partial<LinePath> = {}): LinePath => ({ name, task, started: T0 + at * MIN, atWork: false, rows: 0, improved: 0, ...more })

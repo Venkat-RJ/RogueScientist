@@ -10,13 +10,15 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ComputeJob, ComputeResource } from "../compute/types"
 import { activeJob } from "../compute/service"
-import { goneOf, kept } from "../board/keep"
+import { kept } from "../board/keep"
+import { goneOf } from "../board/plateau"
 import { spentOf, type SpentNow } from "../board/spent"
 import { useActive, useApp, useStoreStamp, useTheme } from "./context"
 import { Section } from "./section"
 import { spentView, type SpentTone } from "./kit/spent"
-import { fit, span } from "./kit/layout"
-import { agentMark } from "./kit/marks"
+import { fit } from "./kit/layout"
+import { span } from "../core/format"
+import { agentMark } from "../core/marks"
 
 /** How often the sums are read again, and after how many of those looks the jobs are. */
 const LOOK_MS = 1000, JOBS_EVERY = 3

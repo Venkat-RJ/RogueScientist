@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { bar, bestMoved, bestValue, hourOf, isSurveyNote, isViewsNote, pathSaid, sameDay, spark, surveyCard, viewSaid, viewsOf, withHeadline } from "../src/ui/kit/chat"
+import { bar, bestMoved, bestValue, hourOf, isSurveyNote, isViewsNote, pathSaid, sameDay, spark, surveyCard, surveyNoteWho, viewSaid, viewsOf, withHeadline } from "../src/ui/kit/chat"
 import { placedParts } from "../src/ui/chat-cards"
 import type { SessionRecord } from "../src/core/types"
 import type { PriorRow } from "../src/prior/store"
@@ -45,6 +45,11 @@ describe("the conversation's own design, as plain functions", () => {
     expect(viewsOf([limit], at, at + 61_000, () => "GPT via Codex").map(v => viewSaid(v, span))).toEqual(["failed"])
     expect(isViewsNote("Before the first research paths, Rogue Scientist asked GPT via Codex and Grok what an agent beginning on this problem would be least likely to take.")).toBe(true)
     expect(isSurveyNote("Before the first research paths, Rogue Scientist started a literature survey with Claude subscription (claude-opus-5-5): it searches the web")).toBe(true); expect(isViewsNote("Goal, as the agent set it")).toBe(false)
+    // the survey is now started when the agent asks for it, and the note says so: a run of before still reads as one
+    const asked = "Rogue Scientist started the literature survey the agent asked for, with Claude subscription (claude-opus-5-5): it searches the web"
+    expect(isSurveyNote(asked)).toBe(true)
+    expect(surveyNoteWho(asked)).toBe("Claude subscription (claude-opus-5-5)")
+    expect(surveyNoteWho("Before the first research paths, Rogue Scientist started a literature survey with Codex (gpt-6): it searches the web")).toBe("Codex (gpt-6)")
   })
 
   test("the survey's card counts what the survey did between its start and its end, and says what it did last", () => {

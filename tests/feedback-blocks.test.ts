@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { FEEDBACK_OPENING, feedbackText, refusedBlocks, refusedBoards } from "../src/board/feedback"
-import { BLOCKS_HINT, BLOCK_LIMITS, blockLimitsText } from "../src/ui/kit/blocks"
+import { BLOCKS_HINT, BLOCK_LIMITS, blockLimitsText } from "../src/core/blocks"
 
 const block = (o: object | string) => "Here it is.\n\n```roguescientist\n" + (typeof o === "string" ? o : JSON.stringify(o)) + "\n```\n\nDone."
 

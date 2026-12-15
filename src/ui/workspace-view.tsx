@@ -17,7 +17,8 @@ import { ComputePane } from "./compute-pane"
 import { computeHeadlines } from "./compute-glance"
 import { closePane, leadHere, openAnalytics, openCompute, openPrior } from "./actions"
 import { sendsOf } from "./sends"
-import { briefBeside, latestBoard } from "./kit/board"
+import { briefBeside } from "./kit/board"
+import { latestBoard } from "../core/blocks"
 import { sweepShells } from "./terminals"
 import { Boundary, PaneError } from "./boundary"
 import { AgentIcon } from "./agent-icon"
@@ -25,9 +26,8 @@ import { backToList, listBehind, OthersPane } from "./others-pane"
 import { IdeasPane, ideasOfConversation } from "./ideas-pane"
 import { SpentPane } from "./spent-pane"
 import { ideasHead } from "./kit/ideas"
-import { agentMark } from "./kit/marks"
+import { agentMark } from "../core/marks"
 import { FRAME_MIN_H, FRAME_MIN_W, sectionBottom } from "./kit/section"
-
 
 /** Below this a pane's contents are not drawn at all: there is no room for them, and layout arithmetic must never go negative. */
 const MIN_BODY_W = 12, MIN_BODY_H = 2

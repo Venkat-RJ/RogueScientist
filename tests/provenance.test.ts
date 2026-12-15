@@ -2,9 +2,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
-import { LEDGER_FILE, bestNotice, cutNotice, cutText, dirKey, noteCode, provenanceLine, provenanceOf, record, resultsDir, rowHash, rowsText, saveCode, saveResults, sizeWords, RESULT_LIMITS, type Best, type CodeSaved, type Cut, type News, type Recorded, type Writer } from "../src/board/provenance"
+import { LEDGER_FILE, dirKey, noteCode, provenanceOf, record, resultsDir, rowHash, type Best, type CodeSaved, type Cut, type News, type Recorded, type Writer } from "../src/board/provenance"
+import { bestNotice, cutNotice, cutText, provenanceLine, rowsText } from "../src/board/provenance-text"
+import { saveCode } from "../src/board/save-code"
+import { RESULT_LIMITS, saveResults, sizeWords } from "../src/board/save-results"
 import { tildify } from "../src/store/paths"
-import { SCORE_FILE } from "../src/ui/kit/board"
+import { SCORE_FILE } from "../src/core/name"
 import { tempDir } from "./helpers"
 
 const was = process.env.ROGUESCIENTIST_HOME
@@ -290,7 +293,7 @@ describe("what is said", () => {
   const b: Best = { n: 37, first: 37, hash: "h", score: 2.1818, goal: "min", name: "val_loss", tried: 37, prev: { n: 30, score: 2.1923 }, by: [w], folder: "row-37", text: "" }
   const code: CodeSaved = { dir: "/lab/results/x/row-37", at: 0, git: { head: "3f2a1c9d0e", changed: 2, added: 1 }, files: 1, bytes: 10, left: 0 }
   test("a new best in one row, for the conversation: its figures, and whether its code is saved", () => {
-    const { bestInShort } = require("../src/board/provenance") as typeof import("../src/board/provenance")
+    const { bestInShort } = require("../src/board/provenance-text") as typeof import("../src/board/provenance-text")
     expect(bestInShort(bestNotice(b, code, "c1", 14))).toBe("New best 2.1818 · was 2.1923 · row 37 · code saved")
     expect(bestInShort(bestNotice({ ...b, prev: undefined, tried: 1 }, undefined, "c1", 14))).toBe("New best 2.1818 · the first attempt · row 37 · code not saved")
     expect(bestInShort("The score is still unverified.")).toBeUndefined()
@@ -301,7 +304,7 @@ describe("what is said", () => {
     expect(bestNotice({ ...b, outside: "" }, code, "c1", 14)).toEndWith(" It is a result from outside.")
   })
   test("a best within the noise of the measure is said as that, and is no new best in the conversation", () => {
-    const { bestInShort, withinInShort } = require("../src/board/provenance") as typeof import("../src/board/provenance")
+    const { bestInShort, withinInShort } = require("../src/board/provenance-text") as typeof import("../src/board/provenance-text")
     const near: Best = { ...b, score: 0.8427095, goal: "max", name: "AUC", prev: { n: 30, score: 0.8427 }, within: { noise: 0.0004, n: 12, score: 0.8425 } }
     const said = bestNotice(near, code, "c1", 14)
     expect(said).toBe(`Best within the noise, not counted as a gain: row 37 of roguescientist-score.jsonl, AUC 0.8427095 (higher is better; the last best beyond the noise was 0.8425, row 12, and the noise this row is read against is 0.0004). Written in this turn; the code it ran is saved: git 3f2a1c9 with 2 changed files and 1 new file, in ${tildify("/lab/results/x/row-37")}.`)
@@ -329,7 +332,7 @@ describe("what is said", () => {
     // what it wrote, saved beside the code
     const withResults = bestNotice(b, { ...code, results: { files: 2, bytes: 33_105_896, left: 1 } }, "c1", 14)
     expect(withResults.endsWith(", in /lab/results/x/row-37. What it wrote is saved with it: 2 result files, 31.6 MB. 1 result file was left out: results.json in that folder says why.")).toBe(true)
-    const { bestInShort } = require("../src/board/provenance") as typeof import("../src/board/provenance")
+    const { bestInShort } = require("../src/board/provenance-text") as typeof import("../src/board/provenance-text")
     expect(bestInShort(withResults)).toBe("New best 2.1818 · was 2.1923 · row 37 · code and results saved")
     expect(sizeWords(512)).toBe("512 bytes"); expect(sizeWords(57_812)).toBe("56.5 KB"); expect(sizeWords(300 * 1024 * 1024)).toBe("300 MB")
   })

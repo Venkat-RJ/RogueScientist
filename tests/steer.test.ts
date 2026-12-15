@@ -3,7 +3,7 @@ import { ModelSession, type CompletionRequest, type ModelReply } from "../src/pr
 import { simProvider } from "../src/providers/sim"
 import { steerArg } from "../src/core/lab"
 import type { AgentEvent, Provider } from "../src/core/types"
-import { makeLab, until } from "./helpers"
+import { makeLab, until, untimed } from "./helpers"
 
 type Respond = (request: CompletionRequest, model: ModelSession) => ModelReply | Promise<ModelReply>
 const session = (respond: Respond) => {
@@ -22,7 +22,7 @@ async function turn(model: ModelSession, prompt: string, on?: (e: AgentEvent) =>
   return events
 }
 const call = (id: string, name: string, args: object) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } })
-const said = (request: CompletionRequest) => request.messages.map(m => `${m.role}: ${typeof m.content === "string" ? m.content : ""}`)
+const said = (request: CompletionRequest) => request.messages.map(m => `${m.role}: ${typeof m.content === "string" ? untimed(m.content) : ""}`)
 
 test("the model asked for is said when it is first asked for and when it changes, and not at every turn", async () => {
   // a service that answers with its own name for the model, as Claude does ("opus" asked for, "claude-opus-5-5" answering)

@@ -351,7 +351,7 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 
 | File | What it covers |
 |---|---|
-| `tests/bench-adapter.test.ts` | The Harbor adapter's own checks (`bench/harbor/tests/test_agent.py`), each as one test. Skipped with a reason without python3 3.9 or newer |
+| `tests/bench-adapter.test.ts` | The Harbor adapter's own checks (`bench/harbor/tests/test_agent.py`), each as one test, among them that everything the adapter packs for a container is in the source. Skipped with a reason without python3 3.9 or newer |
 | `tests/bench-watch.test.ts` | The benchmark viewer against made-up job directories |
 
 ### Helpers for writing tests
@@ -426,6 +426,66 @@ terminal emulator draws glyphs. The program was not driven by hand in Apple
 Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
+
+### Titanic on a fresh clone, December 15
+
+A fresh clone of the repository in a new folder, a fresh home and a fresh
+project folder with `train.csv`, `test.csv` and `gender_submission.csv` of
+the Titanic data. Laboratory mode, Claude Opus leading at high reasoning,
+everything else as the program sets it. A visible Ghostty window at 188x53.
+The brief asked for the best model, measured on rows held out of
+`train.csv`, and named no number and no time. Closed and restored twice on
+the same home and folder. 27 minutes 50 seconds of work in all.
+
+What it showed:
+
+- The whole round works. The lead wrote a baseline (0.7765) and reached
+  0.8492 alone in 8 minutes. The literature survey ran to its end (70 rows of
+  prior work). Ten other models were asked for a view: eight answered, and
+  GPT and Grok stood as failed at their usage limit with the day they come
+  back. Nine research paths ran on Opus, Sonnet, Haiku and Fable. A path
+  wrote 0.8715, Rogue Scientist told the lead of a real gain that nobody had
+  checked, and the lead ran its own checker and a placebo on it before it
+  took it. 193 jobs on this computer.
+- A restore brings back the tabs, the conversation and the Board, and the
+  lead goes on by itself. The time the program was closed is left out of the
+  slow stretch ("The 5m 40s in which this computer slept or Rogue Scientist
+  was closed since the goal began are not counted").
+- The rows of research paths in the score file carried the right time. The
+  wrong times of the day before did not come back.
+
+Faults:
+
+- **A reply in words was thrown away where an empty form followed it.**
+  "Claude returned an unreadable reply. Retrying once." stood four times in
+  the lead's conversation, in its first 39 calls, and in no research path. The
+  activity log said each time that the reply held `[{"StructuredOutput":{}}]`.
+  Each part of a reply of the Claude command is a message of its own, so
+  the words came before the call, and they were looked for only beside it.
+  Fixed in `src/providers/claude-model.ts`: such words are the reply, read as
+  where no call was made, and the log says how much was written. Seen after a
+  restore on the fixed code: a reply of 12,889 characters with a request for
+  two research paths in it was kept, the two paths started, and no such
+  notice stood in the lead's 8 calls after that restore.
+- **Jobs go on after the program is closed.** After the second close 13
+  jobs were still recorded as running, though the closing line says the
+  agents were stopped. They were stopped one by one with
+  `roguescientist compute stop`. Not changed.
+- **The task was far smaller than what was spent on it.** 10.2M tokens sent,
+  9.2M of them from a cache, and 193 jobs. Everything after the lead's first
+  8 minutes brought the score from 0.8492 to 0.8715, which is 4 of 179
+  held-out passengers and about the noise the lead measured (0.02). The
+  survey and the views from other models are started by Rogue Scientist for
+  every task, and a goal with no time and no number has no end. The lead
+  wrote that a gain under 2 points cannot be told from chance, and started
+  three more paths. Not changed: it is a question for the person.
+- Outside Rogue Scientist: started again within a minute of a close, Ghostty
+  came up twice as a process with no window and ran nothing. A third start
+  worked.
+
+A fresh home sees the Kaggle and the Hugging Face account of the computer.
+Two of the views ran on Hugging Face models, and its credit went from
+$107.16 to $107.12.
 
 ### A night on a benchmark task for research agents, December 15
 
@@ -523,7 +583,7 @@ Faults seen in this run and fixed after it, each with a test:
 - **After the goal ended, the Board said "Goal pending"**, its word for a
   row with no value yet, under a brief that held the goal. The row now
   says the goal and, under it, since when it is no longer kept and why
-  (`goalOver` in `src/board/keep.ts`). Looked at with the simulated agent
+  (`goalOver` in `src/board/goal.ts`). Looked at with the simulated agent
   at 200x56, 150x46, 110x36 and 80x24.
 
 A second run, 38 minutes on the fixed code, to see the fixes with a real
@@ -1837,6 +1897,32 @@ what the number covers and what it does not. The two that never started
 were run the next day as a job of their own, after the adapter learned to set
 up their container, and both passed: 61 of 89 (68.5%) with one real attempt
 for every task.
+
+### The adapter could not start a task, December 15
+
+Found by a check with no model on Terminal-Bench 4.1
+(`terminal-bench/terminal-bench-cpu-only@4.1.0`, 63 tasks that need no GPU),
+on the task `terminal-bench/vllm-deepseek-streaming`:
+
+- Harbor's own reference solution passed in 3 minutes, so the task set and
+  Docker work on a Mac.
+- The adapter failed before the agent started: "Rogue Scientist source is
+  missing assets/roguescientist.cells.json". The file was named in the list of
+  what the adapter packs for the container, and it left the repository when
+  the character changed. No task could have started since then.
+- The test suite passed all the while. The adapter's checks link their
+  stand-in container to the source, so none of them packed the archive.
+
+Fixed: the adapter packs `assets` whole, and two checks pack the archive and
+compare the list with the source. Run again with the scripted stand-in, the
+adapter installed Rogue Scientist in the Linux container and the run ended as
+completed, with a reward of 0 as a stand-in earns.
+
+A task of this set is named with its organisation in front
+(`-i 'terminal-bench/NAME'`): the name alone matches nothing.
+
+`bench/run.sh` and `bench/README.md` still name Terminal-Bench 2.0. No run
+with a model has been made on 4.1.
 
 ## Memory
 
