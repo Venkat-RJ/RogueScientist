@@ -9,6 +9,8 @@ import { parseArgs } from "../src/commands/args"
 import { Stop } from "../src/commands/errors"
 import { plain } from "../src/commands/output"
 import { dirKey } from "../src/board/provenance"
+import { DIRECTION_FORM } from "../src/board/directions"
+import { Database } from "bun:sqlite"
 import { roguescientist, fixture, launcher, sleep, spawn, stopAll, stored, terminal, turnRunning, until } from "./cli-helpers"
 
 afterEach(stopAll)
@@ -263,6 +265,13 @@ describe("headless commands", () => {
     expect(asked.stdout).toContain("what is two and two")
     const rows = stored(fx).sessions.filter((s: { title: string }) => s.title.startsWith("↳ think-codex"))
     expect(rows.map((s: { title: string; provider: string }) => [s.title, s.provider])).toEqual([["↳ think-codex · what is two and two", "codex"]])
+    // it receives the question and the form of its answer, and nothing of the work: what else it hears is the asker's
+    // to say (a review of the research loop, 2026-12-15)
+    const db = new Database(join(fx.env.ROGUESCIENTIST_HOME!, "roguescientist.db"), { readonly: true })
+    try {
+      const sent = (db.query("SELECT data FROM items WHERE session_id = ? AND kind = 'user' ORDER BY seq").all((rows[0] as { id: string }).id) as Array<{ data: string }>).map(r => JSON.parse(r.data).text as string)
+      expect(sent.map(t => t.replace(/^Now: [^\n]*\n\n/, ""))).toEqual([`what is two and two\n\n${DIRECTION_FORM}`])
+    } finally { db.close() }
     // from standard input too, and an agent that is not here is said with the ones that are
     expect((await roguescientist(fx, ["think", "codex"], { stdin: "and three and three\n" })).stdout).toContain("and three and three")
     const none = await roguescientist(fx, ["think", "nobody", "hello"])

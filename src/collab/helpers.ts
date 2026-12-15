@@ -37,7 +37,7 @@ import { directionsSaid, heldForDirections } from "./directions"
 import { NAME } from "../core/name"
 import { awakeTimeout, sleptBetween } from "../core/awake"
 import { SURVEY_TITLE } from "../prior/survey"
-import { BRIEF_OPENING, oneLine, parseDelegates, type HelperAsk } from "../core/handoff"
+import { BRIEF_OPENING, TURN_BEGINS, oneLine, parseDelegates, type HelperAsk } from "../core/handoff"
 import { PATH_GO_ON, PATH_RAN_NOTHING, PATH_RESUMED, QUIET_GO_ON, ROUNDS_GO_ON } from "./prompts"
 
 export interface Helper { /** When it began, and how many reports of it are kept in the record (collab/reports.ts). */ started?: number; reports?: number; /** Its end was said to the one that leads when it happened, with its report. */ told?: boolean; /** How many attempts of its own stood in the score file when it last reported and went on. */ rows?: number; sessionId: string; agent: string; name: string; task: string; status: "running" | "completed" | "failed" | "stopped"; output?: string; error?: string; path?: string; minutes?: number; /** The minutes it was given in all, where it went on after a restart with what was left of them (`minutes`). */ of?: number; /** Rogue Scientist ended it at the time its task gave it. */ ended?: string }
@@ -102,14 +102,18 @@ export class Helpers {
   private stopsOf(leadId: string) { return this.stops.get(leadId) ?? 0 }
   /**
    * Fresh minds, brought in by Rogue Scientist when the score has hardly moved (board/second.ts): each a conversation of its
-   * own that has seen nothing of the run, nor what the others say, may change nothing, and brings one answer. They
-   * work beside the paths and at the same time. Their answers wake the one that leads once, together with `fact`,
-   * the sentence about the score, when the last of them has answered or its time is over: one turn of it for one
-   * plateau. Returns why none could be started, when none could: the fact is then the caller's to say.
+   * own that is given selected notes of the work (freshTask) and not what the others say, may change nothing, and
+   * brings one answer. They work beside the paths and at the same time. Their answers wake the one that leads once,
+   * together with `fact`, the sentence about the score and what was found, when the last of them has answered or its
+   * time is over: one turn of it for one plateau. Returns why none could be started, when none could: the fact is
+   * then the caller's to say.
    *
    * An ask with `before` is a question that says how the answers of minds asked earlier began (freshTask). What is
-   * said of these minds then says so: "has seen nothing of this work, nor what the others say" was no longer the
-   * whole of it once a mind was shown a line of each earlier answer.
+   * said of these minds then says so. Until 2026-12-15 what was said of them was that each "has seen nothing of this
+   * work", beside a question that gave it the paths' ideas: a review of the research loop.
+   *
+   * Answers that come after the goal they were asked for has ended, or after the person set another, are kept in each
+   * mind's own conversation and begin no turn, as after a stop: a late answer is no new instruction.
    */
   askFresh(leadId: string, asks: Array<{ ask: HelperAsk; who: string; before?: boolean }>, fact: string, limitMs: number): string | undefined {
     const lead = this.lab.session(leadId)
@@ -119,18 +123,20 @@ export class Helpers {
     if (this.thinking.has(leadId)) return "a fresh mind is thinking already"
     this.thinking.add(leadId)
     const stopsThen = this.stopsOf(leadId), minds = new Set<string>()
+    // the goal they are asked for: an answer is said to the one that leads only while it is still this goal
+    const goalOf = () => { const k = kept.get(leadId); return k ? `${k.since}\0${k.objective ?? ""}` : "" }, goalThen = goalOf()
     this.thinkers.set(leadId, minds)
     const minutes = Math.max(1, Math.round(limitMs / 60_000))
     const told = can.some(a => a.before) ? ` ${can.length === 1 ? "It" : "Each"} was told how the answers of minds asked before began, a line each.` : ""
     const whos = can.map(a => a.who), all = whos.length === 1 ? whos[0]! : `${whos.slice(0, -1).join(", ")} and ${whos.at(-1)}`
     this.lab.addNotice(leadId, "info", can.length === 1
-      ? `The best score has hardly moved. Rogue Scientist asked ${all}, which has seen nothing of this work, what has not been looked at.${told} It only thinks; the agent hears its answer when it comes.`
-      : `The best score has hardly moved. Rogue Scientist asked ${all}, which have seen nothing of this work, what has not been looked at.${told} They only think, each without the other${can.length > 2 ? "s" : ""}; the agent hears their answers when the last has come.`)
+      ? `The best score has hardly moved. Rogue Scientist asked ${all} what could explain the results. It was given selected notes of this work and can run nothing.${told} It only thinks; the agent hears its answer when it comes.`
+      : `The best score has hardly moved. Rogue Scientist asked ${all} what could explain the results. They were given selected notes of this work and can run nothing.${told} They only think, each without the other${can.length > 2 ? "s" : ""}; the agent hears their answers when the last has come.`)
     const cut = (answer: string) => answer.length > MAX_RESULT_CHARS ? `${answer.slice(0, MAX_RESULT_CHARS)}\n… (cut here; ${answer.length - MAX_RESULT_CHARS} more characters are in that agent's own conversation)` : answer
     const one = async (a: { ask: HelperAsk; who: string; provider: Provider }, name: string): Promise<{ who: string; answer?: string; none?: string }> => {
       const session = this.lab.createSession({
         target: { provider: a.provider.id, ...(a.ask.model ? { model: a.ask.model } : {}), ...(a.ask.effort ? { effort: a.ask.effort } : {}) }, cwd: lead.record.cwd,
-        title: `↳ ${name} · What has not been looked at`, parentId: leadId, role: "helper", permissionMode: "read-only", thinks: true,
+        title: `↳ ${name} · What could explain the results`, parentId: leadId, role: "helper", permissionMode: "read-only", thinks: true,
       })
       minds.add(session.record.id)
       let late = false
@@ -151,19 +157,21 @@ export class Helpers {
     void Promise.all(can.map((a, i) => one(a, names[i]!))).then(got => {
       // the person stopped everything meanwhile: what came is in each mind's own conversation, and begins no turn
       if (this.stopsOf(leadId) !== stopsThen) { this.log(leadId, "fresh.kept", "roguescientist", "The views from outside ended after you stopped what the agent had asked for: said to nobody"); return }
+      // the goal they were asked for ended, or another was set, meanwhile: kept the same way
+      if (goalOf() !== goalThen) { this.log(leadId, "fresh.kept", "roguescientist", `The views from outside ended after the goal they were asked for ${kept.has(leadId) ? "was replaced by another" : "had ended"}: said to nobody`); return }
       // with the answers: that what they named is kept as rows, and how the rows stand
       const withRows = (text: string) => { let rows = ""; try { rows = directionsSaid(this.lab.store, leadId) } catch { /* said without it */ } return this.wake(leadId, rows ? `${text}\n\n${rows}` : text) }
       if (got.length === 1) {
         const g = got[0]!
-        if (g.answer) withRows(`${fact}\n\nRogue Scientist asked ${g.who} what has not been looked at. It has seen nothing of this work and ran nothing: it only thought.${told} What it says, as it wrote it and not checked by anyone:\n\n${g.answer}`)
-        else this.wake(leadId, `${fact} Rogue Scientist asked ${g.who} for a view from outside this work, and ${g.none}.`)
+        if (g.answer) withRows(`${fact}\n\nRogue Scientist asked ${g.who} what could explain the results. It was given selected notes of this work and ran nothing: it only thought.${told} What it says, as it wrote it and not checked by anyone:\n\n${g.answer}`)
+        else this.wake(leadId, `${fact}\n\nRogue Scientist asked ${g.who} for a view from outside this work, and ${g.none}.`)
         return
       }
       const came = got.filter(g => g.answer), not = got.filter(g => !g.answer)
       const missing = not.map(g => `From ${g.who} ${g.none}.`).join(" ")
-      if (!came.length) return this.wake(leadId, `${fact} Rogue Scientist asked ${all} for a view from outside this work. ${missing}`)
-      withRows(`${fact}\n\nRogue Scientist asked ${all} what has not been looked at. Each has seen nothing of this work, nor what ${got.length > 2 ? "the others say" : "the other says"}, and ran nothing: they only thought.${told} What ${came.length === 1 ? "one says" : "they say"}, as written and not checked by anyone:\n\n${came.map(g => `From ${g.who}:\n\n${g.answer}`).join("\n\n")}${missing ? `\n\n${missing}` : ""}`)
-    }).catch(() => { if (fact && this.stopsOf(leadId) === stopsThen) this.wake(leadId, fact) }).finally(() => { this.thinking.delete(leadId); if (this.thinkers.get(leadId) === minds) this.thinkers.delete(leadId) })
+      if (!came.length) return this.wake(leadId, `${fact}\n\nRogue Scientist asked ${all} for a view from outside this work. ${missing}`)
+      withRows(`${fact}\n\nRogue Scientist asked ${all} what could explain the results. Each was given selected notes of this work and not what ${got.length > 2 ? "the others say" : "the other says"}, and ran nothing: they only thought.${told} What ${came.length === 1 ? "one says" : "they say"}, as written and not checked by anyone:\n\n${came.map(g => `From ${g.who}:\n\n${g.answer}`).join("\n\n")}${missing ? `\n\n${missing}` : ""}`)
+    }).catch(() => { if (fact && this.stopsOf(leadId) === stopsThen && goalOf() === goalThen) this.wake(leadId, fact) }).finally(() => { this.thinking.delete(leadId); if (this.thinkers.get(leadId) === minds) this.thinkers.delete(leadId) })
     return undefined
   }
   /** Whether minds from outside think for this conversation now. */
@@ -644,6 +652,9 @@ export class Helpers {
       "You cannot see their conversation: everything you need is in the task below. Other agents may be working in this directory at the same time, so change only what the task asks for.",
       ...(ask.path ? [
         `You work on one research path of several that run at the same time, and yours is named "${ask.path}". You are its researcher: find your own ideas, plan, try, measure, climb, and report what you reached and what you learned. Where the task below names no approach, the approach is yours to find, and an idea that only you would have is worth more here than the one every path would try first.`,
+        // How a report begins is what roguescientist paths shows of it, and what the one that leads is given of it when
+        // the best score has hardly moved (foundOf in collab/reports.ts): a review of the research loop, 2026-12-15.
+        "Begin each report with what you learned that most affects what comes next: what you compared, what the evidence supports and where it can be checked (rows of the score file, files in your folder), and what remains uncertain. Where an idea failed, say whether the test failed or the evidence rules the idea out. What remains worth looking into is yours to decide.",
         // the person, 2026-12-12: a model is told its own drawback and takes care of it; no file of how to think
         KNOWN_OF_A_PATH,
         `Before you run an idea, say it in one line: roguescientist ideas "what you are about to try" --as ${selfId}. It is shown to the other paths, and the command shows you what they are on now, so that no two of you run the same experiment: when another path has yours already, take a different one. Nobody approves an idea and you wait for no one: say it and run it.`,
@@ -692,7 +703,7 @@ export class Helpers {
     const unused = left.join("\n"), news = unused !== this.leftSaid.get(lead.record.id)
     if (left.length) this.leftSaid.set(lead.record.id, unused); else this.leftSaid.delete(lead.record.id)
     if (!left.length || !news) return { said: left.length ? `${started} What it leaves unused is as it was said last.` : started, acts: false }
-    return { acts: true, said: [started, ...left, "From here a turn of yours begins when one of them ends, fails or asks for compute, when the best score makes a real gain, and when it has hardly moved for long. What they report is kept in the record (roguescientist paths). Nothing else begins a turn while they are at work."].join(" ") }
+    return { acts: true, said: [started, ...left, `From here a turn of yours begins when ${TURN_BEGINS}. What they report is kept in the record (roguescientist paths). Nothing else begins a turn while they are at work.`].join(" ") }
   }
   /** Say what a request for paths came to: at once where it leaves something unused, and else with the next thing the one that leads has to act on. */
   private saidStarted(lead: LiveSession, batch: Batch, count: number) {

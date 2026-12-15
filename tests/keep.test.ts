@@ -6,7 +6,7 @@ import { boot } from "../src/boot"
 import { KEEP_OPENING, KEEP_TOGETHER, Keeper, accountOf, goalCommand, broughtIn, cutBy, goalStands, keepText, kept, keptLine, restartNote, type Kept } from "../src/board/keep"
 import { clockAt } from "../src/core/format"
 import { bestScore, deadlineOf, goalArg, goalOfBrief, goalOver, madeHere, parseGoal, parseKeep, reached, scoreRows, targetText, untilOf } from "../src/board/goal"
-import { atWord, gainSaid, standStep, stoodAgain, stoodSaid, type StoodTold } from "../src/board/stood"
+import { atWord, gainSaid, hearsNow, standStep, stoodAgain, stoodSaid, type StoodTold } from "../src/board/stood"
 import { KEEP_IDLE, KEEP_LIMITS, KEEP_STALL, NO_END, STOOD_LEAST, paceOf, realGain } from "../src/board/plateau"
 import { chooseMachine } from "../src/compute/choose"
 import { agentMark } from "../src/core/marks"
@@ -248,7 +248,11 @@ describe("keeping an agent working", () => {
     const due = t0 + 18 * h + 45 * m
     const again = standStep(crawl, t0, { ...told }, { ...o, asked: due - 2 * h }, due)!
     expect(again).toMatchObject({ ask: "short", alone: true }); expect(again.fact).toStartWith("The best score has hardly moved for 17h 40m")
-    expect(standStep(crawl, t0, { ...told }, { ...o, asked: due - 2 * h, hears: false }, due)).toEqual({ fact: again.fact, alone: true })
+    // and nothing at all while the one that leads cannot take it: kept as said, it was spent on a turn it could not
+    // take (a review of the research loop, 2026-12-15). What was kept of the plateau stays as it was
+    const blocked = { ...told }
+    expect(standStep(crawl, t0, blocked, { ...o, asked: due - 2 * h, hears: false }, due)).toBeUndefined()
+    expect(blocked).toEqual(told)
     // a round that was heard 20 minutes ago said the sentence, and minds that think now bring it: it is not said again alone
     const kept = { ...told }
     expect(standStep(crawl, t0, kept, { ...o, asked: due - 20 * m }, due)).toBeUndefined()
@@ -257,6 +261,46 @@ describe("keeping an agent working", () => {
     // a real gain begins a plateau anew, and with it the long round
     const gained = { ...crawl, moved: { ...crawl.moved, was: 22.05, at: t0 + 12 * h } }
     expect(standStep(gained, t0, { ...told }, { ...o, asked }, t0 + 25 * h)).toMatchObject({ ask: "long", alone: true })
+  })
+  // A review of the research loop, 2026-12-15: the first sentence of a plateau, and its long round, were said and kept as
+  // said while the one that leads could not take them, and so were spent. Nothing is looked at until it can.
+  test("a plateau the one that leads cannot take is not spent: it is said once when it can, and not again after a restart", () => {
+    const h = 3_600_000, m = 60_000, t0 = new Date(2026, 11, 8, 22, 55, 0).getTime()
+    const crawl = { best: 22.07728985, goal: "min" as const, tried: 14_789, since: 0, at: t0 + 9 * h + 53 * m, moved: { was: 22.07733488, at: t0 + 65 * m, since: 14_262, toGo: true } }
+    const o = { asked: undefined as number | undefined, every: h, thinks: false, paths: true, hears: true }
+    const due = t0 + 9 * h + 55 * m
+    // who can take it: a goal that is kept, its time not up, waiting for neither the person nor a judge, and no usage limit that names its time
+    const goal = { until: due + h }
+    expect(hearsNow(goal, false, due)).toBe(true)
+    for (const [k, held, at] of [
+      [undefined, false, due], // stopped: no goal is kept
+      [goal, false, due + 2 * h], // its time is up
+      [{ ...goal, waiting: "the person: which split counts" }, false, due], // it waits for the person
+      [{ ...goal, waiting: "the judge's word on row 41" }, false, due], // it waits for the judge
+      [goal, true, due], // a usage limit that names its time
+    ] as const) expect(hearsNow(k, held, at)).toBe(false)
+    // active paths and a lone lead alike: while it cannot take it, or while minds still think for it, nothing is said and nothing is kept
+    for (const paths of [true, false]) {
+      const told: StoodTold = {}
+      for (const blocked of [{ hears: false }, { thinks: true }]) {
+        expect(standStep(crawl, t0, told, { ...o, paths, ...blocked }, due)).toBeUndefined()
+        expect(standStep(crawl, t0, told, { ...o, paths, ...blocked }, due + 3 * h)).toBeUndefined()
+      }
+      expect(told).toEqual({})
+      // once it can: said once, as the first of this plateau, read from the score as it is then; the long round only where paths are at work
+      const first = standStep(crawl, t0, told, { ...o, paths }, due + 3 * h)!
+      expect(first.fact).toStartWith("The best score has hardly moved for 11h 50m")
+      expect(first).toEqual(paths ? { fact: first.fact, ask: "long", alone: true } : { fact: first.fact, alone: true })
+      expect(standStep(crawl, t0, told, { ...o, paths }, due + 3 * h + 5 * m)).toBeUndefined()
+      // what was kept is what a restart reads (stood:said: in the store): the same plateau is not said again
+      const restored: StoodTold = JSON.parse(JSON.stringify(told))
+      expect(standStep(crawl, t0, restored, { ...o, paths }, due + 3 * h + 10 * m)).toBeUndefined()
+    }
+    // a real gain while it could not take it: the plateau that was not said is not said, and the new one is counted from the gain
+    const told: StoodTold = {}
+    expect(standStep(crawl, t0, told, { ...o, hears: false }, due)).toBeUndefined()
+    const gained = { ...crawl, at: due + 30 * m, moved: undefined, since: 3 }
+    expect(standStep(gained, t0, told, o, due + 40 * m)).toBeUndefined()
   })
   test("what the agent is told, and the line under its conversation", () => {
     const now = new Date(2026, 11, 5, 18, 0, 0).getTime()

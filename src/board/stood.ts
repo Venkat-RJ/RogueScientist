@@ -133,22 +133,34 @@ export function stoodAgain(score: ReturnType<typeof bestScore>, goalSince: numbe
  *
  * The first time a plateau is said, the long round comes with it. After that every round is a short one, also when
  * the sentence is due again after twice as long: read apart, the two brought the long round again minutes after a
- * short one, at the highest effort from the person's plan. While minds think, nothing is said: their answers bring
- * the sentence. A further round is asked only while paths are at work and the one that leads can take the answers
- * (`hears`: it does not wait out a usage limit or wait for the person): asked all the same, the small free
- * allowances are spent every hour on answers that pile up for it. And the sentence due again is not said alone
- * within `every` of a round, which said it.
+ * short one, at the highest effort from the person's plan. A round is asked only while paths are at work: with none,
+ * the sentence is said alone, and whether to ask anyone is the one that leads' own judgement (roguescientist think).
+ * And the sentence due again is not said alone within `every` of a round, which said it.
+ *
+ * Nothing is looked at, and nothing is kept as said, while the one that leads cannot take it (`hears`, hearsNow) or
+ * while minds from outside still think for it (`thinks`: their answers bring the sentence). Until 2026-12-15 only a
+ * further round waited for that: the first sentence of a plateau, and its long round, were said and kept as said
+ * while the one that leads waited for the person or out a usage limit, and so were spent on a turn it could not
+ * take (a review of the research loop). Looked at again once it can, the plateau is read from the score as it is
+ * then: one that still stands is said once, and one that a real gain ended meanwhile is not said.
  */
 export function standStep(score: ReturnType<typeof bestScore>, goalSince: number, said: StoodTold, o: { asked: number | undefined; every: number; thinks: boolean; paths: boolean; hears: boolean; /** The time nothing worked here, where it is known (Gone). */ gone?: Gone }, now = Date.now()): { fact: string; ask?: "long" | "short"; alone: boolean } | undefined {
+  if (!o.hears || o.thinks) return undefined
   const was = { best: said.best, ms: said.ms }
   const stood = stoodSaid(score, goalSince, said, now, o.gone)
   // a standstill said for the first time: one whose time was not yet counted, or (by the measure of before) of another mark
   if (stood && (was.ms === undefined || (said.slow === undefined && was.best !== said.best))) return { fact: stood, ...(o.paths ? { ask: "long" as const } : {}), alone: true }
-  if (o.thinks) return undefined
   const again = stoodAgain(score, goalSince, { ...said, ...(stood ? { at: undefined } : {}) }, o.asked, o.every, now, o.gone)
-  if (again && o.paths && o.hears) return { fact: again, ask: "short", alone: !!stood }
+  if (again && o.paths) return { fact: again, ask: "short", alone: !!stood }
   return stood && again ? { fact: stood, alone: true } : undefined
 }
+/**
+ * Whether the one that leads can take what is said of a plateau now: its goal is kept (`k`), the time the person gave
+ * is not up, it waits for neither the person nor a judge (`waiting`, which a judge that has not answered sets too), and
+ * its service does not hold it to a usage limit that names its time (`limitHeld`).
+ */
+export const hearsNow = (k: { until: number; waiting?: string } | undefined, limitHeld: boolean, now = Date.now()): boolean =>
+  !!k && now < k.until && !k.waiting && !limitHeld
 /**
  * A real gain of the best score, said to the one that leads when a research path wrote it: it is one of the few
  * things that begin a turn of it while its paths work, since a gain is to be checked and put together with the

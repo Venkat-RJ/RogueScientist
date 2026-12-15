@@ -123,7 +123,8 @@ reply now and then and not for a path.
 
 - No research path is given to them, and the lead is told so.
 - When the best score has hardly moved each of them is asked, with a short
-  question and no tools, for the direction nothing has looked at.
+  question, the notes of the work and no tools, what could most explain the
+  results.
 - The lead can put a question to one of them with
   `roguescientist think AGENT "question"`.
 - `[]` keeps none: every agent can then be given a path.

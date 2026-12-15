@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, standingMissing, type Named } from "../src/board/directions"
 import { landedSaid, lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
 import { parseDelegates } from "../src/core/handoff"
-import { freshTask } from "../src/collab/second"
+import { foundFor, freshTask } from "../src/collab/second"
+import { addReport, foundText } from "../src/collab/reports"
+import { addIdea } from "../src/collab/ideas"
+import { makeLab } from "./helpers"
 
 const ANSWER = `Everything above treats the layout as a design. Nobody has let it settle.
 
@@ -50,6 +53,89 @@ describe("what an answer names", () => {
     const lab = { store: { sessions: () => [], get: () => null, events: () => [], lastItems: () => [] } } as never
     expect(freshTask(lab, lead, "The best has hardly moved.")).toContain(DIRECTION_FORM)
     expect(freshTask(lab, lead, "The best has hardly moved.", true)).toContain(DIRECTION_FORM)
+  })
+})
+
+// A review of the research loop, 2026-12-15: a mind from outside asked at a plateau was given the problem, the measure
+// and the paths' ideas, and none of what was found (the paths' reports, the brief's findings and what it set aside), and
+// was told it had seen none of the work. What it is given now, in what order and within what room.
+describe("what a mind from outside is given of the work", () => {
+  const brief = (ts: number) => ({ id: "brief", kind: "assistant", ts, text: "The brief.\n\n```roguescientist\n" + JSON.stringify({
+    type: "brief", problem: "BRIEF_PROBLEM predict the label", measure: "MEASURE_TEXT held-out accuracy", data: [], approaches: [],
+    findings: [{ text: "BRIEF_RESULT errors cluster by family", status: "observed", evidence: "validation.csv" }],
+    rejected: [{ option: "REJECTED_OPTION record identifier", why: "Not available at prediction time" }], next: ["NEXT_TEST check data grouping"],
+  }) + "\n```\n" })
+  async function project(reports = 0) {
+    const { lab, store, dir } = await makeLab()
+    const now = Date.now(), since = now - 3_600_000
+    writeFileSync(join(dir, "roguescientist-score.jsonl"), JSON.stringify({ name: "accuracy", score: 0.71, goal: "max", path: "weights", note: "fitted weights" }) + "\n")
+    const lead = lab.createSession({ target: { provider: "sim" }, cwd: dir, space: "laboratory" }), id = lead.record.id
+    const path = async (name: string, leadId = id) => {
+      await Bun.sleep(3) // the order they began is the order of their conversations
+      const c = lab.createSession({ target: { provider: "sim" }, cwd: dir, title: `↳ ${name} · a sweep`, parentId: leadId, role: "helper" }).record.id
+      setShare(store, c, { path: name, lead: leadId, at: Date.now(), machines: [{ id: "local" }] } as never)
+      return c
+    }
+    // of an earlier goal, of the same name as a path of this one, and an earlier one of the same name in this goal
+    addReport(store, await path("weights"), "OLD_GOAL an earlier finding", since - 300_000)
+    addReport(store, await path("weights"), "SAME_NAME_EARLIER a report of the first path of that name", now - 100_000)
+    const weights = await path("weights")
+    addIdea(store, id, { from: weights, path: "weights", text: "IDEA_TEXT adjust the weights", at: now - 50_000 })
+    addReport(store, weights, "PATH_RESULT the same cases failed across all weights tested. See rows 1 to 8.\n\nNEXT_PLAN more weights after this.", now - 10_000)
+    addReport(store, await path("split"), "SPLIT_RESULT some families occur in both training and validation; whether that changes the ranking is untested.", now - 5_000)
+    for (let i = 0; i < reports; i++) addReport(store, await path(`many-${i}`), `MANY_${i} ${"a long account of what was tried and what it showed ".repeat(8)}`, now - 20_000 - i)
+    // a path of another conversation that leads in the same folder
+    const other = lab.createSession({ target: { provider: "sim" }, cwd: dir, space: "laboratory" }).record.id
+    addReport(store, await path("theirs", other), "OTHER_LEAD a report of another conversation", now - 1_000)
+    lead.items.push(
+      { id: "one", kind: "user", source: "user", text: "FIRST_QUESTION improve accuracy", ts: now - 90_000 } as never,
+      brief(now - 30_000) as never,
+      { id: "three", kind: "user", source: "user", text: "LATER_RULE keep all rows for each family in the same fold", ts: now - 5_000 } as never,
+    )
+    kept.set(id, { since, until: now + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "GOAL_TEXT the best held-out accuracy" })
+    return { lab, store, lead, id }
+  }
+  const part = (text: string, head: string) => { const at = text.indexOf(head); return at < 0 ? "" : text.slice(at, text.indexOf("\n\n", at) < 0 ? undefined : text.indexOf("\n\n", at)) }
+  test("what was found comes first, each with whose it is, and only what this goal and this conversation found", async () => {
+    const { lab, store, lead, id } = await project()
+    try {
+      const long = freshTask(lab, lead, "The best score has hardly moved."), short = freshTask(lab, lead, "The best score has hardly moved.", true)
+      for (const text of [long, short]) {
+        for (const has of ["GOAL_TEXT", "BRIEF_PROBLEM", "MEASURE_TEXT", 'Path "weights"', "PATH_RESULT", "rows 1 to 8", 'Path "split"', "SPLIT_RESULT", "observed: BRIEF_RESULT", "(evidence: validation.csv)", "set aside: REJECTED_OPTION record identifier (why: Not available at prediction time)", "not checked by anyone", DIRECTION_FORM, "You were given selected notes of this work, not the work itself"]) expect(text).toContain(has)
+        // nothing of another goal, another conversation that leads or an earlier path of the same name, and no word of
+        // the person after their first is given: that it is there is said, and the account may be out of date
+        for (const not of ["OLD_GOAL", "SAME_NAME_EARLIER", "OTHER_LEAD", "LATER_RULE", "NEXT_PLAN", "seen none", "three to five"]) expect(text).not.toContain(not)
+        expect(text).toContain("The person has written to the agent that leads since that brief")
+        expect(text).toContain("so this account may be out of date")
+        // found before said would be tried, and an idea stays an idea: once, in that list
+        expect(text.indexOf("PATH_RESULT")).toBeLessThan(text.indexOf("IDEA_TEXT"))
+        expect(text.split("IDEA_TEXT").length).toBe(2)
+        expect(part(text, "What the paths said they were about to try")).toContain("IDEA_TEXT")
+        expect(part(text, "What was found")).not.toContain("IDEA_TEXT")
+        // the newest report first
+        expect(text.indexOf("SPLIT_RESULT")).toBeLessThan(text.indexOf("PATH_RESULT"))
+      }
+      // the lead's first words in the long question, named as the first
+      expect(long).toContain("What the person first asked for, in their words: FIRST_QUESTION")
+      // the one that leads reads its own brief as its own, and how to read every report whole
+      const toLead = foundText(foundFor(lab, lead), 1600, "lead")
+      expect(toLead).toContain("From your brief of "); expect(toLead).toContain('Path "split"'); expect(toLead).not.toContain("the agent that leads")
+    } finally { kept.delete(id); store.close() }
+  })
+  test("within its room: what does not fit is counted, and the problem, the measure and the form of the answer stay", async () => {
+    const { lab, store, lead, id } = await project(30)
+    try {
+      const long = freshTask(lab, lead, "The best score has hardly moved."), short = freshTask(lab, lead, "The best score has hardly moved.", true)
+      for (const [text, room] of [[long, 3000], [short, 900]] as const) {
+        const found = part(text, "What was found")
+        expect(found.length).toBeLessThanOrEqual(room)
+        expect(found).toMatch(/\n\d+ more were left out here for room\.$/)
+        for (const has of ["BRIEF_PROBLEM", "MEASURE_TEXT", "REJECTED_OPTION", DIRECTION_FORM]) expect(text).toContain(has)
+      }
+      // the short question is the short one, and its room for the ideas is what is left
+      expect(short.length).toBeLessThan(long.length)
+      expect(foundText(foundFor(lab, lead), 1600, "lead")).toMatch(/more are left out here for room: roguescientist paths and roguescientist path NAME all give every report whole\.$/)
+    } finally { kept.delete(id); store.close() }
   })
 })
 

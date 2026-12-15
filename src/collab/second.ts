@@ -23,6 +23,7 @@ import { targetText } from "../board/goal"
 import { NO_END, type SecondLevel } from "../board/plateau"
 import { namedATime, stillReached } from "../core/limits"
 import { ideasOf } from "./ideas"
+import { foundOf, foundText, pathsNow, type Found } from "./reports"
 import { lastAssistantText } from "../core/reduce"
 import { DIRECTION_FORM } from "../board/directions"
 import { SURVEY } from "../prior/survey"
@@ -161,12 +162,15 @@ export function secondAsk(lab: Lab, lead: LiveSession, level: SecondLevel, still
  * the score made one real gain, by putting together what others had published. The person knew this problem
  * (2026-12-09): a language model thinks and gets stuck in a local optimum. The conversation of the one that leads is
  * full of the approach it is on, and every path is briefed by it. So the way out has to come from outside it: a
- * model that has seen nothing of the run, the strongest there is and mostly of another family than the one that
+ * model outside the conversation of the run, the strongest there is and mostly of another family than the one that
  * leads (Claude where Codex leads, and the other way round), which only thinks: the person wanted it at the highest
  * effort, running no experiment and no attempt, a fresh mind that thinks, answers and speaks.
  *
  * It is not given a score to beat: the person held that the first place as the whole purpose would bias it, and
- * that pure curiosity should drive it. It is asked what has not been looked at.
+ * that pure curiosity should drive it. It is given selected notes of the work (the goal, the brief, what the paths
+ * reported and said they would try) and asked what could explain the results and how that would be told apart.
+ * Until 2026-12-15 it was given the ideas and no finding, and told it had seen nothing of the work: a review of the
+ * research loop found both, and the person asked for an informed review that says what it was given.
  */
 /** How long a fresh mind may think before Rogue Scientist ends it (ROGUESCIENTIST_FRESH_MS). */
 export const FRESH_MS = Number(process.env.ROGUESCIENTIST_FRESH_MS) || 30 * 60_000
@@ -272,18 +276,43 @@ export const START_MS = Number(process.env.ROGUESCIENTIST_START_MS) || 5 * 60_00
  */
 export const againMs = (pathMinutes: number) => (Number(process.env.ROGUESCIENTIST_AGAIN_MINUTES) || Math.max(60, pathMinutes)) * 60_000
 
-/** What the fresh mind is told: the problem in the person's own words and as the brief has it, how long the work has stood, and every approach that was taken, a line each. */
-export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = false): string {
+/**
+ * What was found, from the brief of the one that leads and the latest reports of its paths in this goal (foundOf in
+ * collab/reports.ts). Read once when a plateau is said, for the one that leads and for every mind asked with it.
+ */
+export function foundFor(lab: Lab, lead: LiveSession): Found[] {
+  const latest = latestBrief([...lead.history, ...lead.items])
+  let read: ReturnType<typeof readScoreFile> | undefined
+  try { read = readScoreFile(lead.record.cwd) } catch { /* the paths are read without their rows */ }
+  return foundOf({ ...(latest ? { brief: { brief: latest.brief, ts: latest.ts } } : {}), paths: pathsNow(lab.store, lead.record.id, read ?? undefined), since: kept.get(lead.record.id)?.since ?? 0 })
+}
+
+/**
+ * What the fresh mind is told: the goal, the problem as the brief has it and in the person's first words, how long
+ * the work has stood, what was found (`found`, foundFor), every approach that was taken, a line each, and what the
+ * paths said they would try. What was found comes before what was said would be tried, and its room is taken from
+ * that list (900 of the 2,500 of the short question, 3,000 of the 9,000 of the long one): the question keeps its size. A word of the person newer than the brief is said to be there and is not
+ * given: what the person asks is the one that leads' to weigh.
+ */
+export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = false, found: readonly Found[] = foundFor(lab, lead)): string {
   // the short question has one size for what the paths said and what minds said before: a small allowance refuses a
   // long message, and what was added for the one was not taken from the other
   const before = saidBefore(lab, lead.record.id, short ? 900 : 2400)
-  const brief = latestBrief([...lead.history, ...lead.items])?.brief
-  const first = [...lead.history, ...lead.items].find(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as { text?: string } | undefined
+  const all = [...lead.history, ...lead.items]
+  const latest = latestBrief(all), brief = latest?.brief
+  const said = all.filter(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as Array<{ text?: string; ts?: number }>
+  const first = said[0]
+  // the goal the person set, which is what counts, and may be newer than the brief and than their first words
+  const aim = kept.get(lead.record.id)?.objective
+  const goal = aim ? `The goal the person set, which is what counts: ${few(aim, 300)}${/[.!?]$/.test(aim) ? "" : "."}` : ""
+  const last = said.at(-1)?.ts, of = latest?.ts ?? first?.ts
+  const stale = last !== undefined && of !== undefined && last > of ? `The person has written to the agent that leads since ${latest ? "that brief" : "their first words"} (last at ${clockAt(last)}). What they asked then is not given here, so this account may be out of date.` : ""
+  const foundSaid = foundText(found, short ? 900 : 3000, "outside")
   // one line for each path, by the name and the task it was given, and what each said it would try (roguescientist ideas)
   const paths = lab.store.sessions(1000).filter(r => r.parentId === lead.record.id && /^↳ [^·]+ · /.test(r.title) && !THOUGHT.test(r.title) && !SURVEY.test(r.title)).sort((a, b) => a.createdAt - b.createdAt).map(r => `- ${few(r.title.replace(/^↳ /, ""), 150)}`)
   const ideas: string[] = []
   // a service with a small allowance refuses a long message for its size (HTTP 413 from Groq, a live run, 2026-12-09)
-  let room = short ? 2500 - before.join("\n").length : 9000
+  let room = (short ? 2500 - before.join("\n").length : 9000) - foundSaid.length
   for (const i of [...ideasOf(lab.store, lead.record.id)].reverse()) {
     const line = `- ${i.path || "the one that leads"}: ${few(i.text, 200)}`
     if ((room -= line.length) < 0) break
@@ -293,28 +322,41 @@ export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = fa
     "A view from outside is wanted, and only that. You are asked to think: you have no tools here and need none. Your one answer is all that is wanted of you.",
     `Several agents have worked on the problem below for a long time and have come to a stand: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`,
     [
-      brief?.problem ? `Problem: ${few(brief.problem, 900)}` : first?.text ? `What the person asked for, in their words: ${few(first.text, 600)}` : "",
+      goal,
+      brief?.problem ? `Problem: ${few(brief.problem, 900)}` : first?.text ? `What the person first asked for, in their words: ${few(first.text, 600)}` : "",
       brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
     ].filter(Boolean).join("\n"),
+    stale,
+    foundSaid,
     paths.length ? `The paths that were taken, by name (${paths.length}): ${paths.map(p => p.slice(2).split(" · ")[0]).join(", ")}` : "",
     ideas.length ? `What the paths said they were about to try, newest first:\n${ideas.join("\n")}` : "",
     before.length ? `${BEFORE}\n${before.join("\n")}` : "",
-    "You have seen none of that work, and that is why you are asked. Do not improve what is listed, and do not aim at a score. Name the one direction in this problem that nothing above has looked at and that you think most worth a look: the question it would answer, why the answer could matter, and the first thing someone would do to look into it. " + CROSS + " A few lines and no more: several models are asked this at the same time, and their answers are read together. " + DIRECTION_FORM,
+    `${GIVEN} Name the assumption or unanswered question that could most explain these results, and the evidence that would tell it apart from the current explanation; if these notes cannot tell, say what is missing. ${CROSS} A few lines and no more: several models are asked this at the same time, and their answers are read together. ${DIRECTION_FORM}`,
   ].filter(Boolean).join("\n\n")
   return [
     "A view from outside is wanted, and only that. You are asked to think: run no command, open no file, change nothing. Your one answer is all that is wanted of you, so take the time it needs.",
     `Several agents have worked on the problem below for a long time and have come to a stand: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`,
     [
-      first?.text ? `What the person asked for, in their words: ${few(first.text, 600)}` : "",
+      goal,
+      first?.text ? `What the person first asked for, in their words: ${few(first.text, 600)}` : "",
       brief?.problem ? `Problem: ${few(brief.problem, 900)}` : "",
       brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
     ].filter(Boolean).join("\n"),
+    stale,
+    foundSaid,
     paths.length ? `Every path that was taken, in the order they began, by its name and how its task begins (${paths.length}):\n${paths.join("\n")}` : "",
     ideas.length ? `What the paths said they were about to try, newest first:\n${ideas.join("\n")}` : "",
     before.length ? `${BEFORE}\n${before.join("\n")}` : "",
-    "You have seen none of that work, and that is why you are asked. Do not improve what is listed, and do not aim at a score: say what in this problem has not been looked at. Give three to five approaches of another kind than everything above. For each: the question it would answer, why the answer could matter, and the first thing someone would do to look into it. If you think everything above shares one assumption that may be wrong, name it first. " + ENDS,
+    `${GIVEN} Which assumption or unanswered question could explain these results? What evidence would tell your explanation apart from the one the work rests on now, and what is the first thing someone would do to find out? If these notes are not enough to tell, say what is missing. Then name what in this problem has not been looked at that your explanation points to: for each, the question it would answer and why the answer could matter. ${ENDS}`,
   ].filter(Boolean).join("\n\n")
 }
+/**
+ * What a mind from outside is told of what it was given. Until 2026-12-15: "You have seen none of that work, and that
+ * is why you are asked. Do not improve what is listed", with three to five approaches wanted. It had been given the
+ * ideas of the paths, and a quota of approaches asks for a count and not for an explanation that can be tested (a
+ * review of the research loop).
+ */
+const GIVEN = "You were given selected notes of this work, not the work itself, and cannot run anything. Do not aim at a score."
 
 /** A conversation that only thought, by its title: a fresh mind or a question of `roguescientist think`. It is no path. */
 export const THOUGHT = /^↳ (fresh-mind|think-)/
@@ -354,16 +396,18 @@ function saidBefore(lab: Lab, leadId: string, room: number): string[] {
 
 /**
  * The requests for fresh minds, one for each agent that is asked: none when no agent of another family can be asked
- * now. `before` is set where the question says how earlier answers began: what Rogue Scientist then says of these minds says
+ * now. `found` is what was found (foundFor), read once by the caller for the one that leads and for these minds. `before` is set where the question says how earlier answers began: what Rogue Scientist then says of these minds says
  * so too (askFresh in collab/helpers.ts).
  */
-export function freshAsks(lab: Lab, lead: LiveSession, stood: string, again = false): Array<{ ask: HelperAsk; who: string; before?: true }> {
+export function freshAsks(lab: Lab, lead: LiveSession, stood: string, again = false, found?: readonly Found[]): Array<{ ask: HelperAsk; who: string; before?: true }> {
   const chosen = chooseFreshAll(lab, lead)
   if (!chosen.length) return []
   const told = (task: string) => (task.includes(BEFORE) ? { before: true as const } : {})
+  // what was found is read once for every mind asked (foundFor)
+  const f = found ?? foundFor(lab, lead)
   // a further round of one plateau is a few lines of everyone, each on its usual effort: it comes every hour
-  if (again) { const lines = freshTask(lab, lead, stood, true); return chosen.map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), task: lines }, who: c.provider.name + (c.model ? ` (${c.model})` : ""), ...told(lines) })) }
-  const task = freshTask(lab, lead, stood), shortTask = chosen.some(c => c.short) ? freshTask(lab, lead, stood, true) : ""
+  if (again) { const lines = freshTask(lab, lead, stood, true, f); return chosen.map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), task: lines }, who: c.provider.name + (c.model ? ` (${c.model})` : ""), ...told(lines) })) }
+  const task = freshTask(lab, lead, stood, false, f), shortTask = chosen.some(c => c.short) ? freshTask(lab, lead, stood, true, f) : ""
   return chosen.map(c => ({ ask: { agent: c.provider.id, ...(c.model ? { model: c.model } : {}), effort: "max" as const, task: c.short ? shortTask : task }, who: c.provider.name + (c.model ? ` (${c.model})` : ""), ...told(c.short ? shortTask : task) }))
 }
 

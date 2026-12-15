@@ -596,6 +596,71 @@ Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 
 ## Live checks
 
+### What was found at a plateau, December 15
+
+A change from a review of the research loop: the lead hears at a plateau what
+its brief and its paths found, minds from outside get the same before the
+ideas, and a plateau waits until the lead can take it (decision 78 in the
+maintainers' record).
+
+The review's probe (`check-context.ts`, run from the checkout root with
+synthetic data and the simulated agent) gave its saved output exactly before
+the change. After it:
+
+| What the probe reads | Before | After |
+|---|---|---|
+| Long question to a mind from outside | first words, problem, measure, idea | the same, and the path's report, the brief's finding and its set-aside reason |
+| Short question | problem, measure, idea | the same, and the report, the finding and the reason |
+| First plateau, lead cannot take it | said, with the long round | nothing said, nothing kept as said |
+| Path listing, a path's history, the routine continuation | | unchanged |
+
+The person's later message in the probe is still not given to any mind; the
+questions now say that the person wrote after the brief.
+
+New tests, each shown to fail on the code before the change (in a copy at
+`0e9d73e`, with the new exports stubbed where a test imported them):
+
+- `tests/keep.test.ts`: who can take a plateau (a goal kept, its time not
+  up, waiting for neither the person nor a judge, no usage limit that names
+  its time); a plateau looked at while the lead cannot take it, or while
+  minds think, keeps nothing; once it can, it is said once, with the long
+  round only where paths are at work; a restored record says it no more.
+- `tests/directions.test.ts`: both questions hold the goal, problem, measure,
+  each finding with whose it is, evidence and reason, before the ideas; an
+  idea is said only as an idea; nothing of an earlier goal, another lead in
+  the folder or an earlier path of the same name; within 3,000 and 900
+  characters, with what is left out counted.
+- `tests/agent-helpers.test.ts`: an answer of a mind that comes after its
+  goal ended, or after the person set another, begins no turn and is logged
+  as kept.
+- `tests/boot.test.ts`: the whole look, every 50 ms: a report alone begins no
+  turn; a slow best while the goal waits for the person says nothing and
+  keeps nothing; when the person answers, one message, with what was found
+  and the line that no model from outside was asked and how one is asked.
+- `tests/cli.test.ts`: a question of `roguescientist think` carries the
+  question and the form of its answer and nothing else (this held before
+  the change too).
+
+One real run, a visible Ghostty window, a fresh home and folder, Claude
+(Sonnet, high reasoning) the only agent, paths of 10 minutes and a plateau due
+after 5: a curve fit of 240 noisy points judged by the mean squared error on
+held-out answers, "work on it for 30 minutes". It did not reach a plateau.
+
+- The lead's first reply said "Brief handed over above" with no brief in it,
+  and ended on a plan. With no brief there was no goal and nothing ran. Told
+  "Nothing has run yet and the Board has no brief. Go ahead", it wrote the
+  brief and its goal and worked.
+- Five attempts in six minutes went from 0.0249 to 0.0235, inside the noise
+  of the measure (0.002). The lead said "Finished:", another model was asked
+  to look at the record, and after its answer the lead said it again and the
+  goal ended at 22:57, before the best had stood the five minutes.
+- After the run, the sentence of LAB_HINT that said "where one is open,
+  Rogue Scientist begins your next turn" was put so that it also says that
+  nothing a reply says it will do is done. Not run again after that.
+
+What a lead does with the findings, and whether they change its next
+experiments, was not seen.
+
 ### A score to stop at and a judge, on Titanic, December 15
 
 A fresh project folder with `train.csv`, `test.csv`, `gender_submission.csv`

@@ -745,16 +745,18 @@ describe("helpers on request", () => {
     expect(chooseFresh(t.lab, t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "other lead" }))!.provider.id).toBe("codex")
     expect(fresh.ask.task).toStartWith("A view from outside is wanted, and only that. You are asked to think: run no command, open no file, change nothing.")
     expect(fresh.ask.task).toContain("have come to a stand: The best score has hardly moved for 8h 50m: it was 22.07733488 at 00:00 and is 22.07728985 now, after 14,262 attempts.")
-    expect(fresh.ask.task).toContain("What the person asked for, in their words: say hello to the squares")
-    // it is given no score to beat, and is asked what was not looked at
-    expect(fresh.ask.task).toContain("do not aim at a score: say what in this problem has not been looked at")
+    expect(fresh.ask.task).toContain("What the person first asked for, in their words: say hello to the squares")
+    // it is given no score to beat, and is asked for an explanation that can be told apart: no count of approaches
+    expect(fresh.ask.task).toContain("You were given selected notes of this work, not the work itself, and cannot run anything. Do not aim at a score. Which assumption or unanswered question could explain these results?")
+    expect(fresh.ask.task).not.toContain("seen none"); expect(fresh.ask.task).not.toContain("three to five")
     expect(fresh.ask.task).not.toContain("roguescientist goal")
     expect(t.helpers.askFresh(lead.record.id, [fresh], fact, 60_000)).toBeUndefined()
     expect(t.helpers.askFresh(lead.record.id, [fresh], fact, 60_000)).toBe("a fresh mind is thinking already")
-    expect(t.notices(lead).join(" ")).toContain("Rogue Scientist asked Sim Claude, which has seen nothing of this work, what has not been looked at.")
-    await until(() => t.reports(lead).some(r => r.includes("It has seen nothing of this work")), 8000)
-    const told = t.reports(lead).find(r => r.includes("It has seen nothing of this work"))!
-    expect(told).toStartWith(`${fact}\n\nRogue Scientist asked Sim Claude what has not been looked at. It has seen nothing of this work and ran nothing: it only thought. What it says, as it wrote it and not checked by anyone:\n\n`)
+    // what it was given is said as it is: selected notes of the work, not nothing (a review of the research loop, 2026-12-15)
+    expect(t.notices(lead).join(" ")).toContain("Rogue Scientist asked Sim Claude what could explain the results. It was given selected notes of this work and can run nothing.")
+    await until(() => t.reports(lead).some(r => r.includes("It was given selected notes of this work")), 8000)
+    const told = t.reports(lead).find(r => r.includes("It was given selected notes of this work"))!
+    expect(told).toStartWith(`${fact}\n\nRogue Scientist asked Sim Claude what could explain the results. It was given selected notes of this work and ran nothing: it only thought. What it says, as it wrote it and not checked by anyone:\n\n`)
     const kid = t.children(lead).find(k => k.title.startsWith("↳ fresh-mind"))!
     expect(kid.provider).toBe("claude")
     expect(t.lab.session(kid.id)!.permissionMode).toBe("read-only")
@@ -803,11 +805,11 @@ describe("helpers on request", () => {
     const asks = freshAsks(t.lab, lead, fact)
     expect(asks.map(a => a.who)).toEqual(["Sim Claude", "Grok via Grok Build"]); expect(asks[0]!.ask.task).toBe(asks[1]!.ask.task)
     expect(t.helpers.askFresh(lead.record.id, asks, fact, 60_000)).toBeUndefined()
-    expect(t.notices(lead).join(" ")).toContain("Rogue Scientist asked Sim Claude and Grok via Grok Build, which have seen nothing of this work, what has not been looked at. They only think, each without the other")
-    await until(() => t.reports(lead).some(r => r.includes("Each has seen nothing of this work")), 8000)
-    const told = t.reports(lead).filter(r => r.includes("Each has seen nothing of this work"))
+    expect(t.notices(lead).join(" ")).toContain("Rogue Scientist asked Sim Claude and Grok via Grok Build what could explain the results. They were given selected notes of this work and can run nothing. They only think, each without the other")
+    await until(() => t.reports(lead).some(r => r.includes("Each was given selected notes of this work")), 8000)
+    const told = t.reports(lead).filter(r => r.includes("Each was given selected notes of this work"))
     expect(told.length).toBe(1)
-    expect(told[0]).toStartWith(`${fact}\n\nRogue Scientist asked Sim Claude and Grok via Grok Build what has not been looked at. Each has seen nothing of this work, nor what the other says, and ran nothing: they only thought. What they say, as written and not checked by anyone:\n\nFrom Sim Claude:\n\n`)
+    expect(told[0]).toStartWith(`${fact}\n\nRogue Scientist asked Sim Claude and Grok via Grok Build what could explain the results. Each was given selected notes of this work and not what the other says, and ran nothing: they only thought. What they say, as written and not checked by anyone:\n\nFrom Sim Claude:\n\n`)
     expect(told[0]).toContain("\n\nFrom Grok via Grok Build:\n\n")
     const kids = t.children(lead).filter(k => k.title.startsWith("↳ fresh-mind"))
     expect(kids.map(k => k.title.split(" · ")[0]).sort()).toEqual(["↳ fresh-mind-claude", "↳ fresh-mind-grok"])
@@ -827,10 +829,9 @@ describe("helpers on request", () => {
     expect(again[0]!.ask.task).toContain("What minds from outside said when they were asked before, newest first, as each began:\n- fresh-mind-")
     expect(again[0]!.ask.task).toMatch(/\n- fresh-mind-claude: \S/); expect(again[0]!.ask.task).toMatch(/\n- fresh-mind-grok: \S/)
     expect(freshTask(t.lab, lead, fact)).toContain("What minds from outside said when they were asked before")
-    // What Rogue Scientist says of such a round says that each was shown how earlier answers began: "has seen nothing of this
-    // work, nor what the other says" alone was no longer the whole of it
+    // What Rogue Scientist says of such a round says that each was shown how earlier answers began, beside the notes of the work
     expect(t.helpers.askFresh(lead.record.id, again, fact, 60_000)).toBeUndefined()
-    expect(t.notices(lead).at(-1)).toContain("what has not been looked at. Each was told how the answers of minds asked before began, a line each. They only think, each without the other")
+    expect(t.notices(lead).at(-1)).toContain("what could explain the results. They were given selected notes of this work and can run nothing. Each was told how the answers of minds asked before began, a line each. They only think, each without the other")
     await until(() => t.reports(lead).some(r => r.includes("they only thought. Each was told how the answers of minds asked before began, a line each. What they say")), 8000)
     // A mind that Rogue Scientist ended at its time gave no answer, and the half that had come is not handed to the next as
     // what it said: the one that leads was told that none came
@@ -880,12 +881,12 @@ describe("helpers on request", () => {
     expect(asks.slice(4).map(a => a.ask.model)).toEqual(["maker-a/big", "maker-b/large"]); expect(asks[4]!.ask.task).toBe(asks[2]!.ask.task)
     expect(asks[2]!.ask.task).toBe(asks[3]!.ask.task); expect(asks[2]!.ask.task).not.toBe(asks[0]!.ask.task)
     expect(asks[2]!.ask.task).toStartWith("A view from outside is wanted, and only that. You are asked to think: you have no tools here and need none.")
-    expect(asks[2]!.ask.task).toContain("Name the one direction in this problem that nothing above has looked at")
+    expect(asks[2]!.ask.task).toContain("Name the assumption or unanswered question that could most explain these results")
     expect(asks[2]!.ask.task).toEndWith(`A few lines and no more: several models are asked this at the same time, and their answers are read together. ${DIRECTION_FORM}`)
     expect(asks[2]!.ask.task.length).toBeLessThan(asks[0]!.ask.task.length)
     expect(t.helpers.askFresh(lead.record.id, asks, fact, 60_000)).toBeUndefined()
-    await until(() => t.reports(lead).some(r => r.includes("Each has seen nothing of this work")), 10_000)
-    const told = t.reports(lead).filter(r => r.includes("Each has seen nothing of this work"))
+    await until(() => t.reports(lead).some(r => r.includes("Each was given selected notes of this work")), 10_000)
+    const told = t.reports(lead).filter(r => r.includes("Each was given selected notes of this work"))
     expect(told.length).toBe(1)
     for (const who of ["Sim Claude", "Grok via Grok Build", "Groq", "Z.ai", "Hugging Face (maker-a/big)", "Hugging Face (maker-b/large)"]) expect(told[0]).toContain(`\n\nFrom ${who}:\n\n`)
     // each of them only thinks: opened with no tools and none of the project's instructions
@@ -907,6 +908,36 @@ describe("helpers on request", () => {
     expect(catalog).toContain('roguescientist think AGENT "question" puts one question to one of them at any time and prints its answer.')
   }, 40_000)
 
+  // A review of the research loop, 2026-12-15: a late answer is no new instruction. Asked for one goal, it is said only
+  // while that goal is still the one kept: after the goal ended or the person set another, it stays in the record.
+  test("a view from outside that comes after its goal ended, or after another goal was set, begins no turn", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" }), id = lead.record.id
+    const goal = (since: number, objective: string) => kept.set(id, { since, until: Date.now() + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective })
+    const ask = [{ ask: { agent: "claude", task: "slow think about the squares" }, who: "Sim Claude" }]
+    const keptSaid = () => t.store.events({ sessionId: id, type: "fresh.kept" }).map(e => e.summary).sort()
+    const heard = (fact: string) => t.reports(lead).filter(r => r.startsWith(fact))
+    try {
+      // the goal ends while the mind thinks
+      goal(1, "the lowest score")
+      expect(t.helpers.askFresh(id, ask, "FACT_ONE", 60_000)).toBeUndefined()
+      kept.delete(id)
+      await until(() => !t.helpers.thinks(id), 15_000)
+      // the person sets another goal while it thinks
+      goal(2, "the lowest score")
+      expect(t.helpers.askFresh(id, ask, "FACT_TWO", 60_000)).toBeUndefined()
+      goal(2, "the shortest program")
+      await until(() => !t.helpers.thinks(id), 15_000)
+      await settle(100)
+      expect(heard("FACT_ONE")).toEqual([]); expect(heard("FACT_TWO")).toEqual([])
+      expect(keptSaid()).toEqual(["The views from outside ended after the goal they were asked for had ended: said to nobody", "The views from outside ended after the goal they were asked for was replaced by another: said to nobody"])
+      // the goal it was asked for goes on: its answer is said, once
+      expect(t.helpers.askFresh(id, ask, "FACT_THREE", 60_000)).toBeUndefined()
+      await until(() => heard("FACT_THREE").length === 1, 15_000)
+      expect(heard("FACT_THREE")[0]).toContain("It was given selected notes of this work")
+    } finally { kept.delete(id) }
+  }, 60_000)
+
   test("what is kept for the one that leads until it is woken: the same sentence once, and of the same thing only the newest", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" })
@@ -926,7 +957,7 @@ describe("helpers on request", () => {
     try {
       void t.lab.send(lead.record.id, 'delegate @codex#plans "summarise the module, then only announces" @claude#talk "summarise the module, then only talks"')
       const said = (path: string) => { const k = t.children(lead).find(c => c.title.startsWith(`↳ ${path}`)); return k ? t.lab.session(k.id)!.items.filter(i => i.kind === "user").map(i => (i as { text: string }).text) : [] }
-      const nothing = "Your last turn ran nothing. A path ends with a turn that runs nothing, so this one ends unless you run your next idea now."
+      const nothing = "Your last turn ran nothing. If this one runs nothing as well, your path ends with your answer."
       // it only announced its next idea: told once, it ran it, and went on as before
       await until(() => said("plans").filter(x => x.startsWith("Your report is kept in the record")).length >= 2, 15_000)
       expect(said("plans").slice(1, 4)).toEqual([expect.stringMatching(/^Your report is kept in the record/), nothing, expect.stringMatching(/^Your report is kept in the record/)])

@@ -14,6 +14,10 @@ import { BLOCKS_HINT, LAB_HINT, REPLY_HINT } from "../src/core/blocks"
 import { tempDir, until, untimed } from "./helpers"
 import { surveyKey, surveyWantedKey } from "../src/prior/survey"
 import { keeping, kept } from "../src/board/keep"
+import { bestScore } from "../src/board/goal"
+import { paceWith } from "../src/board/plateau"
+import { addReport } from "../src/collab/reports"
+import { setShare } from "../src/compute/share"
 
 // boot reads its home from the environment: each test gets a throwaway one, with the scripted agent only and no look
 // at other applications' history, so nothing here can reach a real agent or a real home
@@ -492,6 +496,68 @@ describe("where the rows of the score file came from", () => {
   }, 30_000)
 })
 
+
+// A review of the research loop, 2026-12-15: at a plateau the one that leads was told how long the best had stood and
+// what the work was made of, as counts, and nothing of what was found; and a plateau was said, and kept as said, while
+// it waited for the person. What reaches it now, and when.
+describe("what was found, said at a plateau", () => {
+  test("the one that leads hears what its brief and its paths found, a report alone begins no turn, and a goal that waits for the person is not spent", async () => {
+    const names = ["ROGUESCIENTIST_IDLE_LOOK_MS", "ROGUESCIENTIST_AGAIN_MINUTES", "ROGUESCIENTIST_SURVEY"] as const
+    const was = names.map(n => process.env[n])
+    Object.assign(process.env, { ROGUESCIENTIST_IDLE_LOOK_MS: "50", ROGUESCIENTIST_AGAIN_MINUTES: "0.02", ROGUESCIENTIST_SURVEY: "off" })
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    let id = ""
+    try {
+      await core.lab.refreshProviders()
+      const lead = core.lab.createSession({ target: { provider: "sim" }, cwd, space: "laboratory" })
+      id = lead.record.id
+      const toLead = () => lead.items.flatMap(i => (i.kind === "user" && i.source === "collab" ? [i.text] : []))
+      const said = () => core.store.get<{ slow?: number; ms?: number }>(`stood:said:${id}`, {})
+      const file = join(cwd, "roguescientist-score.jsonl"), row = (score: number) => appendFileSync(file, JSON.stringify({ score, time: Date.now() }) + "\n")
+      const since = Date.now()
+      writeFileSync(file, JSON.stringify({ score: 1000, goal: "min", time: since }) + "\n")
+      // a path of this conversation that reported, and the brief of the one that leads
+      const path = core.lab.createSession({ target: { provider: "sim" }, cwd, title: "↳ weights · weight sweep", parentId: id, role: "helper" }).record.id
+      setShare(core.store, path, { path: "weights", lead: id, at: since, machines: [{ id: "local" }] } as never)
+      lead.items.push({ id: "brief", kind: "assistant", ts: since, text: "The brief.\n\n```roguescientist\n" + JSON.stringify({ type: "brief", problem: "pack the squares", data: [], approaches: [], findings: [{ text: "BRIEF_RESULT errors cluster by family", status: "observed", evidence: "validation.csv" }], rejected: [{ option: "REJECTED_OPTION record identifier", why: "Not available at prediction time" }], next: [] }) + "\n```\n" } as never)
+      // the goal waits for the person: kept, with 100 known of others
+      const k = { since, until: 8_640_000_000_000_000, asked: 0, still: 0, known: 100, waiting: "the person: which split counts" }
+      kept.set(id, k as never)
+      // a report is kept in the record and begins no turn, however many looks go by
+      addReport(core.store, path, "PATH_RESULT the same cases failed across all weights tested. See rows 2 to 9.", Date.now())
+      await Bun.sleep(400)
+      expect(toLead()).toEqual([])
+      await Bun.sleep(60); row(300)
+      let best = 300
+      const crawl = setInterval(() => row(--best), 90)
+      try {
+        // the best is slow by its pace, as boot reads it: while the goal waits for the person nothing is said, and nothing is kept as said
+        const stands = () => !!bestScore(cwd, paceWith(k, 0.02 * 60_000))?.pace?.stands
+        await until(stands, 8000)
+        await Bun.sleep(400)
+        expect(toLead()).toEqual([]); expect(said()).toEqual({})
+        // the person answers: said once, with what was found, each with whose it is
+        delete (k as { waiting?: string }).waiting
+        await until(() => toLead().length > 0, 3000)
+        const plateau = toLead()[0]!
+        expect(plateau).toStartWith("The best score has been slow for ")
+        for (const has of ["What was found, as the agents wrote it and not checked by anyone.", 'Path "weights"', "PATH_RESULT the same cases failed", "From your brief of ", "observed: BRIEF_RESULT errors cluster by family (evidence: validation.csv)", "set aside: REJECTED_OPTION record identifier (why: Not available at prediction time)"]) expect(plateau).toContain(has)
+        // what was found comes after the sentence and its counts, and with no path at work nobody is asked of itself
+        expect(plateau.indexOf("What was found")).toBeGreaterThan(plateau.indexOf("The best score"))
+        expect(plateau).toEndWith('Rogue Scientist asked no model from outside, since no research path is at work: roguescientist think AGENT "question" puts a question to one.')
+        expect(plateau).not.toMatch(/[\u2013\u2014]/)
+        await until(() => said().slow !== undefined, 2000)
+        await Bun.sleep(500)
+        expect(toLead()).toHaveLength(1)
+        expect(core.lab.session(id)!.items.filter(i => i.kind === "user" && i.source === "collab")).toHaveLength(1)
+      } finally { clearInterval(crawl) }
+    } finally {
+      kept.delete(id)
+      names.forEach((n, i) => { if (was[i] === undefined) delete process.env[n]; else process.env[n] = was[i] })
+      await core.shutdown(); core.store.close()
+    }
+  }, 40_000)
+})
 
 describe("the pace of the best, looked at while a goal is kept", () => {
   test("a best that is slow is said to the one that leads once, and forgotten when the pace is back", async () => {

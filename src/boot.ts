@@ -32,13 +32,14 @@ import { boardFacts, layoutProblems, tooShort } from "./board/seen"
 import { helperScoreHint, triedHere } from "./board/memory"
 import { KEEP_OPENING, Keeper, broughtIn, keeping, kept } from "./board/keep"
 import { bestScore, deadlineOf, goalOfBrief } from "./board/goal"
-import { gainSaid, standStep, type StoodTold } from "./board/stood"
+import { gainSaid, hearsNow, standStep, type StoodTold } from "./board/stood"
 import { NO_END, paceWith, stillWords } from "./board/plateau"
 import { openDirections } from "./board/directions"
 import { directionsFor } from "./collab/directions"
 import { pathTimeKey } from "./collab/reports"
 import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
-import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, freshAsks, lastThought, secondAsk } from "./collab/second"
+import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, foundFor, freshAsks, lastThought, secondAsk } from "./collab/second"
+import { foundText } from "./collab/reports"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
 import { namedATime, stillReached } from "./core/limits"
 import { linePaths } from "./collab/lines"
@@ -690,8 +691,9 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
               const limit = lab.limits.get(s.record.provider), at = Date.now()
               const step = standStep(score, k.since, told, {
                 asked: lastThought(lab, id), every: againMs(PATH_MINUTES), thinks: h.thinks(id), paths: !!keeping.keeper?.paths?.(id),
-                // the one that leads can take what they say: it waits for no usage limit that names its time, and not for the person
-                hears: !k.waiting && !(limit && stillReached(limit, at) && namedATime(limit, at)),
+                // the one that leads can take it: its goal is this one and its time not up, it waits for neither the person
+                // nor a judge, nor out a usage limit that names its time (hearsNow). Until it can, the plateau is not looked at
+                hears: hearsNow(kept.get(id) === k ? k : undefined, !!(limit && stillReached(limit, at) && namedATime(limit, at)), at),
                 // a sleep that ended this moment is looked for first: this timer may run before the regular look
                 gone: (from, to) => { look(); return away.between(from, to) },
               }, at)
@@ -711,12 +713,19 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
                   const landed = landedSaid(linesOf(linePaths(store, id, readScoreFile(s.record.cwd) ?? undefined)))
                   if (landed) step.fact = `${step.fact} ${landed}`
                 } catch { /* the sentence is said without it */ }
+                // and what was found, from the brief and the paths' latest reports of this goal, read once here for the
+                // one that leads and for the minds asked with it, each in its own words (foundFor, foundText). The
+                // sentence and the counts alone said nothing of what was learned (a review of the research loop, 2026-12-15)
+                let found: ReturnType<typeof foundFor> = []
+                try { found = foundFor(lab, s) } catch { /* the sentence is said without it */ }
+                const toLead = [step.fact, foundText(found, 1600, "lead")].filter(Boolean).join("\n\n")
                 // with the sentence comes a view from outside, where a model of another family can be asked
                 // (board/second.ts): the sentence alone was answered with a further path of the same kind (a live
                 // run, 2026-12-09)
-                const fresh = step.ask ? freshAsks(lab, s, step.fact, step.ask === "short") : []
-                const notAsked = !fresh.length || h.askFresh(id, fresh, step.fact, step.ask === "short" ? START_MS : FRESH_MS)
-                if (notAsked && step.alone) h.wake(id, step.fact)
+                const fresh = step.ask ? freshAsks(lab, s, step.fact, step.ask === "short", found) : []
+                const notAsked = !fresh.length || h.askFresh(id, fresh, toLead, step.ask === "short" ? START_MS : FRESH_MS)
+                // with no path at work nobody is asked of itself, and the one that leads hears that it can ask
+                if (notAsked && step.alone) h.wake(id, step.ask ? toLead : `${toLead}\n\nRogue Scientist asked no model from outside, since no research path is at work: roguescientist think AGENT "question" puts a question to one.`)
               }
             }
           } catch { /* this look is left out */ }

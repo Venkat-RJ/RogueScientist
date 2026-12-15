@@ -23,6 +23,7 @@ import type { Store } from "../store/db"
 import type { AttentionKind } from "../core/types"
 import { stretchSince } from "../core/stretch"
 import { OWN_START, SCORE_FILE } from "../core/name"
+import { TURN_BEGINS } from "../core/handoff"
 import { beats, noiseOf } from "./score"
 import { latestBrief } from "../core/blocks"
 import { clockAt, precise, preciseAll, span } from "../core/format"
@@ -214,8 +215,10 @@ export const KEEP_TOGETHER = "Waiting is what this work costs. Attempts that do 
  * here the first time: it is their request. And why the last turn did not end by itself (`note`): a turn Rogue Scientist
  * cut, or one that ended with Rogue Scientist being closed, is a fact about the tool that the agent cannot see.
  */
-/** What the one that leads is told when it is asked to go on while its research paths are at work: how to wait for them. */
-export const besideText = (paths: number) => `${paths === 1 ? "1 research path is" : `${precise(paths)} research paths are`} at work beside you, and each report of theirs begins a turn of yours: a turn in which you run nothing waits for the next one.`
+/** What the one that leads is told when it is asked to go on while its research paths are at work: how to wait for them.
+ *  Until 2026-12-15 it said that each report of a path begins a turn, which none had done since 2026-12-09
+ *  (src/collab/reports.ts): what begins one is said as it is everywhere else (TURN_BEGINS). */
+export const besideText = (paths: number) => `${paths === 1 ? "1 research path is" : `${precise(paths)} research paths are`} at work beside you. What they report while they work is kept in the record and begins no turn (roguescientist paths, roguescientist path NAME): a turn of yours begins when ${TURN_BEGINS}, and a turn in which you run nothing waits for the next one.`
 
 /**
  * How many sub agents the one that leads brought in, where none of them is at work, and 0 where one still is. The

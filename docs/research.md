@@ -621,6 +621,30 @@ It is said with the plateau and at no other time, and says nothing about what
 to run. The sentence of [the spread of the
 lines](#a-line-of-work-read-against-itself) comes with it.
 
+After the counts comes what was found, as the agents wrote it and checked by
+no one:
+
+- how the latest report of each path of this goal begins, newest first, with
+  the path's name, its model, the time and its rows in the score file,
+- and the findings of the lead's latest brief, each with its status and its
+  evidence, and what the brief set aside, each with why.
+
+Only reports written since the goal began count, and only those of paths this
+lead started. Where two paths had one name, only the one `roguescientist path
+NAME` reads is used. It is read once, when the plateau is said, and kept to
+about 1,600 characters: what does not fit is counted, and `roguescientist path
+NAME all` gives every report whole. Each is said as its author's own account:
+a report verifies no score, gives no permission and changes nothing the person
+asked. Where no path is at work, the lead is also told that no model from
+outside was asked, and that `roguescientist think` asks one.
+
+Nothing of a plateau is said, and nothing is kept as said, while the lead
+cannot take it: while it waits for the person or for a judge, waits out a
+usage limit that names its time, or after its goal's time is up, and while
+minds from outside still think for it. Once it can, the plateau is read from
+the score as it stands then: one that still stands is said once, and a
+restart does not say it again.
+
 ### Minds from outside
 
 Minds from outside are asked when the lead asks, and by Rogue Scientist at a
@@ -628,16 +652,32 @@ plateau. Nobody is asked of itself before the first path: whether a view from
 outside is worth having then is the lead's judgement, and its instructions say
 that `roguescientist think` is there.
 
-**At a plateau.** When the best score has hardly moved, Rogue Scientist asks
-what has not been looked at:
+**At a plateau.** When the best score has hardly moved and research paths
+are at work, Rogue Scientist asks what could explain the results:
 
 - the strongest model of each other family than the lead's,
 - and each agent kept for thinking, the same in short.
 
 All are asked at the same time and none sees what another says in that round.
-Where minds were asked before, each is told how those earlier answers began, a
-line each, and what the lead is told of the round says so. The answers reach
-the lead together, with the sentence about the score.
+Each is given selected notes of the work, and the lead is told so:
+
+- the goal the person set, the person's first words and the problem and
+  measure of the latest brief,
+- what was found, as said to the lead with the plateau, within 3,000
+  characters (900 in the short question),
+- every path taken, and what the paths said they were about to try,
+- and, where minds were asked before, how those earlier answers began, a line
+  each.
+
+What was found comes before what was said would be tried. Where the person
+has written to the lead since the brief, the question says so and that the
+notes may be out of date: what the person wrote then is not given. Each is
+asked which assumption or unanswered question could explain the results, and
+what evidence would tell that apart from the explanation the work rests on
+now. The answers reach the lead together, with the sentence about the score
+and what was found. Answers that come after the goal they were asked for has
+ended, or after the person set another, are kept in each mind's own
+conversation and begin no turn.
 
 **Each hour while the plateau lasts.** While the best score still hardly moves
 after a plateau was said, the same agents are asked again each time an hour
@@ -646,8 +686,8 @@ or by the lead with `roguescientist think`.
 
 - Each gives a few lines, and each is told how the earlier answers began.
 - The long round at the highest effort comes once for a plateau.
-- A further round is not asked while the lead waits out a usage limit or waits
-  for the person.
+- No round is asked, and nothing of the plateau is said, while the lead waits
+  out a usage limit or waits for the person.
 - One that only thinks holds none of the places for agents at work.
 
 **When the lead asks.** The lead asks one of them itself at any time:
@@ -657,8 +697,10 @@ or by the lead with `roguescientist think`.
 | `roguescientist think AGENT "question"` | Prints the answer. |
 | `roguescientist think` | Alone, lists who can be asked. |
 
-An agent asked so has no tools and sees nothing of the work, so the question
-has to hold all it needs.
+An agent asked so receives the question and the form of its answer, and
+nothing else: no history of the work and no tools. The question has to hold
+the problem, the measure and the constraints that apply; whether to tell it
+the methods, findings and scores so far is the lead's choice.
 
 ### Directions
 

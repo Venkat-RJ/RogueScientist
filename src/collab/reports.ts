@@ -14,6 +14,7 @@ import { pathEndedKey, sharesOf, type PathEnded } from "../compute/share"
 import type { ScoreRead } from "../board/score"
 import { precise, span } from "../core/format"
 import type { HelperAsk } from "../core/handoff"
+import type { Brief, FindingStatus } from "../core/blocks"
 
 export interface PathReport { at: number; text: string }
 /** When a path began and the minutes it has: written when it starts, so that another process can say what is left. */
@@ -101,4 +102,95 @@ export function pathReports(p: PathNow, whole: boolean, now = Date.now()): strin
     lines.push("", `Report ${i + 1} of ${p.reports.length}, at ${clock(r.at)}${whole || lastOne ? ":" : `, how it begins (roguescientist path ${p.path} all gives every report whole):`}`, whole || lastOne ? r.text.trim() : head(r.text, 300))
   })
   return lines
+}
+
+/**
+ * One thing found, for what is said when the best score has hardly moved: a finding or an option set aside in the
+ * brief of the one that leads, or how the latest report of a path begins. Each says where it comes from.
+ */
+export type Found =
+  | { kind: "finding"; at: number; text: string; status: FindingStatus; evidence?: string }
+  | { kind: "aside"; at: number; text: string; why?: string }
+  | { kind: "report"; at: number; text: string; path: string; model?: string; rows: number; scored: number; best?: number }
+
+/**
+ * What was found, from the record, for the moment the best score has hardly moved (src/boot.ts). The one that leads
+ * was told then how long the best had stood and what the work was made of, as counts, and nothing of what was learned:
+ * a run gained 0.00025 over 552 attempts, and one warned of a slow stretch went on with four like paths under new
+ * names (docs/testing.md). The person, 2026-12-15, by a review of the research loop: give the lead the evidence at
+ * the moment it is asked to reconsider, and the minds from outside asked with it the same, attributed.
+ *
+ * The brief's findings with their status and evidence and what it set aside with why, as its author wrote them; and
+ * the latest report of each path of this conversation that was written since the goal began (`since`). Of paths of
+ * one name only the one roguescientist path NAME reads is taken (pathNamed in src/compute/share.ts: the one at work,
+ * else the last), so that what is said of a path is what that command gives. Read once, when a plateau is said.
+ */
+export function foundOf(o: { brief?: { brief: Brief; ts: number }; paths: readonly PathNow[]; since: number }): Found[] {
+  const out: Found[] = []
+  const seen = new Set<string>(), fresh = (text: string) => { const k = text.replace(/\s+/g, " ").trim().toLowerCase(); if (!k || seen.has(k)) return false; seen.add(k); return true }
+  const named = new Map<string, PathNow[]>()
+  for (const p of o.paths) named.set(p.path, [...(named.get(p.path) ?? []), p])
+  const reports = [...named.values()].flatMap(all => {
+    const p = all.findLast(x => x.atWork) ?? all.at(-1)!
+    const last = p.reports.filter(r => r.at >= o.since).at(-1)
+    return last ? [{ kind: "report" as const, at: last.at, text: opening(last.text), path: p.path, ...(p.model ? { model: p.model } : {}), rows: p.rows, scored: p.scored, ...(p.best !== undefined ? { best: p.best } : {}) }] : []
+  }).sort((a, b) => b.at - a.at)
+  for (const r of reports) if (fresh(r.text)) out.push(r)
+  const b = o.brief
+  if (b) {
+    for (const f of b.brief.findings ?? []) if (fresh(f.text)) out.push({ kind: "finding", at: b.ts, text: f.text, status: f.status, ...(f.evidence ? { evidence: f.evidence } : {}) })
+    for (const r of b.brief.rejected ?? []) if (fresh(r.option)) out.push({ kind: "aside", at: b.ts, text: r.option, ...(r.why ? { why: r.why } : {}) })
+  }
+  return out
+}
+/** How a report begins: its first paragraph. */
+const opening = (text: string) => text.trim().split(/\n\s*\n/)[0]!.replace(/\s+/g, " ").trim()
+/** A text of at most `most` characters, cut after a whole word and marked as cut. */
+const cut = (text: string, most: number) => {
+  const one = text.replace(/\s+/g, " ").trim()
+  if (one.length <= most) return one
+  const space = one.lastIndexOf(" ", most - 1)
+  return `${one.slice(0, space > most / 2 ? space : most - 1).replace(/[\s,;:]+$/, "")}…`
+}
+
+/**
+ * What was found, in words, within `room` characters: said to the one that leads ("lead"), or to a mind from outside
+ * ("outside"). The paths' reports first, newest first, then the brief: half of the room each, and what one leaves
+ * unused is the other's. What does not fit is counted and said, and nothing is said where nothing was found. Each is
+ * marked as its author's own account: a report verifies no score, gives no permission and changes nothing the person
+ * asked.
+ */
+export function foundText(found: readonly Found[], room: number, to: "lead" | "outside"): string {
+  if (!found.length) return ""
+  const most = room < 1200 ? 160 : 280
+  const head = "What was found, as the agents wrote it and not checked by anyone. Each is its author's own account: it verifies no score, gives no permission and changes nothing the person asked."
+  const reports = found.filter((f): f is Extract<Found, { kind: "report" }> => f.kind === "report")
+  const brief = found.filter(f => f.kind !== "report")
+  const rows = (r: Extract<Found, { kind: "report" }>) => !r.rows ? "no row of its own" : `${precise(r.rows)} ${r.rows === 1 ? "row" : "rows"} of its own${r.scored ? `, the best ${r.best !== undefined ? precise(r.best) : "unread"}` : ", none with a score"}`
+  const reportLines = reports.map(r => `- Path "${r.path}"${r.model ? ` (${r.model})` : ""}, at ${clock(r.at)}, ${rows(r)}: ${cut(r.text, most)}`)
+  const briefLines = brief.map(f => f.kind === "finding"
+    ? `- ${f.status}: ${cut(f.text, most)}${f.evidence ? ` (evidence: ${cut(f.evidence, 120)})` : ""}`
+    : `- set aside: ${cut(f.text, most)}${f.kind === "aside" && f.why ? ` (why: ${cut(f.why, 160)})` : ""}`)
+  const reportsHead = to === "lead" ? "From the latest report of each path, newest first:" : "From the latest report of each research path, newest first:"
+  const briefAt = brief[0]?.at
+  const briefHead = to === "lead" ? `From your brief of ${clock(briefAt ?? 0)}:` : `From the brief of the agent that leads, as of ${clock(briefAt ?? 0)}:`
+  // what each part takes: its own lines in order, within what it is given
+  const need = (head: string, lines: string[]) => lines.length ? head.length + 1 + lines.reduce((n, l) => n + l.length + 1, 0) : 0
+  const take = (head: string, lines: string[], given: number): string[] => {
+    const kept: string[] = []
+    let left = given - head.length - 1
+    for (const l of lines) { if ((left -= l.length + 1) < 0) break; kept.push(l) }
+    return kept.length ? [head, ...kept] : []
+  }
+  // what is left out is said in a line of its own, which needs this much
+  const budget = Math.max(0, room - head.length - (to === "lead" ? 130 : 50))
+  const half = Math.floor(budget / 2)
+  const forReports = Math.max(half, budget - need(briefHead, briefLines))
+  const r = take(reportsHead, reportLines, forReports)
+  const usedR = r.reduce((n, l) => n + l.length + 1, 0)
+  const b = take(briefHead, briefLines, budget - usedR)
+  const left = (reportLines.length - Math.max(0, r.length - 1)) + (briefLines.length - Math.max(0, b.length - 1))
+  if (!r.length && !b.length) return ""
+  const out = left ? (to === "lead" ? `${precise(left)} more ${left === 1 ? "is" : "are"} left out here for room: roguescientist paths and roguescientist path NAME all give every report whole.` : `${precise(left)} more ${left === 1 ? "was" : "were"} left out here for room.`) : ""
+  return [head, ...r, ...b, ...(out ? [out] : [])].join("\n")
 }

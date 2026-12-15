@@ -708,6 +708,19 @@ by GPT via Codex.
   A question this leaves, not decided: the time a gain "took" is counted
   from when the goal began, so the later a gain comes, the longer the
   wait before a standstill is said (a gain in the fifth hour: five hours).
+- What was found, said at a plateau (2026-12-15). The lead now reads, with
+  the sentence of a plateau, how the latest report of each path of the goal
+  begins and the findings and set-aside reasons of its brief, and the minds
+  from outside are given the same before the ideas. A plateau is no longer
+  said, or kept as said, while the lead waits for the person, a judge or a
+  usage limit, or minds still think for it. Tested, and not seen in a run:
+  the one real run (a small curve fit with a Claude lead) reached the floor
+  of its measure in minutes, and the lead said "Finished:" before any
+  plateau was due. Open: whether the findings change which experiments a
+  lead chooses is unmeasured; that needs runs of matched tasks with and
+  without them. Seen and not changed: a real gain of a path still begins a
+  turn of a lead that waits for the person, and so does a late answer of a
+  mind to a lead that waits for the person.
 - Directions, the line against itself and the spread (2026-12-10). Seen
   once with real models (see the live checks in [testing](testing.md)):
   minds ended their answers with the lines asked for, and the one that led
