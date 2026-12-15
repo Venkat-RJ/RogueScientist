@@ -938,6 +938,63 @@ describe("helpers on request", () => {
     } finally { kept.delete(id) }
   }, 60_000)
 
+  test("answers that come while the one that leads cannot take them are held: said once it can, kept where a gain ended the standstill or the time is up, and no other round is asked meanwhile", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" }), id = lead.record.id
+    kept.set(id, { since: 1, until: Date.now() + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "the lowest score" })
+    let can = false
+    t.helpers.hears = () => can
+    const ask = (task = "think about the squares") => [{ ask: { agent: "claude", task }, who: "Sim Claude" }]
+    const heard = (fact: string) => t.reports(lead).filter(r => r.startsWith(fact))
+    const logged = (type: string) => t.store.events({ sessionId: id, type }).map(e => e.summary)
+    try {
+      // it waits for the person (or a judge, or out a usage limit) when the answer comes: held, quietly, and counted as thinking
+      expect(t.helpers.askFresh(id, ask(), "FACT_HELD", 60_000)).toBeUndefined()
+      await until(() => t.helpers.holds(id), 15_000)
+      await settle(100)
+      expect(heard("FACT_HELD")).toEqual([])
+      expect(t.helpers.thinks(id)).toBe(true)
+      expect(t.helpers.askFresh(id, ask(), "FACT_AGAIN", 60_000)).toBe("what minds from outside said waits until the agent can take it")
+      t.helpers.settle(id, false, () => true)
+      expect(t.helpers.holds(id)).toBe(true)
+      // once it can, and the best still stands as it did: said once
+      can = true
+      t.helpers.settle(id, true, () => true)
+      await until(() => heard("FACT_HELD").length === 1, 6000)
+      t.helpers.settle(id, true, () => true)
+      await settle(100)
+      expect(heard("FACT_HELD")).toHaveLength(1)
+      expect(t.helpers.thinks(id)).toBe(false)
+      expect(logged("fresh.said")).toHaveLength(1)
+      // a real gain ended the standstill before it could take them: said to nobody
+      can = false
+      expect(t.helpers.askFresh(id, ask(), "FACT_STALE", 60_000)).toBeUndefined()
+      await until(() => t.helpers.holds(id), 15_000)
+      can = true
+      t.helpers.settle(id, true, () => false)
+      // the time of the goal is up while they are held: said to nobody, however it stands
+      can = false
+      expect(t.helpers.askFresh(id, ask(), "FACT_LATE", 60_000)).toBeUndefined()
+      await until(() => t.helpers.holds(id), 15_000)
+      kept.get(id)!.until = Date.now() - 1
+      t.helpers.settle(id, false, () => true)
+      // and where the mind failed and the time was up when that came back: no turn either
+      kept.get(id)!.until = Date.now() + 3_600_000
+      can = true
+      expect(t.helpers.askFresh(id, ask("fail think about the squares"), "FACT_FAILED", 60_000)).toBeUndefined()
+      kept.get(id)!.until = Date.now() - 1
+      await until(() => !t.helpers.thinks(id), 15_000)
+      await settle(100)
+      for (const fact of ["FACT_STALE", "FACT_LATE", "FACT_FAILED", "FACT_AGAIN"]) expect(heard(fact)).toEqual([])
+      expect(t.helpers.holds(id)).toBe(false)
+      expect(logged("fresh.kept").sort()).toEqual([
+        "The views from outside ended after the time of the goal they were asked for was up: said to nobody",
+        "The views from outside that were held ended after the time of the goal they were asked for was up: said to nobody",
+        "The views from outside that were held were not said: a real gain ended the standstill they were asked about before the agent could take them",
+      ])
+    } finally { kept.delete(id); t.helpers.hears = undefined }
+  }, 60_000)
+
   test("what is kept for the one that leads until it is woken: the same sentence once, and of the same thing only the newest", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" })

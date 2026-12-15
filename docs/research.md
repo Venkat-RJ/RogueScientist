@@ -624,26 +624,40 @@ lines](#a-line-of-work-read-against-itself) comes with it.
 After the counts comes what was found, as the agents wrote it and checked by
 no one:
 
-- how the latest report of each path of this goal begins, newest first, with
+- how the latest report of each path of this study begins, newest first, with
   the path's name, its model, the time and its rows in the score file,
-- and the findings of the lead's latest brief, each with its status and its
+- and the findings of the lead's brief, each with its status and its
   evidence, and what the brief set aside, each with why.
 
-Only reports written since the goal began count, and only those of paths this
-lead started. Where two paths had one name, only the one `roguescientist path
-NAME` reads is used. It is read once, when the plateau is said, and kept to
-about 1,600 characters: what does not fit is counted, and `roguescientist path
-NAME all` gives every report whole. Each is said as its author's own account:
-a report verifies no score, gives no permission and changes nothing the person
-asked. Where no path is at work, the lead is also told that no model from
-outside was asked, and that `roguescientist think` asks one.
+All of it is of the study the plateau is about: it begins when the goal
+began, or, where the lead set the goal in its brief, at that brief. A brief
+handed over before then, and the reports, ideas and paths of an earlier goal
+in the same conversation, are left out, and so are paths another lead
+started in the same folder. Where two paths had one name, only the one
+`roguescientist path NAME` reads is used. A path's rows are its own where it
+was working when they came and no other path of its name was. Where that
+cannot be told for a row of its name, nothing is said of its rows.
+
+It is read once, when the plateau is said, and kept to about 1,600
+characters. What does not fit is counted, and `roguescientist path NAME all`
+gives every report whole. What the brief refuted or set aside, with why, is
+kept before the rest of the brief, and each is said as it was written: a path
+that says an idea works does not take the place of the brief's word that it
+was refuted. A heading on a line of its own is not taken for a report. Each
+is said as its author's own account: a report verifies no score, gives no
+permission and changes nothing the person asked. Where no path is at work,
+the lead is also told that no model from outside was asked, and that
+`roguescientist think` asks one.
 
 Nothing of a plateau is said, and nothing is kept as said, while the lead
-cannot take it: while it waits for the person or for a judge, waits out a
+cannot take it: while it waits for the person or for a judge (also while the
+judge runs by itself on a row that reaches the score asked for), waits out a
 usage limit that names its time, or after its goal's time is up, and while
 minds from outside still think for it. Once it can, the plateau is read from
 the score as it stands then: one that still stands is said once, and a
-restart does not say it again.
+restart does not say it again. A real gain of a path waits the same way. What
+was said of a plateau belongs to its goal and its measure: a new goal begins
+with none, also where its best is by chance the same number.
 
 ### Minds from outside
 
@@ -661,23 +675,32 @@ are at work, Rogue Scientist asks what could explain the results:
 All are asked at the same time and none sees what another says in that round.
 Each is given selected notes of the work, and the lead is told so:
 
-- the goal the person set, the person's first words and the problem and
-  measure of the latest brief,
+- the goal, said as the person's or as the one the lead set in its brief,
+  the person's first words of this study, and the problem and measure of the
+  study's brief,
+- what the brief says the work may use and must keep: its time, compute or
+  usage, and what there is to work with and its rules,
 - what was found, as said to the lead with the plateau, within 3,000
   characters (900 in the short question),
-- every path taken, and what the paths said they were about to try,
-- and, where minds were asked before, how those earlier answers began, a line
-  each.
+- and, within what is left of 9,000 characters (2,500 in the short question):
+  how the answers of minds asked before in this study began, a line each, the
+  paths of this study by their names (the newest, where not all fit), and
+  what they said they were about to try.
 
-What was found comes before what was said would be tried. Where the person
-has written to the lead since the brief, the question says so and that the
-notes may be out of date: what the person wrote then is not given. Each is
-asked which assumption or unanswered question could explain the results, and
-what evidence would tell that apart from the explanation the work rests on
-now. The answers reach the lead together, with the sentence about the score
-and what was found. Answers that come after the goal they were asked for has
-ended, or after the person set another, are kept in each mind's own
-conversation and begin no turn.
+All of it is of the study the plateau is about, as above. What was found
+comes before what was said would be tried. Where the person has written to
+the lead since the brief, the question says so and that the notes may be out
+of date: what the person wrote then is not given. Each is asked which
+assumption or unanswered question could explain the results, and what
+evidence would tell that apart from the explanation the work rests on now.
+The answers reach the lead together, with the sentence about the score and
+what was found. Answers that come after the goal they were asked for has
+ended, after the person set another, or after its time was up, are kept in
+each mind's own conversation and begin no turn. Answers that come while the
+lead waits for the person or a judge, or out a usage limit, are held: the
+next look after it can take them says them, once, where the best still
+stands as it did, and else keeps them as well. While they are held no other
+round is asked.
 
 **Each hour while the plateau lasts.** While the best score still hardly moves
 after a plateau was said, the same agents are asked again each time an hour

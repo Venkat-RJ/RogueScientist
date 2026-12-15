@@ -81,7 +81,32 @@ function stoodFor(at: number, goalSince: number, now: number, gone: Gone): { fro
  * What was said of a plateau, kept for one conversation and with its run: the mark the best has hardly moved from,
  * how long it has to have stood before the sentence is said again, and when it was last said.
  */
-export interface StoodTold { best?: number; ms?: number; at?: number; /** The standstill is one of the pace (src/board/pace.ts): when a look last found the slow stretch standing. */ slow?: number } 
+export interface StoodTold {
+  best?: number; ms?: number; at?: number
+  /** The standstill is one of the pace (src/board/pace.ts): when a look last found the slow stretch standing. */
+  slow?: number
+  /** The goal it was said for, by when that goal began (Kept.since), and what the score was called then: of another goal or measure it is not this one's (toldFor). */
+  goal?: number; name?: string
+}
+/**
+ * Whether what was said of a plateau (`told`) was said for this goal and this measure. It is kept for a conversation
+ * and not for a goal, and a new goal whose best was by chance the same number as the last one's was taken for that
+ * standstill: said at once to stand, and never said, since its mark was already "said" (a review of the plateau
+ * handoff, 2026-12-15). A goal taken up again after a restart, or put in other words, keeps when it began, and so
+ * its plateau. A record of before this was kept with no goal, and is taken as this one's.
+ */
+export const toldIs = (told: StoodTold, since: number, name: string | undefined): boolean =>
+  (told.goal === undefined || told.goal === since) && (told.name === undefined || name === undefined || told.name === name)
+/**
+ * What was said of a plateau for this goal and measure: `told` where it is theirs, and else a record begun anew. One
+ * that holds something said is marked as theirs: read before a look and again after it (src/boot.ts), so that a
+ * record of nothing said stays empty, as it is kept while the one that leads cannot take it.
+ */
+export function toldFor(told: StoodTold, since: number, name: string | undefined): StoodTold {
+  const t: StoodTold = toldIs(told, since, name) ? told : {}
+  if (t.ms !== undefined || t.best !== undefined || t.slow !== undefined) { t.goal = since; if (name !== undefined) t.name = name }
+  return t
+}
 /** A standstill of the pace is still the same one: a look found it standing less than the time of a research path ago, in time worked. */
 const slowHeld = (said: StoodTold, round: number, now: number, gone: Gone): boolean =>
   said.slow !== undefined && now - said.slow - (now > said.slow ? Math.min(now - said.slow, gone(said.slow, now)) : 0) < round
@@ -156,11 +181,14 @@ export function standStep(score: ReturnType<typeof bestScore>, goalSince: number
 }
 /**
  * Whether the one that leads can take what is said of a plateau now: its goal is kept (`k`), the time the person gave
- * is not up, it waits for neither the person nor a judge (`waiting`, which a judge that has not answered sets too), and
- * its service does not hold it to a usage limit that names its time (`limitHeld`).
+ * is not up, it waits for neither the person nor a judge (`waiting`, which a judge that gave no verdict sets), no
+ * judge runs on a row that reaches the score asked for (`judging`: the judge that runs by itself sets that alone, and a
+ * plateau was said while it ran, a review of 2026-12-15), and its service does not hold it to a usage limit that names
+ * its time (`limitHeld`). The same is asked before a plateau is said, when what was asked with it comes back, and
+ * before a real gain is said (src/boot.ts, Helpers.askFresh).
  */
-export const hearsNow = (k: { until: number; waiting?: string } | undefined, limitHeld: boolean, now = Date.now()): boolean =>
-  !!k && now < k.until && !k.waiting && !limitHeld
+export const hearsNow = (k: { until: number; waiting?: string; judging?: number } | undefined, limitHeld: boolean, now = Date.now()): boolean =>
+  !!k && now < k.until && !k.waiting && k.judging === undefined && !limitHeld
 /**
  * A real gain of the best score, said to the one that leads when a research path wrote it: it is one of the few
  * things that begin a turn of it while its paths work, since a gain is to be checked and put together with the

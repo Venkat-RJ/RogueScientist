@@ -6,7 +6,7 @@ import { boot } from "../src/boot"
 import { KEEP_OPENING, KEEP_TOGETHER, Keeper, accountOf, goalCommand, broughtIn, cutBy, goalStands, keepText, kept, keptLine, restartNote, type Kept } from "../src/board/keep"
 import { clockAt } from "../src/core/format"
 import { bestScore, deadlineOf, goalArg, goalOfBrief, goalOver, madeHere, parseGoal, parseKeep, reached, scoreRows, targetText, untilOf } from "../src/board/goal"
-import { atWord, gainSaid, hearsNow, standStep, stoodAgain, stoodSaid, type StoodTold } from "../src/board/stood"
+import { atWord, gainSaid, hearsNow, standStep, stoodAgain, stoodSaid, toldFor, toldIs, type StoodTold } from "../src/board/stood"
 import { KEEP_IDLE, KEEP_LIMITS, KEEP_STALL, NO_END, STOOD_LEAST, paceOf, realGain } from "../src/board/plateau"
 import { chooseMachine } from "../src/compute/choose"
 import { agentMark } from "../src/core/marks"
@@ -277,6 +277,7 @@ describe("keeping an agent working", () => {
       [goal, false, due + 2 * h], // its time is up
       [{ ...goal, waiting: "the person: which split counts" }, false, due], // it waits for the person
       [{ ...goal, waiting: "the judge's word on row 41" }, false, due], // it waits for the judge
+      [{ ...goal, judging: 41 }, false, due], // the judge runs by itself on a row that reaches the score: it sets this alone
       [goal, true, due], // a usage limit that names its time
     ] as const) expect(hearsNow(k, held, at)).toBe(false)
     // active paths and a lone lead alike: while it cannot take it, or while minds still think for it, nothing is said and nothing is kept
@@ -301,6 +302,34 @@ describe("keeping an agent working", () => {
     expect(standStep(crawl, t0, told, { ...o, hears: false }, due)).toBeUndefined()
     const gained = { ...crawl, at: due + 30 * m, moved: undefined, since: 3 }
     expect(standStep(gained, t0, told, o, due + 40 * m)).toBeUndefined()
+  })
+  test("what was said of a plateau is its goal's and its measure's: a new goal with the same best begins with none", () => {
+    const h = 3_600_000, t0 = new Date(2026, 11, 8, 9, 0, 0).getTime()
+    const o = { asked: undefined as number | undefined, every: h, thinks: false, paths: false, hears: true }
+    const at = (since: number) => ({ best: 0.71, goal: "max" as const, tried: 2, since: 1, at: since + 60_000 })
+    // the first goal's plateau is said, and kept as said for that goal and measure
+    // read before a look and marked after it, as boot does: a record of nothing said stays empty
+    const first = toldFor({}, t0, "accuracy")
+    expect(first).toEqual({})
+    expect(standStep(at(t0), t0, first, o, t0 + 30 * 60_000)?.fact).toStartWith("The best score, 0.71, has stood for")
+    expect(toldFor(first, t0, "accuracy")).toBe(first)
+    expect(first).toMatchObject({ goal: t0, name: "accuracy", best: 0.71 })
+    // the same goal taken up again after a restart, or put in other words (it keeps when it began): the same record, not said again
+    const restored = toldFor(JSON.parse(JSON.stringify(first)), t0, "accuracy")
+    expect(toldIs(restored, t0, "accuracy")).toBe(true)
+    expect(standStep(at(t0), t0, restored, o, t0 + 35 * 60_000)).toBeUndefined()
+    // a record of before this change says no goal, and is taken as this one's
+    expect(toldIs({ best: 0.71, ms: 1 }, t0, "accuracy")).toBe(true)
+    // a new goal, and the same goal measured another way, whose best is by chance the same number: none of it is theirs
+    const t1 = t0 + 2 * h
+    for (const [since, name] of [[t1, "accuracy"], [t1, "precision"], [t0, "precision"]] as const) {
+      expect(toldIs(first, since, name)).toBe(false)
+      const told = toldFor(first, since, name)
+      expect(told).toEqual({})
+      // not said at its start, and said once its own time has come
+      expect(standStep(at(since), since, told, o, since + 61_000)).toBeUndefined()
+      expect(standStep(at(since), since, told, o, since + 30 * 60_000)?.fact).toStartWith("The best score, 0.71, has stood for")
+    }
   })
   test("what the agent is told, and the line under its conversation", () => {
     const now = new Date(2026, 11, 5, 18, 0, 0).getTime()

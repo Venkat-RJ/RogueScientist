@@ -10,7 +10,7 @@ import { sharesOf } from "../compute/share"
 import { BY_LEAD, directionKey, directionsHead, directionsIn, directionsMissing, directionsOf, findDirection, openDirections, standingMissing, type Asides, type Direction, type Named } from "../board/directions"
 import { kept } from "../board/keep"
 import { bestScore } from "../board/goal"
-import { sameStand, type StoodTold } from "../board/stood"
+import { sameStand, toldIs, type StoodTold } from "../board/stood"
 import { goneOf, paceRound, paceWith } from "../board/plateau"
 import { clockAt, precise } from "../core/format"
 import { distances, lineFacts, lineTitle, linesOf } from "../board/lines"
@@ -152,9 +152,10 @@ export function standing(store: Store, leadId: string, cwd: string): { best: str
   const k = kept.get(leadId)
   if (!k) return undefined
   const told = store.get<StoodTold>(`stood:said:${leadId}`, {})
-  if (told.ms === undefined) return undefined
+  if (told.ms === undefined || !toldIs(told, k.since, undefined)) return undefined
   const score = bestScore(cwd, paceWith(k, paceRound(), goneOf(store)))
-  if (!score || !sameStand(score, told)) return undefined
+  // said of another goal, or of the score when it was called another thing, it is not this standstill (toldIs)
+  if (!score || !toldIs(told, k.since, score.name) || !sameStand(score, told)) return undefined
   // by its pace (src/board/pace.ts): since the slow stretch began
   const p = score.pace
   if (p?.stands) return { best: precise(score.best), since: clockAt(p.from), tries: p.attempts, moved: p.steps > 0, slow: true }

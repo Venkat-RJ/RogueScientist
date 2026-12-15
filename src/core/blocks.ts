@@ -586,7 +586,9 @@ export const LAB_HINT = [
   // of the newest brief), baseline "Best verified local score: 22.07728878280006". Every row was filled and none said
   // what the work is. The person, shown a new card for it, 2026-12-09, said no: the one that leads is to be instructed
   // to write better briefs, being part of Rogue Scientist, and the rows need no new fields, only a better way of writing.
-  'Write the brief for someone who has never seen this problem and reads only the card. Each row says one thing that no other row says. The "title" is a name for the work in two to four words, short enough to be read whole (the name of the problem, not a sentence about what you are doing now). The "problem" says what the problem is: what is given, what has to be found, and what makes it hard, in plain words and with no score in it. It is the same from the first brief to the last, since the problem does not change when the work does. What is to be reached is the "goal" and is said only there. "measure" says what number is computed, from what, by which program, and whether lower or higher is better. "baseline" says where the work stands: the best score now, what it was at the start, and a known result of others where there is one, each with where it comes from. Round every number to the digits that matter (22.0773, not 22.07728878280006). A new brief replaces the one before it whole, so every row is written again in each one: a row left out shows as "pending" on the card, as if nothing were known.',
+  // "The same from the first brief to the last" kept a problem the person had since changed, and what minds from
+  // outside are given of the work is read from the brief (a review of the plateau handoff, 2026-12-15).
+  'Write the brief for someone who has never seen this problem and reads only the card. Each row says one thing that no other row says. The "title" is a name for the work in two to four words, short enough to be read whole (the name of the problem, not a sentence about what you are doing now). The "problem" says what the problem is: what is given, what has to be found, and what makes it hard, in plain words and with no score in it. It stays the same while the work changes, and is written anew when the person changes what they ask. What is to be reached is the "goal" and is said only there. "measure" says what number is computed, from what, by which program, and whether lower or higher is better. "baseline" says where the work stands: the best score now, what it was at the start, and a known result of others where there is one, each with where it comes from. Round every number to the digits that matter (22.0773, not 22.07728878280006). A new brief replaces the one before it whole, so every row is written again in each one: a row left out shows as "pending" on the card, as if nothing were known.',
   'Rogue Scientist keeps the latest brief at the top of the board, so it is what the person reads to know where things are. Hand over a new one, whole, at the end of a reply whenever it has changed: an approach started or ended, something was found or ruled out, the plan changed, the work stopped. In "stopped" say which it was: the budget was used up, something blocked you, the goal was reached, or nothing improved.',
   "Mark every finding as what it is. hypothesis: you think so and have not measured it. observed: you measured it once. verified: a check that is not your own program confirmed it (the person's validator, held-out data, a repeated run, a proof that was checked). refuted: it was measured and found false. A number is not verified because your own code printed it.",
   // After a run had held itself to a competition's rule for nine hours and stood where the forum had said such a
@@ -683,6 +685,12 @@ export function latestBrief(items: readonly Item[], from = 0): { itemId: string;
     if (brief) return { itemId: it.id, ts: it.ts, brief }
   }
   return undefined
+}
+/** Every brief of a conversation in the order they were handed over: which brief set a goal, and since when (src/collab/second.ts). */
+export function briefsOf(items: readonly Item[]): Array<{ itemId: string; ts: number; brief: Brief }> {
+  const out: Array<{ itemId: string; ts: number; brief: Brief }> = []
+  for (const it of items) { if (it.kind !== "assistant" || it.streaming) continue; const b = briefOf(it); if (b) out.push(b) }
+  return out
 }
 /**
  * The board of a conversation: the last one an agent handed over in a reply that has finished arriving. A later

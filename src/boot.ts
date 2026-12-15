@@ -30,9 +30,9 @@ import { join } from "node:path"
 import { boardProblems, dataFiles, feedbackText, refusedBlocks, refusedBoards, seenHint } from "./board/feedback"
 import { boardFacts, layoutProblems, tooShort } from "./board/seen"
 import { helperScoreHint, triedHere } from "./board/memory"
-import { KEEP_OPENING, Keeper, broughtIn, keeping, kept } from "./board/keep"
+import { KEEP_OPENING, Keeper, broughtIn, keeping, kept, type Kept } from "./board/keep"
 import { bestScore, deadlineOf, goalOfBrief } from "./board/goal"
-import { gainSaid, hearsNow, standStep, type StoodTold } from "./board/stood"
+import { gainSaid, hearsNow, sameStand, standStep, toldFor, type StoodTold } from "./board/stood"
 import { NO_END, paceWith, stillWords } from "./board/plateau"
 import { openDirections } from "./board/directions"
 import { directionsFor } from "./collab/directions"
@@ -667,36 +667,58 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
           return was !== undefined && at !== was
         } catch { return false }
       }
+      // What was said of a plateau is kept with the run. Kept in memory alone, each restart of Rogue Scientist said the
+      // same plateau again five minutes later and asked a fresh mind again: three times in one morning (a live run,
+      // 2026-12-09), each a long reply at the highest effort from the person's plan. It is this goal's and this
+      // measure's only (toldFor in board/stood.ts): a new goal begins with none.
+      const toldOf = (id: string, since: number, name: string | undefined): StoodTold => {
+        const told = toldFor(stoodTold.get(id) ?? (() => { try { return store.get<StoodTold>(`stood:said:${id}`, {}) } catch { return {} } })(), since, name)
+        stoodTold.set(id, told)
+        return told
+      }
+      // Whether the one that leads can take what is said of its score now (hearsNow): asked before a plateau is said,
+      // before a real gain is said, and when the answers asked with a plateau come back (Helpers.askFresh)
+      const hearsOf = (id: string, at = Date.now()): boolean => {
+        const s = lab.session(id), limit = s ? lab.limits.get(s.record.provider) : undefined
+        return !!s && hearsNow(kept.get(id), !!(limit && stillReached(limit, at) && namedATime(limit, at)), at)
+      }
+      h.hears = id => hearsOf(id)
+      const paceOf = (k: Kept) => paceWith(k, againMs(PATH_MINUTES), (from, to) => { look(); return away.between(from, to) })
       const idleLook = setInterval(() => {
         const stoodLook = ++looks % 10 === 0
         for (const id of kept.keys()) {
+          // answers of minds from outside that came while the one that leads could not take them: said now that it can,
+          // where the best still stands as it did, and else kept in the minds' own conversations (Helpers.settle)
+          try {
+            const k = kept.get(id), s = lab.session(id)
+            if (k && s && h.holds(id)) h.settle(id, hearsOf(id), () => { const score = bestScore(s.record.cwd, paceOf(k)); return !!score && sameStand(score, toldOf(id, k.since, score.name)) })
+          } catch { /* looked at again at the next look */ }
           try {
             const s = scoreWritten(id) || stoodLook ? lab.session(id) : undefined, k = kept.get(id)
             if (s && k) {
-              // What was said of a plateau is kept with the run. Kept in memory alone, each restart of Rogue Scientist said the
-              // same plateau again five minutes later and asked a fresh mind again: three times in one morning
-              // (a live run, 2026-12-09), each a long reply at the highest effort from the person's plan.
-              const told = stoodTold.get(id) ?? (() => { try { return store.get<StoodTold>(`stood:said:${id}`, {}) } catch { return {} } })()
-              stoodTold.set(id, told)
-              const toldWas = JSON.stringify(told)
               // read with the pace of the best: what it gained in the time worked (src/board/pace.ts)
-              const score = bestScore(s.record.cwd, paceWith(k, againMs(PATH_MINUTES), (from, to) => { look(); return away.between(from, to) }))
+              const score = bestScore(s.record.cwd, paceOf(k))
+              const told = toldOf(id, k.since, score?.name)
+              const toldWas = JSON.stringify((() => { try { return store.get<StoodTold>(`stood:said:${id}`, {}) } catch { return {} } })())
+              const at = Date.now()
+              // the one that leads can take it: its goal is this one and its time not up, it waits for neither the person
+              // nor a judge, nor out a usage limit that names its time (hearsOf). Until it can, neither a gain nor the
+              // plateau is looked at: a gain is said once it can, and a plateau is read as it stands then
+              const hears = hearsOf(id, at)
               const seen = gainTold.get(id) ?? {}
               gainTold.set(id, seen)
-              const gain = gainSaid(score, seen)
+              const gain = hears ? gainSaid(score, seen) : undefined
               if (gain) h.wake(id, gain)
               // One look: the sentence about a plateau, a round of minds from outside with it, or nothing (standStep
               // in board/keep.ts). The first round of a plateau is the long one at the highest effort; each further
-              // one is a few lines of everyone, when a path's hour has passed since minds were last heard.
-              const limit = lab.limits.get(s.record.provider), at = Date.now()
+              // one is a few lines of everyone, when a path's hour has passed since minds of this goal were last heard.
               const step = standStep(score, k.since, told, {
-                asked: lastThought(lab, id), every: againMs(PATH_MINUTES), thinks: h.thinks(id), paths: !!keeping.keeper?.paths?.(id),
-                // the one that leads can take it: its goal is this one and its time not up, it waits for neither the person
-                // nor a judge, nor out a usage limit that names its time (hearsNow). Until it can, the plateau is not looked at
-                hears: hearsNow(kept.get(id) === k ? k : undefined, !!(limit && stillReached(limit, at) && namedATime(limit, at)), at),
+                asked: lastThought(lab, id, k.since), every: againMs(PATH_MINUTES), thinks: h.thinks(id), paths: !!keeping.keeper?.paths?.(id), hears,
                 // a sleep that ended this moment is looked for first: this timer may run before the regular look
                 gone: (from, to) => { look(); return away.between(from, to) },
               }, at)
+              // what was said now is marked as this goal's and this measure's
+              toldFor(told, k.since, score?.name)
               if (JSON.stringify(told) !== toldWas) { try { store.set(`stood:said:${id}`, told) } catch { /* said again after a restart, as before */ } }
               if (step) {
                 // with the sentence, what the work since was made of: how long its jobs ran, the minutes its paths

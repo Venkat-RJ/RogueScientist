@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, standingMissing, type Named } from "../src/board/directions"
 import { landedSaid, lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
 import { parseDelegates } from "../src/core/handoff"
-import { foundFor, freshTask } from "../src/collab/second"
-import { addReport, foundText } from "../src/collab/reports"
+import { foundFor, freshTask, lastThought } from "../src/collab/second"
+import { addReport, foundOf, foundText, pathTimeKey, pathsNow, type PathNow } from "../src/collab/reports"
+import { ENDED } from "../src/board/goal"
+import { readScoreFile } from "../src/board/judge"
 import { addIdea } from "../src/collab/ideas"
 import { makeLab } from "./helpers"
 
@@ -135,6 +137,138 @@ describe("what a mind from outside is given of the work", () => {
       // the short question is the short one, and its room for the ideas is what is left
       expect(short.length).toBeLessThan(long.length)
       expect(foundText(foundFor(lab, lead), 1600, "lead")).toMatch(/more are left out here for room: roguescientist paths and roguescientist path NAME all give every report whole\.$/)
+    } finally { kept.delete(id); store.close() }
+  })
+})
+
+describe("what is found is kept as each wrote it, and only of the study asked about", () => {
+  const claim = "Averaging improves accuracy."
+  const path = (name: string, text: string, at = 1_000): PathNow => ({ path: name, sessionId: name, atWork: false, started: 0, last: at, rows: 1, scored: 1, reports: [{ at, text }] })
+  const briefWith = (findings: unknown[], rejected: unknown[], ts = 2_000) => ({ ts, brief: { problem: "p", data: [], approaches: [], next: [], findings, rejected } as never })
+  test("a path that says what the brief refuted leaves the refutation, its evidence and why it was set aside, also when room is short", () => {
+    const found = foundOf({ since: 0, paths: [path("a", claim)], brief: briefWith([{ text: claim, status: "refuted", evidence: "grouped.csv" }], [{ option: claim, why: "Fails on new groups" }]) })
+    expect(found.map(f => f.kind)).toEqual(["report", "finding", "aside"])
+    for (const [room, to] of [[1600, "lead"], [900, "outside"]] as const) {
+      const text = foundText(found, room, to)
+      expect(text).toContain(`Path "a"`)
+      expect(text).toContain("refuted: Averaging improves accuracy. (evidence: grouped.csv)")
+      expect(text).toContain("set aside: Averaging improves accuracy. (why: Fails on new groups)")
+    }
+    // with more of the brief than fits, what was refuted and set aside is kept, and what is left out is counted
+    const plain = Array.from({ length: 12 }, (_, i) => ({ text: `PLAIN_${i} ${"an observation of no consequence ".repeat(4)}`, status: "observed" }))
+    const tight = foundText(foundOf({ since: 0, paths: [path("a", claim)], brief: briefWith([...plain, { text: claim, status: "refuted", evidence: "grouped.csv" }], [{ option: claim, why: "Fails on new groups" }]) }), 900, "outside")
+    expect(tight).toContain("refuted: Averaging improves accuracy. (evidence: grouped.csv)")
+    expect(tight).toContain("(why: Fails on new groups)")
+    expect(tight).toMatch(/\n\d+ more were left out here for room\.$/)
+    // only the same record twice is said once: the same words with another status are two
+    expect(foundOf({ since: 0, paths: [], brief: briefWith([{ text: claim, status: "refuted", evidence: "g" }, { text: claim, status: "refuted", evidence: "g" }, { text: claim, status: "observed", evidence: "g" }], []) })).toHaveLength(2)
+  })
+  test("a heading on a line of its own is no report: what follows it is", () => {
+    const found = foundOf({ since: 0, paths: [path("a", "## Findings\n\nA improves."), path("b", "**Report from path b (seventh round, final)**\n\nB fails."), path("c", "# Findings")] })
+    expect(found.map(f => f.text)).toEqual(["A improves.", "B fails."])
+  })
+  test("a path's rows are its own by who was writing when they came: never those of an earlier path of its name, or of another conversation's", async () => {
+    const { lab, store, dir } = await makeLab()
+    try {
+      const a = lab.createSession({ target: { provider: "sim" }, cwd: dir, space: "laboratory" }).record.id
+      const b = lab.createSession({ target: { provider: "sim" }, cwd: dir, space: "laboratory" }).record.id
+      // the order they began is the order of their conversations
+      const make = async (lead: string) => { await Bun.sleep(3); const c = lab.createSession({ target: { provider: "sim" }, cwd: dir, title: "↳ weights · a sweep", parentId: lead, role: "helper" }).record.id; setShare(store, c, { path: "weights", lead, at: Date.now(), machines: [{ id: "local" }] } as never); return c }
+      const before = await make(a), now = await make(a), theirs = await make(b)
+      writeFileSync(join(dir, "roguescientist-score.jsonl"), [0.99, 0.61, 0.7, 0.5, 0.3].map(score => JSON.stringify({ name: "accuracy", score, goal: "max", path: "weights" })).join("\n") + "\n")
+      const writers = new Map<number, string[]>([[1, [a, before]], [2, [a, now]], [3, [theirs]], [4, [now, theirs]]]) // row 5: nobody knows
+      const read = readScoreFile(dir) ?? undefined
+      const mine = pathsNow(store, a, read, writers).find(p => p.sessionId === now)!
+      expect([mine.rows, mine.best, mine.unsure]).toEqual([1, 0.61, 2])
+      expect(pathsNow(store, b, read, writers).find(p => p.sessionId === theirs)).toMatchObject({ rows: 1, best: 0.7, unsure: 2 })
+      // where any row of its name cannot be placed, nothing is said of its rows; where all can, they are said
+      addReport(store, now, "NEW_REPORT row 2 is 0.61")
+      const said = (w: Map<number, string[]>) => foundText(foundOf({ since: 0, paths: pathsNow(store, a, read, w) }), 1600, "lead")
+      expect(said(writers)).toContain(`Path "weights", at `)
+      expect(said(writers)).not.toMatch(/rows? of its own|0\.99/)
+      writeFileSync(join(dir, "roguescientist-score.jsonl"), [0.99, 0.61].map(score => JSON.stringify({ name: "accuracy", score, goal: "max", path: "weights" })).join("\n") + "\n")
+      const two = readScoreFile(dir) ?? undefined, clear = new Map<number, string[]>([[1, [a, before]], [2, [a, now]]])
+      expect(foundText(foundOf({ since: 0, paths: pathsNow(store, a, two, clear) }), 1600, "lead")).toContain("1 row of its own, the best 0.61: NEW_REPORT")
+    } finally { store.close() }
+  })
+  // one conversation, two studies: the first ended, the second has a path of the same name
+  async function twoStudies() {
+    const { lab, store, dir } = await makeLab()
+    const lead = lab.createSession({ target: { provider: "sim" }, cwd: dir, space: "laboratory" }), id = lead.record.id
+    const brief = (tag: string, ts: number, goal?: string) => ({ id: `brief-${tag}-${ts}`, kind: "assistant", ts, text: "The brief.\n\n```roguescientist\n" + JSON.stringify({
+      type: "brief", problem: `${tag}_PROBLEM`, measure: `${tag}_MEASURE`, budget: `${tag}_LOCAL_ONLY`, data: [`${tag}_GROUPS_STAY_TOGETHER`], approaches: [], next: [], rejected: [],
+      findings: [{ text: `${tag}_FINDING`, status: "observed", evidence: "validation.csv" }], ...(goal ? { goal: { objective: goal } } : {}),
+    }) + "\n```\n" }) as never
+    const path = async (task: string) => { await Bun.sleep(3); const c = lab.createSession({ target: { provider: "sim" }, cwd: dir, title: `↳ weights · ${task}`, parentId: id, role: "helper" }).record.id; setShare(store, c, { path: "weights", lead: id, at: Date.now(), machines: [{ id: "local" }] } as never); return c }
+    const old = await path("OLD_PATH sweep the weights"), t = Date.now()
+    store.set(pathTimeKey(old), { started: t - 60_000 })
+    lead.items.push({ id: "w1", kind: "user", source: "user", text: "OLD_WORDS an earlier study", ts: t - 80_000 } as never, brief("OLD", t - 70_000))
+    addReport(store, old, "OLD_REPORT an earlier finding", t - 50_000)
+    addIdea(store, id, { from: old, path: "weights", text: "OLD_IDEA an earlier plan", at: t - 40_000 })
+    lead.items.push({ id: "end", kind: "notice", level: "info", text: `${ENDED}you ended it. It was asked to go on once in 1m.`, ts: t - 30_000 } as never)
+    await Bun.sleep(5)
+    const since = Date.now()
+    lead.items.push({ id: "w2", kind: "user", source: "user", text: "NEW_WORDS a different study", ts: since + 1 } as never)
+    const now = await path("NEW_PATH try groups")
+    addReport(store, now, "NEW_REPORT row 2 is 0.61", since + 2)
+    writeFileSync(join(dir, "roguescientist-score.jsonl"), [0.99, 0.61].map(score => JSON.stringify({ name: "accuracy", score, goal: "max", path: "weights" })).join("\n") + "\n")
+    return { lab, store, lead, id, since, brief }
+  }
+  const markers = (text: string) => text.match(/\b(?:OLD|NEW)_[A-Z_]+\b/g) ?? []
+  test("a new goal is asked about with its own words, brief, paths and reports, and none of the study before it", async () => {
+    const { lab, store, lead, id, since, brief } = await twoStudies()
+    try {
+      kept.set(id, { since, until: since + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "NEW_GOAL" })
+      const ask = (): [string, string] => [freshTask(lab, lead, "The best score has hardly moved."), freshTask(lab, lead, "The best score has hardly moved.", true)]
+      // before its brief: its goal, the person's words of it, its path and report, and nothing said of rows nobody can place
+      const [long1, short1] = ask()
+      expect(markers(long1)).toEqual(["NEW_GOAL", "NEW_WORDS", "NEW_REPORT", "NEW_PATH"])
+      expect(markers(short1)).toEqual(["NEW_GOAL", "NEW_WORDS", "NEW_REPORT"])
+      const toLead = foundText(foundFor(lab, lead), 1600, "lead")
+      expect(toLead).toContain("NEW_REPORT"); expect(toLead).not.toContain("0.99"); expect(toLead).not.toContain("OLD_")
+      // with its brief: what the work may use and must keep, in both questions
+      lead.items.push(brief("NEW", since + 3))
+      for (const text of ask()) {
+        for (const has of ["NEW_PROBLEM", "NEW_MEASURE", "What the work may use, as the brief says: NEW_LOCAL_ONLY", "What there is to work with, and its rules, as the brief says: NEW_GROUPS_STAY_TOGETHER", "observed: NEW_FINDING", DIRECTION_FORM]) expect(text).toContain(has)
+        expect(markers(text).filter(m => m.startsWith("OLD_"))).toEqual([])
+        expect(text).not.toContain("may be out of date")
+      }
+      // a word of the person after that brief is said to be there, and not given
+      lead.items.push({ id: "w3", kind: "user", source: "user", text: "NEW_LATER_RULE use only the CPU", ts: since + 4 } as never)
+      for (const text of ask()) { expect(text).toContain("The person has written to the agent that leads since that brief"); expect(text).not.toContain("NEW_LATER_RULE") }
+      // what minds said before this goal is not what was said of it, and is no time to count a further round from
+      expect(lastThought(lab, id, since)).toBeUndefined()
+    } finally { kept.delete(id); store.close() }
+  })
+  test("a goal the agent set is said as the agent's, with the brief that set it and the person's words before that brief", async () => {
+    const { lab, store, lead, id, since, brief } = await twoStudies()
+    try {
+      // the agent set it in a brief written just before Rogue Scientist took it up
+      lead.items.push(brief("NEW", since + 3, "NEW_GOAL"))
+      kept.set(id, { since: since + 10, until: since + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "NEW_GOAL", byAgent: true })
+      const long = freshTask(lab, lead, "The best score has hardly moved.")
+      expect(long).toContain("The current goal, as the agent that leads set it in its brief from what the person asked: NEW_GOAL.")
+      expect(long).not.toContain("The goal the person set")
+      expect(long).toContain("What the person first asked for, in their words: NEW_WORDS")
+      expect(long).toContain("Problem: NEW_PROBLEM")
+      expect(markers(long).filter(m => m.startsWith("OLD_"))).toEqual([])
+    } finally { kept.delete(id); store.close() }
+  })
+  test("the paths' names are history, and share its room: the task, what may be used, what was found and the form of the answer stay whole", async () => {
+    const { lab, store, lead, id, since, brief } = await twoStudies()
+    try {
+      kept.set(id, { since, until: since + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "NEW_GOAL" })
+      lead.items.push(brief("NEW", since + 3))
+      const ask = (): [string, string] => [freshTask(lab, lead, "The best score has hardly moved."), freshTask(lab, lead, "The best score has hardly moved.", true)]
+      const [long0, short0] = ask().map(t => t.length) as [number, number]
+      for (let i = 0; i < 150; i++) { const c = lab.createSession({ target: { provider: "sim" }, cwd: lead.record.cwd, title: `↳ feature-importance-${i} · independent screening of a feature subset and validation on new cohorts`, parentId: id, role: "helper" }).record.id; setShare(store, c, { path: `feature-importance-${i}`, lead: id, at: Date.now(), machines: [{ id: "local" }] } as never) }
+      const [long, short] = ask()
+      // at most the room the history has, which the paths' names did not count in before (5,405 and 16,963)
+      expect(short.length - short0).toBeLessThanOrEqual(2500)
+      expect(long.length - long0).toBeLessThanOrEqual(9000)
+      expect(short).toMatch(/The paths that were taken, by name \(151, the \d+ earliest left out here for room\): .*feature-importance-149$/m)
+      expect(long).toMatch(/Every path that was taken, in the order they began, by its name and how its task begins \(151\) \(\d+ earliest are left out here for room\):/)
+      for (const text of [long, short]) for (const has of ["NEW_GOAL", "NEW_PROBLEM", "NEW_LOCAL_ONLY", "NEW_GROUPS_STAY_TOGETHER", "NEW_REPORT", "NEW_FINDING", DIRECTION_FORM]) expect(text).toContain(has)
     } finally { kept.delete(id); store.close() }
   })
 })

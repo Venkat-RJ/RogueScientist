@@ -18,6 +18,7 @@ import { bestScore } from "../src/board/goal"
 import { paceWith } from "../src/board/plateau"
 import { addReport } from "../src/collab/reports"
 import { setShare } from "../src/compute/share"
+import { standing } from "../src/collab/directions"
 
 // boot reads its home from the environment: each test gets a throwaway one, with the scripted agent only and no look
 // at other applications' history, so nothing here can reach a real agent or a real home
@@ -557,6 +558,62 @@ describe("what was found, said at a plateau", () => {
       await core.shutdown(); core.store.close()
     }
   }, 40_000)
+})
+
+describe("what is said of the score waits until the one that leads can take it, and is its goal's own", () => {
+  const names = ["ROGUESCIENTIST_IDLE_LOOK_MS", "ROGUESCIENTIST_SURVEY"] as const
+  async function lab() {
+    const was = names.map(n => process.env[n])
+    Object.assign(process.env, { ROGUESCIENTIST_IDLE_LOOK_MS: "50", ROGUESCIENTIST_SURVEY: "off" })
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    await core.lab.refreshProviders()
+    const lead = core.lab.createSession({ target: { provider: "sim" }, cwd, space: "laboratory" }), id = lead.record.id
+    const toLead = () => lead.items.flatMap(i => (i.kind === "user" && i.source === "collab" ? [i.text] : []))
+    const done = async () => { kept.delete(id); names.forEach((n, i) => { if (was[i] === undefined) delete process.env[n]; else process.env[n] = was[i] }); await core.shutdown(); core.store.close() }
+    return { core, cwd, lead, id, toLead, done, file: join(cwd, "roguescientist-score.jsonl") }
+  }
+  test("a real gain a path writes while a judge runs is said once the judge has answered, and not before", async () => {
+    const { core, cwd, id, toLead, done, file } = await lab()
+    try {
+      const since = Date.now()
+      writeFileSync(file, JSON.stringify({ score: 1000, goal: "min", time: since }) + "\n")
+      const path = core.lab.createSession({ target: { provider: "sim" }, cwd, title: "↳ weights · weight sweep", parentId: id, role: "helper" }).record.id
+      setShare(core.store, path, { path: "weights", lead: id, at: since, machines: [{ id: "local" }] } as never)
+      const k = { since, until: 8_640_000_000_000_000, asked: 0, still: 0 } as { judging?: number }
+      kept.set(id, k as never)
+      // the first looks note where the score stands; then a judge runs on a row and the agent is not asked to go on
+      await Bun.sleep(700)
+      k.judging = 1
+      appendFileSync(file, JSON.stringify({ score: 300, path: "weights", time: Date.now() }) + "\n")
+      await Bun.sleep(800)
+      expect(toLead()).toEqual([])
+      delete k.judging
+      await until(() => toLead().length > 0, 3000)
+      expect(toLead()[0]).toStartWith('A real gain: path "weights" wrote a score of 300')
+      await Bun.sleep(600)
+      expect(toLead()).toHaveLength(1)
+    } finally { await done() }
+  }, 20_000)
+  test("a new goal whose best is by chance the number of the last one's has its own plateau: not standing at its start, and said when it is due", async () => {
+    const { core, cwd, id, toLead, done, file } = await lab()
+    try {
+      const h = 3_600_000, now = Date.now()
+      // a goal of three hours whose best, 0.71, came after one: the plateau is due at the first look
+      const study = (name: string) => writeFileSync(file, [[0.71, now - 2 * h], [0.7, now - h]].map(([score, time]) => JSON.stringify({ score, name, goal: "max", time })).join("\n") + "\n")
+      const goal = (since: number) => kept.set(id, { since, until: 8_640_000_000_000_000, asked: 0, still: 0 } as never)
+      study("accuracy"); goal(now - 3 * h)
+      await until(() => toLead().length === 1, 4000)
+      expect(toLead()[0]).toStartWith("The best score, 0.71, has stood for 2h")
+      expect(standing(core.store, id, cwd)).toBeDefined()
+      // that goal ends; another begins, measured another way, and its best is 0.71 as well
+      kept.delete(id)
+      study("precision"); goal(now - 3 * h + 1000)
+      expect(standing(core.store, id, cwd)).toBeUndefined()
+      await until(() => toLead().length === 2, 4000)
+      expect(toLead()[1]).toStartWith("The best score, 0.71, has stood for 2h")
+      expect(core.store.get<{ goal?: number; name?: string }>(`stood:said:${id}`, {})).toMatchObject({ goal: now - 3 * h + 1000, name: "precision" })
+    } finally { await done() }
+  }, 20_000)
 })
 
 describe("the pace of the best, looked at while a goal is kept", () => {

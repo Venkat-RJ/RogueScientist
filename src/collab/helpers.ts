@@ -112,8 +112,13 @@ export class Helpers {
    * said of these minds then says so. Until 2026-12-15 what was said of them was that each "has seen nothing of this
    * work", beside a question that gave it the paths' ideas: a review of the research loop.
    *
-   * Answers that come after the goal they were asked for has ended, or after the person set another, are kept in each
-   * mind's own conversation and begin no turn, as after a stop: a late answer is no new instruction.
+   * Answers that come after the goal they were asked for has ended, after the person set another, or after its time was
+   * up, are kept in each mind's own conversation and begin no turn, as after a stop: a late answer is no new
+   * instruction. Answers that come while the one that leads cannot take them (it waits for the person or a judge, or
+   * out a usage limit: `hears`) are held, quietly, and the round counts as thinking still, so that no other is asked:
+   * the look that comes once it can says them, where the best still stands as it did, and else keeps them (settle). So
+   * is the fact alone where every mind failed. Until 2026-12-15 an answer that came while it waited for the person, or
+   * after its time, began a turn (a review of the plateau handoff).
    */
   askFresh(leadId: string, asks: Array<{ ask: HelperAsk; who: string; before?: boolean }>, fact: string, limitMs: number): string | undefined {
     const lead = this.lab.session(leadId)
@@ -121,10 +126,11 @@ export class Helpers {
     const can = asks.map(a => ({ ...a, provider: this.findAny(a.ask.agent) })).filter((a): a is { ask: HelperAsk; who: string; before?: boolean; provider: Provider } => !!a.provider)
     if (!can.length) return asks.length ? `${asks.map(a => a.ask.agent).join(", ")} ${asks.length === 1 ? "is" : "are"} not available` : "no agent can be asked"
     if (this.thinking.has(leadId)) return "a fresh mind is thinking already"
+    if (this.heldAnswers.has(leadId)) return "what minds from outside said waits until the agent can take it"
     this.thinking.add(leadId)
     const stopsThen = this.stopsOf(leadId), minds = new Set<string>()
     // the goal they are asked for: an answer is said to the one that leads only while it is still this goal
-    const goalOf = () => { const k = kept.get(leadId); return k ? `${k.since}\0${k.objective ?? ""}` : "" }, goalThen = goalOf()
+    const goalThen = this.goalOf(leadId)
     this.thinkers.set(leadId, minds)
     const minutes = Math.max(1, Math.round(limitMs / 60_000))
     const told = can.some(a => a.before) ? ` ${can.length === 1 ? "It" : "Each"} was told how the answers of minds asked before began, a line each.` : ""
@@ -154,28 +160,72 @@ export class Helpers {
     const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
     // two models of one service are told apart by the model
     const names = can.map(a => can.length === 1 ? "fresh-mind" : `fresh-mind-${slug(agentMark(a.provider.name).short)}${a.ask.model && can.filter(b => b.provider.id === a.provider.id).length > 1 ? `-${slug(a.ask.model.split("/").at(-1)!)}` : ""}`)
+    // what came is said when the one that leads can take it, and while it is still the goal it was asked for (deliver)
+    const say = (text: () => string) => this.deliver(leadId, { text, goal: goalThen, stops: stopsThen })
     void Promise.all(can.map((a, i) => one(a, names[i]!))).then(got => {
-      // the person stopped everything meanwhile: what came is in each mind's own conversation, and begins no turn
-      if (this.stopsOf(leadId) !== stopsThen) { this.log(leadId, "fresh.kept", "roguescientist", "The views from outside ended after you stopped what the agent had asked for: said to nobody"); return }
-      // the goal they were asked for ended, or another was set, meanwhile: kept the same way
-      if (goalOf() !== goalThen) { this.log(leadId, "fresh.kept", "roguescientist", `The views from outside ended after the goal they were asked for ${kept.has(leadId) ? "was replaced by another" : "had ended"}: said to nobody`); return }
-      // with the answers: that what they named is kept as rows, and how the rows stand
-      const withRows = (text: string) => { let rows = ""; try { rows = directionsSaid(this.lab.store, leadId) } catch { /* said without it */ } return this.wake(leadId, rows ? `${text}\n\n${rows}` : text) }
+      // with the answers: that what they named is kept as rows, and how the rows stand when they are said
+      const withRows = (text: string) => say(() => { let rows = ""; try { rows = directionsSaid(this.lab.store, leadId) } catch { /* said without it */ } return rows ? `${text}\n\n${rows}` : text })
       if (got.length === 1) {
         const g = got[0]!
         if (g.answer) withRows(`${fact}\n\nRogue Scientist asked ${g.who} what could explain the results. It was given selected notes of this work and ran nothing: it only thought.${told} What it says, as it wrote it and not checked by anyone:\n\n${g.answer}`)
-        else this.wake(leadId, `${fact}\n\nRogue Scientist asked ${g.who} for a view from outside this work, and ${g.none}.`)
+        else say(() => `${fact}\n\nRogue Scientist asked ${g.who} for a view from outside this work, and ${g.none}.`)
         return
       }
       const came = got.filter(g => g.answer), not = got.filter(g => !g.answer)
       const missing = not.map(g => `From ${g.who} ${g.none}.`).join(" ")
-      if (!came.length) return this.wake(leadId, `${fact}\n\nRogue Scientist asked ${all} for a view from outside this work. ${missing}`)
+      if (!came.length) return say(() => `${fact}\n\nRogue Scientist asked ${all} for a view from outside this work. ${missing}`)
       withRows(`${fact}\n\nRogue Scientist asked ${all} what could explain the results. Each was given selected notes of this work and not what ${got.length > 2 ? "the others say" : "the other says"}, and ran nothing: they only thought.${told} What ${came.length === 1 ? "one says" : "they say"}, as written and not checked by anyone:\n\n${came.map(g => `From ${g.who}:\n\n${g.answer}`).join("\n\n")}${missing ? `\n\n${missing}` : ""}`)
-    }).catch(() => { if (fact && this.stopsOf(leadId) === stopsThen && goalOf() === goalThen) this.wake(leadId, fact) }).finally(() => { this.thinking.delete(leadId); if (this.thinkers.get(leadId) === minds) this.thinkers.delete(leadId) })
+    }).catch(() => { if (fact) say(() => fact) }).finally(() => { this.thinking.delete(leadId); if (this.thinkers.get(leadId) === minds) this.thinkers.delete(leadId) })
     return undefined
   }
-  /** Whether minds from outside think for this conversation now. */
-  thinks(leadId: string): boolean { return this.thinking.has(leadId) }
+  /** The goal a conversation is kept at now, by when it began and what it is: answers are said only while it is the one they were asked for. */
+  private goalOf(leadId: string): string { const k = kept.get(leadId); return k ? `${k.since}\0${k.objective ?? ""}` : "" }
+  /** Whether the one that leads can take what is said of its score now (hearsNow in board/stood.ts, set by boot.ts). Taken as yes where nothing asks. */
+  hears?: (leadId: string) => boolean
+  /** Answers of minds from outside that came while the one that leads could not take them, kept until it can (settle). */
+  private heldAnswers = new Map<string, { text: () => string; goal: string; stops: number }>()
+  /**
+   * Why what was asked for a goal is no longer anyone's to hear: the person stopped what the agent asked for, the goal
+   * ended, another was set, or its time is up. Nothing where it still is.
+   */
+  private goneWhy(leadId: string, x: { goal: string; stops: number }): string | undefined {
+    if (this.stopsOf(leadId) !== x.stops) return "after you stopped what the agent had asked for"
+    if (this.goalOf(leadId) !== x.goal) return `after the goal they were asked for ${kept.has(leadId) ? "was replaced by another" : "had ended"}`
+    const k = kept.get(leadId)
+    if (k && Date.now() >= k.until) return "after the time of the goal they were asked for was up"
+    return undefined
+  }
+  /** Say what came of minds from outside: now where the one that leads can take it, held where it cannot yet, and to nobody where its goal is gone. */
+  private deliver(leadId: string, x: { text: () => string; goal: string; stops: number }) {
+    const gone = this.goneWhy(leadId, x)
+    if (gone) { this.log(leadId, "fresh.kept", "roguescientist", `The views from outside ended ${gone}: said to nobody`); return }
+    if (this.hears && !this.hears(leadId)) {
+      this.heldAnswers.set(leadId, x)
+      this.log(leadId, "fresh.held", "roguescientist", "The views from outside came while the agent could not take them (it waits for you or a judge, or out a usage limit): held until it can")
+      return
+    }
+    this.wake(leadId, x.text())
+  }
+  /** Whether answers of minds from outside are held for this conversation (settle). */
+  holds(leadId: string): boolean { return this.heldAnswers.has(leadId) }
+  /**
+   * Held answers, looked at again (boot.ts, at each look): kept for nobody where their goal is gone, held on while the
+   * one that leads still cannot take them (`can`), and once it can, said once where the best still stands as it did
+   * when they were asked (`stands`), and else kept in the minds' own conversations: a real gain ended that standstill.
+   */
+  settle(leadId: string, can: boolean, stands: () => boolean) {
+    const x = this.heldAnswers.get(leadId)
+    if (!x) return
+    const gone = this.goneWhy(leadId, x)
+    if (gone) { this.heldAnswers.delete(leadId); this.log(leadId, "fresh.kept", "roguescientist", `The views from outside that were held ended ${gone}: said to nobody`); return }
+    if (!can) return
+    this.heldAnswers.delete(leadId)
+    if (!stands()) { this.log(leadId, "fresh.kept", "roguescientist", "The views from outside that were held were not said: a real gain ended the standstill they were asked about before the agent could take them"); return }
+    this.log(leadId, "fresh.said", "roguescientist", "The views from outside that were held are said now that the agent can take them")
+    this.wake(leadId, x.text())
+  }
+  /** Whether minds from outside think for this conversation now, or what they said waits to be said (holds): no other round is asked meanwhile. */
+  thinks(leadId: string): boolean { return this.thinking.has(leadId) || this.heldAnswers.has(leadId) }
   /** The survey of prior work that is at work for a conversation now, and by when Rogue Scientist ends it (askSurvey). */
   private surveying = new Map<string, { sessionId: string; ends: number }>()
   /**

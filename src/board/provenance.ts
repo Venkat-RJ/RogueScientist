@@ -504,4 +504,16 @@ export function seenTimes(cwd: string): Map<number, number> {
   l.view.forEach((v, i) => { const e = l.entries.get(keyOf(v.o, v.h)); if (e && e.at > 0) out.set(i + 1, e.at) })
   return out
 }
+/**
+ * The conversations that were working in the directory when each row of the file as it is now was first seen, by
+ * the row's number: who may have written it. A row the ledger does not know, or that was there when Rogue
+ * Scientist first looked, is left out, since nobody can say who wrote it.
+ */
+export function rowWriters(cwd: string): Map<number, string[]> {
+  const out = new Map<number, string[]>()
+  let l: Ledger
+  try { l = ledgerAt(join(resultsDir(cwd), LEDGER_FILE)) } catch { return out }
+  l.view.forEach((v, i) => { const e = l.entries.get(keyOf(v.o, v.h)); if (e?.by.length) out.set(i + 1, e.by.map(([id]) => id)) })
+  return out
+}
 

@@ -708,19 +708,47 @@ by GPT via Codex.
   A question this leaves, not decided: the time a gain "took" is counted
   from when the goal began, so the later a gain comes, the longer the
   wait before a standstill is said (a gain in the fifth hour: five hours).
-- What was found, said at a plateau (2026-12-15). The lead now reads, with
-  the sentence of a plateau, how the latest report of each path of the goal
-  begins and the findings and set-aside reasons of its brief, and the minds
-  from outside are given the same before the ideas. A plateau is no longer
-  said, or kept as said, while the lead waits for the person, a judge or a
-  usage limit, or minds still think for it. Tested, and not seen in a run:
-  the one real run (a small curve fit with a Claude lead) reached the floor
-  of its measure in minutes, and the lead said "Finished:" before any
-  plateau was due. Open: whether the findings change which experiments a
-  lead chooses is unmeasured; that needs runs of matched tasks with and
-  without them. Seen and not changed: a real gain of a path still begins a
-  turn of a lead that waits for the person, and so does a late answer of a
-  mind to a lead that waits for the person.
+- What was found, said at a plateau (2026-12-15, repaired 2026-12-16). With
+  the sentence of a plateau the lead reads how the latest report of each path
+  of its study begins and the findings and set-aside reasons of its brief.
+  The minds from outside are given the same, the goal said as the person's or
+  as the lead's, and what the brief says the work may use and must keep. The
+  history (earlier answers, the paths' names, what they would try) shares one
+  room. All of it is of the study asked about, and a path's rows are its own
+  by who was writing when they came. A refutation and a reason for setting
+  an option aside stay beside a path that says the opposite. A plateau, a
+  real gain and the answers of minds wait while the lead waits for the
+  person, a judge (also one that runs by itself) or a usage limit. Answers
+  that come then are held and said once it can, where the best still stands.
+  Seen in a run (Kaggle's Titanic data, December 15, on the code before the
+  repair, see [testing](testing.md)): the lead took the message, checked
+  where the held-out errors lie, answered 26 directions and started a path of
+  another kind. One run, compared with nothing.
+  Said too broadly before the repair, and corrected: that a plateau waits
+  while a judge runs (only a judge that gave no verdict was checked, and
+  answers that came during a wait for the person began a turn), and that only
+  the goal's own work was given (the brief, the ideas, the paths' names and
+  the person's first words were read from the whole conversation, and a path
+  was given the rows of an earlier path of its name).
+  Open:
+  - Held answers are kept in memory: where Rogue Scientist is closed while
+    they wait, they are not said after the restart, and the plateau stays
+    kept as said.
+  - `roguescientist paths` and `roguescientist path NAME` still count a
+    path's rows by its name alone.
+  - A row a path marks as a result from outside counts toward the best and
+    not toward that path's own best. In the Titanic run the sentence named
+    the best, 0.8994, and the same message gave its path's best as 0.8547.
+  - The lead's room of about 1,600 characters held two reports and three of
+    the brief's thirteen entries in that run; the rest were counted. What was
+    refuted or set aside now comes first.
+  - Path tasks that begin with the same lines give the paths names that say
+    nothing in the list ("haiku-b · … Score file: append one JSON line…").
+  - A real gain made while the lead could not take it, before the first look
+    of its goal noted where the score stood, is not said.
+  - Whether the findings change which experiments a lead chooses is
+    unmeasured: that needs matched runs with and without them, with the
+    scoring repairs of the earlier review in both.
 - Directions, the line against itself and the spread (2026-12-10). Seen
   once with real models (see the live checks in [testing](testing.md)):
   minds ended their answers with the lines asked for, and the one that led

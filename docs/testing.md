@@ -601,7 +601,9 @@ Terminal, iTerm2, Ghostty, WezTerm or kitty during this work.
 A change from a review of the research loop: the lead hears at a plateau what
 its brief and its paths found, minds from outside get the same before the
 ideas, and a plateau waits until the lead can take it (decision 78 in the
-maintainers' record).
+maintainers' record). A review of this change found three things said here
+too broadly, corrected below in brackets and repaired
+[on December 16](#what-was-found-at-a-plateau-repaired-december-16).
 
 The review's probe (`check-context.ts`, run from the checkout root with
 synthetic data and the simulated agent) gave its saved output exactly before
@@ -622,17 +624,21 @@ New tests, each shown to fail on the code before the change (in a copy at
 
 - `tests/keep.test.ts`: who can take a plateau (a goal kept, its time not
   up, waiting for neither the person nor a judge, no usage limit that names
-  its time); a plateau looked at while the lead cannot take it, or while
+  its time) [the judge was only one that gave no verdict: one that runs by
+  itself was not checked]; a plateau looked at while the lead cannot take it, or while
   minds think, keeps nothing; once it can, it is said once, with the long
   round only where paths are at work; a restored record says it no more.
 - `tests/directions.test.ts`: both questions hold the goal, problem, measure,
   each finding with whose it is, evidence and reason, before the ideas; an
   idea is said only as an idea; nothing of an earlier goal, another lead in
-  the folder or an earlier path of the same name; within 3,000 and 900
-  characters, with what is left out counted.
+  the folder or an earlier path of the same name [of the reports only: the
+  brief, the ideas, the paths' names and the person's first words were read
+  from the whole conversation, and a path's rows by its name]; within 3,000
+  and 900 characters, with what is left out counted.
 - `tests/agent-helpers.test.ts`: an answer of a mind that comes after its
   goal ended, or after the person set another, begins no turn and is logged
-  as kept.
+  as kept [one that came while the lead waited for the person, or after the
+  goal's time, still began a turn].
 - `tests/boot.test.ts`: the whole look, every 50 ms: a report alone begins no
   turn; a slow best while the goal waits for the person says nothing and
   keeps nothing; when the person answers, one message, with what was found
@@ -660,6 +666,86 @@ held-out answers, "work on it for 30 minutes". It did not reach a plateau.
 
 What a lead does with the findings, and whether they change its next
 experiments, was not seen.
+
+### What was found at a plateau, repaired, December 16
+
+A second review (`2026-12-15-6ed4578`) ran eight probes on that change. Four
+showed faults in it, each repaired here. The scoring and lifecycle faults the
+same review found again are older and separate, and were not touched.
+
+| Probe | Before | After |
+|---|---|---|
+| A path says what the brief refuted | only the path's claim kept | the claim, the refutation with its evidence, and why it was set aside |
+| Two reports under "## Findings" | the heading, twice | what each says under it |
+| A new goal in the same conversation, a path of the same name | "2 rows of its own, the best 0.99" for a path that wrote 0.61; the old brief, idea, path, and the person's words of the old study in the questions | its own report, nothing said of rows nobody can place; nothing of the old study |
+| What the brief says the work may use and must keep | in neither question | in both |
+| A goal the agent set | "The goal the person set" | "The current goal, as the agent that leads set it in its brief" |
+| 150 more paths | short question 1,913 to 5,405 characters, long 2,221 to 16,963 | short 1,940 to 4,162, long 2,240 to 10,838: inside the room history has |
+| The answer of a mind while the lead waits for the person | a message and a turn | held, no turn |
+| The answer after the goal's time is up | a message and a turn | none |
+| A plateau while a judge runs by itself | said and kept as said | not looked at |
+| A new goal, another measure, the same best of 0.71 | standing at once, never said | not standing, said once when due |
+
+The review's first probe (`check-context.ts`) gives its saved output
+exactly. The delivery probe waits for `thinks()` to end, which held answers
+now keep true; it was run from a copy that waits for the minds'
+conversations to end instead.
+
+New tests, each shown to fail on `6ed4578` in a copy with the new tests and,
+where a test calls a name that did not exist, a stub that does what the code
+did then (one plateau record for every goal, nothing held):
+
+- `tests/directions.test.ts`: the refutation, its evidence and reason kept
+  beside a path that says the opposite, also when room is short; the same
+  words with another status kept apart; a heading is no report; a path's
+  rows by who was writing, with an earlier path of its name and another
+  lead's in the same folder; a new goal asked about with its own words,
+  brief, path and report and none of the earlier study, what may be used in
+  both questions, the stale warning after a later word; a goal the agent set
+  said as the agent's with the brief that set it; 150 paths inside the room.
+- `tests/keep.test.ts`: a judge that runs by itself stops a plateau; what
+  was said of a plateau is its goal's and measure's, kept after a restart or
+  a rewording, begun anew for a new goal or measure with the same best.
+- `tests/agent-helpers.test.ts`: answers held while the lead cannot take
+  them, no other round meanwhile, said once when it can; kept for nobody
+  where a gain ended the standstill, the goal's time is up, or the mind
+  failed and the time was up when that came back.
+- `tests/boot.test.ts`: the whole look: a real gain of a path while a judge
+  runs is said once the judge has answered, and not before; a new goal with
+  the same best is not standing at its start and has its plateau said.
+
+The eleven files the review ran: 259 pass, in 108 seconds.
+
+**One real run, on the code before this repair.** Kaggle's Titanic data in a
+fresh folder with the 179 held-out passengers of the earlier run and its
+judge, a fresh home, Claude Opus leading at high reasoning, Codex turned off
+in Settings (`research_roles: {"codex-cli": "off"}`), the default times. The
+sentence named the measure and no number.
+
+- It reached a plateau 21 minutes in: 0.8994 had stood for 10 minutes and
+  100 attempts. Nine minds from outside were asked (Grok, Gemini, OpenRouter,
+  NVIDIA, Z.ai, Groq, two on Hugging Face); none on Codex, and no Codex
+  conversation was started.
+- The long question held the person's first words, the brief's problem and
+  measure, the latest report of four paths and the brief's findings and
+  set-aside reasons. One path's report was only its bold heading
+  ("**Report from path sonnet-a (seventh round, final)**"), the fault this
+  repair takes away.
+- The lead's message, within its 1,600 characters, held two reports and
+  three of the brief's entries; ten were counted as left out, the set-aside
+  reasons among them.
+- What the lead did with it: it wrote a script that sorts the held-out
+  passengers by how they link to labelled ones, found 13 of its 18 errors
+  among passengers linked only by nearby ticket numbers, answered all 26
+  directions, and started a path of another kind, joint prediction over the
+  whole passenger graph, which one mind had named. It said it would choose
+  the final model by cross-validation, not by the held-out score.
+- Stopped there with its own quit key, 26 minutes in, once that was seen; no
+  job was left running.
+
+Not measured: whether the findings make the lead choose better than it
+would without them. That needs matched runs of the same tasks with and
+without them.
 
 ### A score to stop at and a judge, on Titanic, December 15
 
