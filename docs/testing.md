@@ -103,12 +103,18 @@ bun test tests/e2e.test.ts tests/workspace-e2e.test.ts tests/two-windows-e2e.tes
 bun tools/test-times.ts          # the full suite, then how long each file and the longest tests took
 ```
 
-On December 8, 2026, the full run passed all 1,124 tests across 58 files in
-about seven and a half minutes, with nothing else at work on the computer.
-Earlier that day it passed 1,100 tests across 55 files in about ten minutes
-beside a live research run. Before the external-agent adapters were retired, the December 6
-full run passed 1,257 tests across 46 files. The account-connected runs
-below were separate live checks.
+On December 16, 2026, the full run held 1,560 tests across 93 files and
+took 9 minutes 21 seconds, with a window of an ended research run open on
+the same computer. 1,559 passed. The one that failed expected the hour
+after "You" in a conversation, which the change under test had taken off
+the screen; its expectation was changed and its file passed alone, 40
+tests. The whole was not run again after that. On December 8 the full run
+passed all 1,124 tests across 58 files in about seven and a half minutes,
+with nothing else at work on the computer. Before the external-agent
+adapters were retired, the December 6 full run passed 1,257 tests across
+46 files. The account-connected runs below were separate live checks.
+[How long the tests take](#how-long-the-tests-take) has the time of each
+file.
 
 The end-to-end tests and the captures start the program from `src/`, once for
 each test. Do not edit `src/` while they run: a test would start whatever is
@@ -256,6 +262,10 @@ ROGUESCIENTIST_SIM=1 ROGUESCIENTIST_HOME=/tmp/roguescientist-try ROGUESCIENTIST_
 | `tests/boot.test.ts` | Changing a setting in the running program, and which panes a collaboration run uses when it is run again; the minds asked before the first research path, a request for paths waiting for them, and that they are asked once |
 | `tests/config.test.ts` | Config validation, defaults, bad input, key chords, the example files, and rewriting the file without losing a hand-written one |
 | `tests/file-tools.test.ts` | The file tools Rogue Scientist gives to plain models stay inside the working directory, symbolic links included |
+| `tests/sandbox.test.ts` | The fence round agents' commands (`src/core/sandbox.ts`): what is fenced (writing only, in the project, Rogue Scientist's home, the temporary folders and the caches, with reading and the network as they are), a command inside a fence not fenced a second time, and the line said of a refused write, only where the fence refused it |
+| `tests/layers.test.ts` | The order of the folders of `src`: the base imports nothing above it, only the screen imports `ui/`, and no two folders import each other |
+| `tests/doc-paths.test.ts` | Every file that `AGENTS.md` and `docs/architecture.md` name exists |
+| `tests/words.test.ts` | No em dash in the code, the documents or the public page |
 | `tests/fuzz.test.ts` | Seeded property tests for the workspace, the layout functions, the reducer, config validation, the store and small helpers |
 
 `tests/fuzz.test.ts` takes `FUZZ_RUNS` (default 60, the base number of runs)
@@ -271,6 +281,9 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/zai.test.ts` | Z.ai: the GLM models that answer in text, a pasted key checked at the address of its kind and kept with it, and a conversation sent to that address |
 | `tests/groq.test.ts` | Groq: the listed models that answer in text, the one with the most room as the default, a pasted key checked with no generation, and a conversation with the key |
 | `tests/nvidia.test.ts` | NVIDIA's catalog cut to the models an agent can be, a pasted key checked and kept only when accepted, and a conversation with the key sent only with a request |
+| `tests/huggingface.test.ts` | Hugging Face as a model service: the listed models that a provider serves now and that answer in text, each with its price, a pasted token checked and kept only when accepted, the sign-in of Hugging Face's own command where no token is given, and a request sent with no tools |
+| `tests/openrouter.test.ts` | OpenRouter: the sign-in through the browser with its verifier and the key it brings back, the free models, the default, and a paid model refused |
+| `tests/grok-model.test.ts` | Grok through xAI's own command: its sign-in and models as `grok models` says them, its plan as `grok usage` says it, what a reply was sent, and that Grok is not taken for Groq |
 | `tests/permission-prompt.test.ts` | What a person can read before answering a request, what "always allow" covers, and taking it back |
 | `tests/agent-helpers.test.ts` | An agent asking Rogue Scientist to bring in other agents: approval, limits, results going back, stopping; research paths that go on after each report, the order of work held before paths start, and what the lead is told when a path ends |
 | `tests/awake.test.ts` | The computer's sleep: a look at the clock that comes late is a stretch slept, a timer that runs out after its time awake, keeping the computer awake while there is work and letting go after it, the sentence that says a sleep, and the time nothing worked in a home kept as stretches with none counted twice |
@@ -278,6 +291,8 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/pace.test.ts` | The pace of the best score: the slow stretch and when it says something, a task whose gains are rare, time worked, the program's own time of a row against the time a row says, the big steps, the sentence, and what follows where a standstill is said: once, as one standstill, with only a big step announced inside it |
 | `tests/steer.test.ts` | A message given to a turn that is running: `/steer` from the person stops what was not yet run, a message from Rogue Scientist is read before the next step and stops nothing |
 | `tests/ideas.test.ts` | What is close to an idea a path says, by shared words |
+| `tests/claims.test.ts` | What a reply claims (`src/board/claims.ts`): a number that follows "best" or "score", which numbers are no claim, and each claim held against the score file: backed by a row, better than every attempt, held by no row, or the score of a row taken back |
+| `tests/feedback-blocks.test.ts` | A block an agent handed over that was not drawn: each one found with what it was meant to be and why, and what the agent is told of the limits |
 | `tests/paths-tree.test.ts` | The Sub agents tree: a path in two lines, its ideas and experiments when opened, the best starred |
 | `tests/breadth.test.ts` | The row under the heading of the Attempts card: how many attempts gave a score the record did not hold (a result from outside is known and is no attempt), the three counts in full on one row, on two rows in a pane of 60 columns, in short words where that is too wide, the spread alone in a narrow pane, and what it says for one agent with no paths |
 | `tests/lines.test.ts` | The lines of work: the words of a task, which tasks are near, the groups and where they are cut, a map that is the same each time, which paths improved the best, a line named by its latest path, the sentences of a row, and the Analytics page: its rows inside every width, the facts in fewer words in a narrow place, the dots, a click on the map |
@@ -305,6 +320,10 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/others.test.ts` | What the Sub agents pane shows of what is not at work: the last round of ended sub agents by the overlap of their time at work, and the faint shape of the tree at the width of the pane |
 | `tests/chat.test.ts` | The conversation's design as plain functions: the headline of a reply and what is left alone, how far a new best moved and the small chart, the bar and the words of a research path, the hour of an entry, the views from outside read from the conversations Rogue Scientist started, the survey's counts between its start and its end, and the place found in a row's words |
 | `tests/acts.test.ts` | What a command did to the run, in words: a job with its machine, minutes and name, a loop that starts one for each value, a job that nothing printed names, shares, stops, directions, a file made ready, looks named once with how often, a command that also ran a program of its own, a title that was cut, and the line of what a turn changed |
+| `tests/attempts.test.ts` | The score file read as attempts: a new best, a tie, a worse one, one that failed, one taken back, a best within the noise, the decimals that tell two scores apart, the turn an attempt belongs to, and the repeats of one attempt as one row |
+| `tests/turn-card.test.ts` | What a turn did, as the card under its last answer says it: an exit that answers a question is no failure, the subagents by name with their commands, the files its edits changed and its commands wrote (found by listing the directory before and after), and a command left running in the background, said in the conversation and the Inbox when it does not finish |
+| `tests/agents-pane.test.tsx` | The Agents pane: every conversation, helper, subagent and job as one tree, what is counted in the tab bar, the totals of a lead beside its helpers', the pane at 80x24 and at 200x60, and where Enter on a row leads |
+| `tests/outside.test.ts` | What Rogue Scientist says outside its screen: the title of the window, the status of the program, what calls a person back, and several notifications close together said as one |
 | `tests/request.test.ts` | A request to send a file out, as a card: the score here, what was checked and when it was made ready for one that waits, when it was sent and what the provider made of it, a publication and one that was not confirmed, a narrow card, which requests are shown and in what order, and what the top bar says |
 | `tests/ideas-pane.test.ts` | The rows of the Ideas pane: only what waits, the latest first, who had it, an opened idea whole, no length that ends the list |
 | `tests/workspace.test.ts` | Tabs, splits, stacks, floating panes, resize, close, a split that does not fit, saving and restoring a layout, damaged saved layouts |
@@ -350,6 +369,8 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/colab-compute.test.ts`, `tests/hf-job_test.py` | The Colab and Hugging Face routes against local doubles |
 | `tests/compute-pane.test.tsx`, `tests/compute-sign-in.test.tsx` | The Compute pane and signing in to a service |
 | `tests/score-goal.test.ts` | A competition request that stays open until a checked candidate exists |
+| `tests/kaggle-watch.test.ts` | The lines the watcher of a Kaggle job writes about Kaggle's queue: queued, started and until when, and no other line taken for progress |
+| `tests/classification-board.test.ts` | A classification result: the cases of a prediction file joined to the true ones by their ids, the counts, and which cases a model corrected and which it lost against the one before it; nothing where the file does not give the score and the count it was said to have, or holds an id twice |
 
 ### Benchmark tooling
 
