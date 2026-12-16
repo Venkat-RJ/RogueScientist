@@ -1982,7 +1982,7 @@ describe("stopping everything at once", () => {
 
 describe("when a message was sent", () => {
   const { ago, clock } = require("../src/ui/primitives") as typeof import("../src/ui/primitives")
-  const { ItemView, TIME_FROM_WIDTH } = require("../src/ui/transcript") as typeof import("../src/ui/transcript")
+  const { ItemView } = require("../src/ui/transcript") as typeof import("../src/ui/transcript")
   const { findInItem } = require("../src/ui/find-text") as typeof import("../src/ui/find-text")
   const today = (h: number, m: number) => { const d = new Date(); d.setHours(h, m, 0, 0); return d.getTime() }
   const said = (ts: number, text = "add a retry to the cache client", more: Record<string, unknown> = {}) => ({ kind: "user" as const, id: "u1", ts, text, source: "user" as const, ...more })
@@ -2004,13 +2004,13 @@ describe("when a message was sent", () => {
     expect(ago(0, now)).toBe(""); expect(ago(NaN, now)).toBe(""); expect(ago(undefined as any, now)).toBe("")
   })
 
-  // The person's message is the one row with a background. It is headed "You", as a reply is headed by its agent,
-  // with the hour it was sent at the right where the pane has room for it.
-  test("on screen a message is headed You with its hour, in a wide pane, and with no hour in a narrow one", async () => {
-    const wide = await shown(said(today(14, 32)), 70)
-    expect(wide.length).toBe(2); expect(wide[0]).toMatch(/^  ▌ You\s+14:32$/); expect(wide[1]).toBe("    add a retry to the cache client")
-    const narrow = await shown(said(today(14, 32)), TIME_FROM_WIDTH - 1)
-    expect(narrow.join("\n")).not.toContain("14:32"); expect(narrow[0]).toBe("  ▌ You"); expect(narrow[1]!.endsWith("cache client")).toBe(true)
+  // The person's message is the one row with a background. It is headed "You", as a reply is headed by its agent.
+  // No row of a conversation says the time of day (the person asked for none, 2026-12-16): at any width.
+  test("on screen a message is headed You, and says no time of day at any width", async () => {
+    for (const width of [70, 59, 120]) {
+      const rows = await shown(said(today(14, 32)), width)
+      expect(rows.length).toBe(2); expect(rows[0]).toBe("  ▌ You"); expect(rows[1]).toBe("    add a retry to the cache client"); expect(rows.join("\n")).not.toMatch(/\d\d:\d\d/)
+    }
   })
 
   test("a time is never made up: a message whose time was not recorded has none", async () => {
@@ -2021,7 +2021,7 @@ describe("when a message was sent", () => {
   test("a long message wraps at spaces inside its row, and every word is still there", async () => {
     const long = Array.from({ length: 40 }, (_, i) => `word${i + 1}`).join(" ")
     const [head, ...rows] = await shown(said(today(8, 5), long), 70)
-    expect(head).toMatch(/^  ▌ You\s+08:05$/); expect(rows.length).toBeGreaterThan(2); expect(rows[0]!.startsWith("    word1 ")).toBe(true)
+    expect(head).toBe("  ▌ You"); expect(rows.length).toBeGreaterThan(2); expect(rows[0]!.startsWith("    word1 ")).toBe(true)
     for (const r of rows) expect(r.length).toBeLessThanOrEqual(69) // the row's right edge stays free
     for (const r of rows) expect(r.startsWith("    word")).toBe(true) // every row stands under the heading's words, not under its mark
     expect(rows.join(" ").replace(/\s+/g, " ").trim()).toBe(long)

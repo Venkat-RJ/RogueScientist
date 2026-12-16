@@ -300,7 +300,12 @@ agent's replies to its paths and to Rogue Scientist, and what those said. A stre
 is one row that says how long it was and what came; the one that still
 goes on is open under "Since then". Under a stretch a message or a reply
 is one line (`lineOf`: whose it is and how it begins) that opens to the
-row it always was, and the agent's newest reply is whole. `cutRows` loads
+row it always was, and the agent's newest reply is whole. `stretchLines`
+(`src/ui/transcript.tsx`) gives the rows of a stretch as they are drawn,
+for the pane and for the keyboard alike: a message that came in to the
+agent begins a group, with a blank row before it, and the note that other
+models were asked at a plateau is no row where the message to the agent
+follows it. No row of a conversation says the time of day. `cutRows` loads
 as many rows as the pane's limit of entries makes and counts a stretch
 that is shut as one. `conversationRows` in `src/ui/transcript.tsx` puts
 the three together for the pane and for the keyboard; while searching it

@@ -517,7 +517,7 @@ describe("interface end to end", () => {
     expect(s.stopped).not.toMatch(/Working \d+s/)
     // neither is lost: the message that was queued first, then what was being written when the turn was stopped
     expect(box(s.stopped!).slice(0, 3)).toEqual(["and then add a test for the retry", "", "half a thought"])
-    expect(flat(s.sent!)).toMatch(/You \d\d:\d\d and then add a test for the retry half a thought/) // sent as one message, both parts in it
+    expect(flat(s.sent!)).toContain("You and then add a test for the retry half a thought") // sent as one message, both parts in it, headed "You" with no time of day
     expect(s.sent).toContain("Here is what I found for and then add a test for the retry.")
     expect(box(s.sent!)[0]).toBe("Reply…")
   }, T)

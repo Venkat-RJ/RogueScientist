@@ -340,10 +340,29 @@ by GPT via Codex.
   from that run's record it reads as the person's 27 questions and their
   answers with a row between, and in the window of that run, restarted
   at 00:15, a stretch was one row and opened into its lines at a click.
-  "Since then" has not been seen in a run that is at work. Still
-  so: the answer to the person is taken to be the agent's first words
-  after their message, a line is the first words of a message and no
-  summary, and a reply still does not say which message it answers.
+  "Since then" was seen in a run that had been at work on 2026-12-16
+  (Titanic, restored after its goal ended), and the person found it hard
+  to read: every row had the same weight. A redesign in rounds with
+  headlines was tried in a copy and set aside by the person, who was not
+  sure of it. What was kept is small: no time of day on any row, no name
+  beside the icon of the agent and of Rogue Scientist on a line, a blank
+  row before each message that came in, a plateau said once, no count of
+  lines on the row of a file. Still so: the answer to the person is taken
+  to be the agent's first words after their message, a line is the first
+  words of a message and no summary, a reply still does not say which
+  message it answers, and about half of the agent's lines are notes it
+  wrote before a command, drawn like its answers. Not changed, and not
+  asked about: the card of the files a turn changed still gives each
+  file's count of lines, and the rows of files an agent wrote still stand
+  in the conversation.
+  - The chat reads the sentence of a model that gave no text of its
+    reasoning by its wording, and the providers write it
+    (`src/providers/claude-model.ts`, `src/providers/codex-model.ts`).
+    When a clause was added to the sentence, the rows came back, one
+    between every two commands, and no test said so. The reading now
+    takes both wordings to the end of the line and is tested with the
+    sentences as they are written, but the two are still kept in step by
+    hand.
 
 - **What a run uses of a ChatGPT plan: the cause is fixed, and a
   run of hours has not been measured since.** In the run of the night of

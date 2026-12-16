@@ -76,14 +76,23 @@ Who spoke is read at the left edge.
 
 | Row | How it is headed |
 | --- | --- |
-| What you wrote | "You" and the hour |
-| A reply | The icon of the company whose model wrote it, the agent's short name and the hour, with a thin rule to the edge. Its first sentence is bold |
+| What you wrote | "You" |
+| A reply | The icon of the company whose model wrote it and the agent's short name, with a thin rule to the edge. Its first sentence is bold |
 | What Rogue Scientist says by itself | Its own icon, the character's face |
 | A new best | How far it moved, with the last few bests as a small chart |
 | A day that ends | A rule that names the day that begins |
+| A message or a reply as one line, under "Since then" or an opened stretch of work | The agent and Rogue Scientist by their icon alone. A research path and another agent by name, since their mark is the same for all of them |
+
+No row says the time of day. Under "Since then" a blank row stands before
+each message that came in to the agent, so that what came in is told from
+what the agent then wrote.
 
 An entry that says only that a model reasoned, with none of its reasoning,
-is not a row.
+is not a row. The row of a file an agent wrote names the file and not how
+many lines it gained and lost: opened, the change itself is there. A best
+that stands is said once under "Since then": where Rogue Scientist's
+message to the agent says how long and from what to what, its note that
+other models were asked is not a row beside it.
 
 ### Commands in words
 

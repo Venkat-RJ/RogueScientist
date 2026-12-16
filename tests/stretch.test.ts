@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import type { Item } from "../src/core/types"
 import { quietRows } from "../src/ui/kit/derive"
 import { cutRows, isStretch, lineOf, newestReply, stretchRows, stretchSays, type Stretch } from "../src/ui/kit/stretch"
-import { conversationRows, lineId, selectableRows } from "../src/ui/transcript"
+import { conversationRows, lineId, selectableRows, shownInChat, stretchLines } from "../src/ui/transcript"
 
 let n = 0
 const at = () => 1_000_000 + ++n * 60_000
@@ -88,6 +88,50 @@ describe("the conversation is the person and the agent", () => {
     // a note that has more to it keeps its own row among them
     const got = selectableRows(open.rows, new Set([past.id]), 90)
     expect(got.slice(0, got.indexOf(lines[0]!)).filter(id => id === past.id || id.endsWith(".line"))).toEqual([past.id, ...(past as Stretch).rows.filter(r => "kind" in r && lineOf(r)).map(r => lineId(r.id))])
+  })
+
+  // The person's choices of 2026-12-16 for the lines of a stretch, as the rules that are computed.
+  test("a message carried to the agent begins a group of lines, and the first line begins none", () => {
+    const live = conversationRows(run(), 100).rows.find(p => isStretch(p) && p.live) as Stretch
+    const lines = stretchLines(live)
+    // a path asks, the agent answers; Rogue Scientist's "go on" is no line; the agent's newest words are no line
+    expect(lines.map(l => (l.line ? l.line.voice : "none"))).toEqual(["path", "agent", "none", "none"])
+    expect(lines.map(l => !!l.begins)).toEqual([false, false, false, false])
+    const more = conversationRows([you("go"), says("Started."), roguescientist(REPORT), says("Terra found nothing new."), path("prism", "2 more local cores"), roguescientist("Compute you gave out stands unused."), says("Left it."), says("Now the next.")], 100).rows.find(p => isStretch(p) && p.live) as Stretch
+    // each message that came in begins a group, also two in a row; what the agent wrote begins none
+    expect(stretchLines(more).map(l => [l.line?.voice ?? "none", !!l.begins])).toEqual([["path", false], ["agent", false], ["path", true], ["roguescientist", true], ["agent", false], ["none", false]])
+  })
+
+  test("a plateau is said once: the note that other models were asked is no row where the message to the agent follows it", () => {
+    const note = (): Item => ({ kind: "notice", id: `n${++n}`, ts: at(), level: "info", text: "The best score has hardly moved. Rogue Scientist asked Sim GPT what could explain the results. It was given selected notes of this work and can run nothing. It only thinks; the agent hears its answer when it comes." })
+    const told = () => roguescientist("The best score has hardly moved for 31 min: it was 0.8510 at 13:02 and is 0.8520 now, after 14 attempts. A move under 0.0031 is within the noise of this run.")
+    const asked = note(), message = told()
+    const live = conversationRows([you("go"), says("Started."), roguescientist(REPORT), says("Noted."), asked, message, says("I will look at the folds."), says("Now the next.")], 100)
+    const stretch = live.rows.find(p => isStretch(p) && p.live) as Stretch
+    expect(stretch.rows.some(r => r.id === asked.id)).toBe(true)
+    expect(stretchLines(stretch).map(l => l.row.id)).not.toContain(asked.id)
+    expect(stretchLines(stretch).map(l => l.row.id)).toContain(message.id)
+    // the keyboard does not stop on a row that is not drawn
+    expect(selectableRows(live.rows, new Set(), 40)).not.toContain(asked.id)
+    // with no message to the agent after it, the note is the one place the plateau is said, and it stays
+    const alone = note(), other = conversationRows([you("go"), says("Started."), roguescientist(REPORT), says("Noted."), alone, roguescientist("Compute you gave out stands unused."), says("Left it."), says("Now the next.")], 100)
+    expect(stretchLines(other.rows.find(p => isStretch(p) && p.live) as Stretch).map(l => l.row.id)).toContain(alone.id)
+    expect(selectableRows(other.rows, new Set(), 40)).toContain(alone.id)
+  })
+
+  // The sentences are the ones the providers write (src/providers/claude-model.ts, src/providers/codex-model.ts). The
+  // rows came back when a clause was added to the sentence and the chat still read the old one (a live run, 2026-12-16).
+  test("an entry that says only that a model reasoned is no row, in each wording a provider writes", () => {
+    const thought = (text: string): Item => ({ kind: "reasoning", id: `r${++n}`, ts: at(), text })
+    const silent = [
+      "Reasoned for 15 tokens at high effort\nThis model did not give the text of its reasoning, only how much of it there was.",
+      "Reasoned at its own effort\nThis model did not give the text of its reasoning.",
+      "Reasoned for 1,204 tokens at medium effort\nThis model does not give the text of its reasoning, only how much of it there was.",
+    ]
+    for (const text of silent) expect(shownInChat([you("go"), thought(text), says("Done.")]).map(i => i.kind)).toEqual(["user", "assistant"])
+    // reasoning that was given is a row, also where it speaks of the sentence
+    const given = [you("go"), thought("The split leaks: households cross it."), thought("Reasoned about it.\nThis model did not give the text of its reasoning.\nSo I looked at the folds."), says("Done.")]
+    expect(shownInChat(given)).toBe(given)
   })
 
   test("a stretch says what it holds in the room it has, and a new best is the last to go", () => {

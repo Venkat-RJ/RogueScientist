@@ -445,8 +445,8 @@ describe("the conversation shows what Rogue Scientist carried and counted as wha
     const { expandable } = await import("../src/ui/transcript")
     const best: Item = { kind: "notice", id: "n1", ts: T0, level: "info", text: "New best: row 9 of roguescientist-score.jsonl, Full score 25.61642944 (lower is better; it was 25.63101363, row 7). Written in this turn; the code it ran is saved: 16 code files changed in the last hour, in ~/.roguescientist/results/project-4e5fa5157e/row-9." }
     const shut = (await view(best)).trim()
-    // a new best says how far it moved from the best before it, and when
-    expect(shut).toMatch(/^★ New best 25\.61642944  ▼0\.01458   row 9 · code saved\s+\d\d:\d\d$/); expect(expandable(best, 90)).toBe(true)
+    // a new best says how far it moved from the best before it, and no time of day
+    expect(shut).toBe("★ New best 25.61642944  ▼0.01458   row 9 · code saved"); expect(expandable(best, 90)).toBe(true)
     const open = await view(best, { expanded: true })
     expect(open).toContain("New best: row 9 of roguescientist-score.jsonl"); expect(open).toContain("row-9."); expect(open).toContain("25.63101363")
     const long: Item = { kind: "notice", id: "n2", ts: T0, level: "info", text: "GPT via Codex was told what was tried here before: roguescientist-score.jsonl, last written 2026-12-06 21:04: 2 attempts, lower is better. The best is 28.07710356." }
@@ -491,8 +491,8 @@ describe("the conversation shows what Rogue Scientist carried and counted as wha
     const earlier = await view(plan)
     expect(earlier).toMatch(/∴ Update plan\s+1 of 2 done/); expect(earlier).not.toContain("Reproduce")
     const answer = await view({ kind: "assistant", id: "end", ts: T0, text: "Fixed." }, { outcome: { elapsedMs: 42_000, commands: 2, failed: 0, lookups: 1, helpers: 0, files: [{ path: "src/retry.ts", change: "modified", added: 3, removed: 1 }] } })
-    // the answer is headed by whose it is and when, and under it only the files the turn changed: what it ran is a click on the answer away
-    expect(answer).toMatch(/● Agent  \d\d:\d\d ─+\n    Fixed\.\n\n  ± Changed 1 file\n    └ retry\.ts \+3 −1 · open/); expect(answer).not.toContain("This turn"); expect(answer).not.toContain("42s")
+    // the answer is headed by whose it is, with no time of day, and under it only the files the turn changed: what it ran is a click on the answer away
+    expect(answer).toMatch(/● Agent ─+\n    Fixed\.\n\n  ± Changed 1 file\n    └ retry\.ts \+3 −1 · open/); expect(answer).not.toContain("This turn"); expect(answer).not.toContain("42s")
   })
 })
 
@@ -708,6 +708,43 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
     const quiet = [asked, run("a", "$R compute jobs"), run("d", "python3 merge.py"), said("m", "Nothing new.")]
     const none = (await draw(view(quiet, false), 72, 14)).replace(/\u00a0/g, " ")
     expect(none).not.toContain("▸"); expect(none).toContain("Nothing new.")
+  })
+
+  // The person's choices for the conversation of 2026-12-16, on the screen: no time of day on any row, no name beside
+  // the icon of the agent and of Rogue Scientist on a line, a blank row before each message that came in, a plateau
+  // said once, and no count of lines on the row of a file.
+  test("the lines of what has passed say who by the icon alone, stand in groups, and no row says a time of day or a count of lines", async () => {
+    const { Transcript, ItemView: Row } = require("../src/ui/transcript") as typeof import("../src/ui/transcript")
+    let k = 0
+    const at = () => T0 + ++k * 60_000
+    const own = (text: string, from = "Rogue Scientist"): Item => ({ kind: "user", id: `c${++k}`, ts: at(), text, source: "collab", from }) as Item
+    const reply = (text: string): Item => ({ kind: "assistant", id: `a${++k}`, ts: at(), text }) as Item
+    const items: Item[] = [
+      { kind: "user", id: "u0", ts: at(), text: "improve the score", source: "user" } as Item, reply("Started three paths."),
+      own('Path "prism" asks you for compute: 2 more local cores', "path prism"), reply("Left prism's cores as they are."),
+      { kind: "notice", id: "plateau", ts: at(), level: "info", text: "The best score has hardly moved. Rogue Scientist asked Sim GPT what could explain the results. It was given selected notes of this work and can run nothing. It only thinks; the agent hears its answer when it comes." } as Item,
+      own("The best score has hardly moved for 31 min: it was 0.8510 and is 0.8520 now, after 14 attempts."), reply("I will look at how the folds are cut."),
+      reply("Now the next idea."),
+    ]
+    const drawn = (await draw(<box width={90} flexDirection="column"><Transcript items={items} expanded={new Set()} width={90} onToggle={() => {}} pendingIds={new Set()} limit={200} onShowEarlier={() => {}} known={{ delegations: new Map(), outcomes: new Map() }} /></box>, 90, 30)).replace(/\u00a0/g, " ")
+    const rows = drawn.split("\n").map(l => l.trimEnd())
+    // no row says a time of day, at a width where each of them did
+    expect(drawn).not.toMatch(/\d\d:\d\d/)
+    const line = (begins: string) => rows.findIndex(r => r.includes(begins))
+    const asks = line("asks for compute"), left = line("Left prism"), told = line("has hardly moved for"), look = line("I will look at")
+    expect([asks, left, told, look].every(i => i > 0)).toBe(true)
+    // a path is named beside its mark; the agent and Rogue Scientist are not: the mark in its two columns, one space, the words
+    expect(rows[asks]).toMatch(/◇ prism  asks for compute: 2 more local cores$/)
+    expect(rows[left]).toMatch(/^\s+\S  Left prism's cores as they are\.$/); expect(rows[left]).not.toContain("Agent")
+    expect(rows[told]).toMatch(/^\s+\S  The best score has hardly moved for 31 min/); expect(drawn).not.toContain("Rogue Scientist  The best")
+    // the first line stands right under the heading; a message that came in later has a blank row before it, the agent's answer to it has none
+    expect(rows[asks - 1]).toContain("Since then"); expect(left).toBe(asks + 1)
+    expect(rows[told - 1]).toBe(""); expect(look).toBe(told + 1)
+    // the plateau is said once: the note that other models were asked is not drawn beside the message to the agent
+    expect(drawn).not.toContain("Rogue Scientist asked Sim GPT"); expect(drawn.match(/has hardly moved/g)!.length).toBe(1)
+    // the row of a file says the file and not how many lines it gained and lost; the count is still worked out for the card of a turn
+    const file = (await draw(<Row item={tool("w1", "edit", "ok", { title: "Write src/folds.py", diff: "--- a/src/folds.py\n+++ b/src/folds.py\n+a\n+b\n-c" })} expanded={false} selected={false} width={90} onToggle={() => {}} />, 90, 6)).replace(/\u00a0/g, " ")
+    expect(file).toContain("Write src/folds.py"); expect(file).not.toMatch(/\+2|−1/)
   })
 
   test("a brief is checked like any block: the problem is required, a finding says how far it is known", () => {

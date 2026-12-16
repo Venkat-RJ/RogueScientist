@@ -311,7 +311,7 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/render-log.test.ts` | React keeps no measurement of its renders once `src/ui/no-render-log.ts` is loaded, a control that it does without, and that the program's entry loads it first |
 | `tests/overlay-layout.test.ts` | Overlay sizes at every terminal width, list position markers, preview text |
 | `tests/theme.test.ts` | Every theme keeps its text readable against its backgrounds |
-| `tests/stretch.test.ts` | The conversation as the person and the agent: what passed between two of the person's messages as one stretch, a message before the answer as a line, what a line says, how many rows are loaded, and where the keyboard goes |
+| `tests/stretch.test.ts` | The conversation as the person and the agent: what passed between two of the person's messages as one stretch, a message before the answer as a line, what a line says, which lines begin a group, a plateau said once, an entry that says only that a model reasoned in each wording a provider writes, how many rows are loaded, and where the keyboard goes |
 | `tests/section.test.ts` | The frame of a pane: its heading in the upper edge with what stands at its right, at every width, and the lower edge |
 | `tests/packing-comparison.test.tsx` | Which two placement files are compared, squares matched whatever their order and label, and the Layouts card: every puzzle of the later run in order, a step with `N` and `P`, and `C` for only the puzzles whose side changed. Rewritten for the card on 2026-12-09 |
 | `tests/ui-components.test.tsx` | Interface parts drawn into OpenTUI's test renderer: the Inbox, the conversation list, the agent picker, Settings, the collaboration form, the status bar, stop all, and the rows that give way in a narrow pane, each at every width. The welcome screen's layout at every size: the board and the smaller screen, what a low pane gives up first, and one row for a thing asked several times |
@@ -1036,6 +1036,35 @@ it in its brief", kept it working, and the first best (0.8117, the
 baselines) was written 71 seconds later. Twice in the next minute the
 log said words before a request for tools were kept, and they stood in
 the conversation.
+
+The same run was the first to say a plateau on the time a row was seen.
+The goal was kept at 14:15 and the best stood at 0.8341 from 14:20, when
+its row was seen. At 14:31:27, 11 minutes on, Rogue Scientist said "The
+best score has hardly moved" and asked nine models of eight other
+services what could explain the results. `roguescientist goal` said the
+same: "It has hardly moved since 14:20, 11m 46s ago: it was 0.8340807175
+then and is 0.8430493274 now, after 9 attempts. All the gains since then
+lie inside the noise, 0.018." By the rule the sentence was due at 14:30,
+ten minutes after the row was seen. Why it came 76 seconds later was not
+looked into.
+
+The same run, restored after its goal had ended, is where the person read
+the conversation of the agent that leads and asked for it to be tidied.
+Each change was made in a copy of the code and looked at in the window of
+that run, in a picture of the window taken with `screencapture -l`: rows
+with no time of day, lines with no name beside the icon of the agent and
+of Rogue Scientist, a blank row before each message that came in, the
+plateau said once, no "Reasoned for 15 tokens" rows (there had been one
+between every two commands), and the rows of the four files the agent
+wrote without their counts of lines. No agent was at work in that window:
+what was seen is the drawing of a conversation of 14:15 to 14:45, not a
+turn that arrives. `tests/stretch.test.ts` (three tests) and
+`tests/ui-kit.test.tsx` (one test, two changed) hold the rules and the
+screen, and `tests/ui-components.test.tsx` (two changed) the person's own
+message; run against the code before the change in a temporary copy, all
+eight fail. The full suite then found a ninth place that expected the
+hour after "You", in `tests/e2e.test.ts`: its expectation was changed and
+was not run against the code before.
 
 The review's script, run again: its three controls and the three checks
 of the judge pass. Its last check asks for a draft after a second
