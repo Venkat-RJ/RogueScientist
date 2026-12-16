@@ -363,6 +363,12 @@ describe("helpers on request", () => {
     expect(t.children(bare)).toHaveLength(0)
     expect(t.reports(bare)[0]).toStartWith('Rogue Scientist: the sub agents were not started. Missing before research paths can start: the compute each path may use, on its request as compute="..."')
     expect(t.reports(bare)[0]).toContain('"grow": none was given')
+    // a task of one word is no task, since a path sees nothing of the conversation that asked (a live run, 2026-12-16:
+    // four paths started on the task "TASK_PLACEHOLDER")
+    const word = t.start('delegate @codex#grow "TASK_PLACEHOLDER"')
+    await until(() => t.reports(word).length > 0 && t.idle(word), 6000)
+    expect(t.children(word)).toHaveLength(0)
+    expect(t.reports(word)[0]).toBe('Rogue Scientist: the sub agents were not started. Missing before research paths can start: a task for "grow": it was given one word ("TASK_PLACEHOLDER"), and a path sees nothing of this conversation, so its task is all it is told.')
     const kid = t.children(lead)[0]!
     expect(shareOf(t.lab.store, kid.id)).toMatchObject({ owner: kid.id, share: { lead: lead.record.id, path: "anneal", machines: [{ id: "local", cores: 4 }, { id: "kaggle" }] } })
     expect(t.lab.session(kid.id)!.items.find(i => i.kind === "user")).toMatchObject({ text: expect.stringContaining("Yours for this path: this computer (4 cores), Kaggle.") })
@@ -377,7 +383,7 @@ describe("helpers on request", () => {
 
   test("a path that fails beside others is said at once, and the one that leads starts a further path beside those at work", async () => {
     const t = await setup({ permission_mode: "allow-all" })
-    const lead = t.start('delegate @codex#steady "slow work on the steady idea" @claude#broken "fail"')
+    const lead = t.start('delegate @codex#steady "slow work on the steady idea" @claude#broken "this will fail"')
     // a job the failed path started and left running is said with it
     t.helpers.jobsNow = () => t.children(lead).filter(c => c.title.startsWith("↳ broken")).map(c => ({ id: "job-left", sessionId: c.id, machine: "colab" }))
     // the failure of one path comes while the other is still at work, with the compute it leaves unused
@@ -1152,7 +1158,7 @@ describe("helpers on request", () => {
       // a line every 3 s, and a look falls in every gap. At a line every 0.9 s a look fell in a gap only by how the
       // two clocks stood: on the slower computer of the checks none did in the 7 s of the search (2026-12-14).
       process.env.ROGUESCIENTIST_SIM_SPEED = "0.3"; t.lab.config.limits.max_quiet_minutes = 0.01
-      void t.lab.send(lead.record.id, 'delegate @codex#stalls "search"')
+      void t.lab.send(lead.record.id, 'delegate @codex#stalls "search the folds"')
       await until(() => t.children(lead).length === 1, 8000)
       const path = t.children(lead)[0]!
       await until(() => t.lab.session(path.id)!.items.some(i => i.kind === "user" && (i as { text: string }).text.startsWith("Your last turn was stopped by Rogue Scientist: nothing came from Sim Codex for 0.01 minutes")), 15_000)

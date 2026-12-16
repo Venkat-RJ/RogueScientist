@@ -17,6 +17,7 @@ import { buildProviders } from "./providers/registry"
 import { Store } from "./store/db"
 import { Workspace } from "./workspace/workspace"
 import { panesOf, place, type Pane } from "./workspace/layout"
+import { hasDelegates } from "./core/handoff"
 import { BLOCKS_HINT, LAB_HINT, REPLY_HINT, SWITCHED_TO_GENERAL, SWITCHED_TO_LAB, latestBoard, latestBrief } from "./core/blocks"
 import { computeCharts } from "./board/compute-scores"
 import { Feed } from "./board/feed"
@@ -523,7 +524,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const id = s.record.id
       takeGoal({ record: s.record, items: end.items })
       if (end.reason !== "completed" || closing || kept.has(id) || goalMissed.has(id) || s.record.parentId || s.record.runId || lab.spaceOf(s) !== "laboratory") return
-      if (end.items.some(i => i.kind === "assistant" && i.text.includes("<roguescientist-delegate"))) return // the request is answered with what is missing
+      if (hasDelegates(end.items)) return // the request is answered with what is missing
       const all = [...s.history, ...s.items]
       if (latestBrief(all)?.brief.goal || all.some(i => i.kind === "user" && i.source === "collab" && i.text.startsWith(KEEP_OPENING))) return // it had a goal, and that has ended
       let wrote = false
@@ -993,7 +994,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const drawnNow = boardFacts.get(id), resized = shortAt.has(key) && !!drawnNow && `${drawnNow.cols}x${drawnNow.rows}` !== shortAt.get(key)
       if ((reviewed.has(key) && !resized && !refused.length) || (said.get(id) ?? 0) >= 3) return
       // helpers asked for in this reply start now, and their files are not written yet: the board is looked at when the agent has answered their report
-      if (turn.some(i => i.kind === "assistant" && i.text.includes("<roguescientist-delegate"))) return
+      if (hasDelegates(turn)) return
       const worked = turn.some(i => i.kind === "tool"), fresh = !reviewed.has(key)
       reviewed.add(key) // one look at a time; taken back below when this look settled nothing
       for (const r of refused) reviewed.add(`${id}:refused:${r.item}`)

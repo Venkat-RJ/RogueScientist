@@ -21,6 +21,7 @@
  */
 import type { Lab } from "../core/lab"
 import type { LiveSession } from "../core/session-types"
+import type { Item } from "../core/types"
 import type { Store } from "../store/db"
 import { titleFrom } from "../core/lab"
 import { uid, type PermissionRequest, type Provider } from "../core/types"
@@ -38,7 +39,7 @@ import { directionsSaid, heldForDirections } from "./directions"
 import { NAME } from "../core/name"
 import { awakeTimeout, sleptBetween } from "../core/awake"
 import { SURVEY_TITLE } from "../prior/survey"
-import { BRIEF_OPENING, BROUGHT_IN, TURN_BEGINS, oneLine, parseDelegates, type HelperAsk } from "../core/handoff"
+import { BRIEF_OPENING, BROUGHT_IN, TURN_BEGINS, delegatesInItems, oneLine, oneWordTask, type HelperAsk } from "../core/handoff"
 import { PATH_GO_ON, PATH_RAN_NOTHING, PATH_RESUMED, QUIET_GO_ON, ROUNDS_GO_ON } from "./prompts"
 
 export interface Helper { /** When it began, and how many reports of it are kept in the record (collab/reports.ts). */ started?: number; reports?: number; /** Its end was said to the one that leads when it happened, with its report. */ told?: boolean; /** How many attempts of its own stood in the score file when it last reported and went on. */ rows?: number; sessionId: string; agent: string; name: string; task: string; status: "running" | "completed" | "failed" | "stopped"; output?: string; error?: string; path?: string; minutes?: number; /** The minutes it was given in all, where it went on after a restart with what was left of them (`minutes`). */ of?: number; /** Rogue Scientist ended it at the time its task gave it. */ ended?: string }
@@ -63,17 +64,17 @@ export const HELPER_TOOL = "roguescientist:helpers"
  * What the agent said in the turn that just ended. A message the person had queued may already have
  * started the next turn by the time anyone looks; `superseded` says so.
  */
-function endedTurn(s: LiveSession): { answers: Array<{ id: string; text: string }>; superseded: boolean } {
+function endedTurn(s: LiveSession): { items: Item[]; superseded: boolean } {
   const superseded = s.record.status === "working" || s.record.status === "waiting"
   let end = s.items.length
   if (superseded) { const queued = s.items.findLastIndex(i => i.kind === "user"); if (queued >= 0) end = queued }
-  const answers: Array<{ id: string; text: string }> = []
+  const items: Item[] = []
   for (let i = end - 1; i >= 0; i--) {
     const it = s.items[i]!
     if (it.kind === "user") break
-    if (it.kind === "assistant" && it.text.trim()) answers.unshift({ id: it.id, text: it.text })
+    items.unshift(it)
   }
-  return { answers, superseded }
+  return { items, superseded }
 }
 const list = (names: string[]) => (names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`)
 
@@ -354,6 +355,7 @@ export class Helpers {
     lab.onTurnEnd.push((s, end) => this.turnEnded(s, end))
     lab.onSessionDeleted.push(id => { void this.stop(id) })
     lab.instructionsFor = s => this.hint(s)
+    lab.canDelegate = s => this.mayAsk(s) && s.record.title !== SURVEY_TITLE
   }
 
   get enabled() { return this.lab.config.helpers !== "off" }
@@ -465,9 +467,7 @@ export class Helpers {
     if (open?.state === "asking" && typed && typed.ts >= open.startedAt) this.withdraw(open, "You replied instead, so the earlier request for help was closed.")
     if (end.reason !== "completed" || !this.mayAsk(s)) return
     const turn = endedTurn(s)
-    const asking = turn.answers.filter(a => a.text.includes("<roguescientist-delegate"))
-    const asks = asking.flatMap(a => parseDelegates(a.text))
-    const key = asking[asking.length - 1]?.id
+    const { asks, key } = delegatesInItems(turn.items)
     if (!asks.length || !key || this.handled.get(leadId) === key) return
     this.handled.set(leadId, key)
     // A message the person had queued begins the next turn before this one is looked at. A request for another
@@ -657,6 +657,9 @@ export class Helpers {
     // compute is allotted by the one that leads, when a path starts: a path with no share, or one that cannot be read, does not start
     const unshared = asks.filter(a => a.path).flatMap(a => { const read = parseShare(a.compute); return "error" in read ? [`"${a.path}": ${a.compute ? read.error : "none was given"}`] : [] })
     if (unshared.length) missing.push(`the compute each path may use, on its request as compute="..." (${SHARE_FORM}). ${unshared.join(" ")}`)
+    // a task of one word is no task: a path sees nothing of the conversation that asked (core/handoff.ts)
+    const bare = asks.filter(a => a.path && oneWordTask(a.task))
+    if (bare.length) missing.push(`a task for ${list(bare.map(a => `"${a.path}"`))}: ${bare.length > 1 ? "each was" : "it was"} given one word (${list([...new Set(bare.map(a => `"${oneLine(a.task, 40)}"`))])}), and a path sees nothing of this conversation, so its task is all it is told`)
     // what minds from outside named is answered before more is put on the line of work that has the most already
     if (this.lab.spaceOf(lead) === "laboratory") { try { missing.push(...heldForDirections(this.lab.store, lead.record.id, asks)) } catch { /* rows that cannot be read hold nothing back */ } }
     return missing

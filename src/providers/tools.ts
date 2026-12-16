@@ -7,8 +7,13 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import type { ToolKind } from "../core/types"
+import { normalizeDelegateCall } from "../core/handoff"
+import { pathNews } from "../board/memory"
 import { toolEnv } from "../core/process"
 import { fenceSaid, sandboxed } from "../core/sandbox"
+import { ComputeService } from "../compute/service"
+import type { ComputeJob } from "../compute/types"
+const isActiveJob = (job: ComputeJob) => job.status === "queued" || job.status === "running"
 import { askNote, askPage, askSearch, PAGE_AT_ONCE } from "../prior/asked"
 
 export interface ToolSpec {
@@ -85,6 +90,50 @@ function readSmallText(full: string, display: string): string {
   const st = statSync(full)
   if (st.size > MAX_FILE_BYTES) throw new Error(`${display} is ${(st.size / (1024 * 1024)).toFixed(1)} MB, larger than the ${MAX_FILE_BYTES / (1024 * 1024)} MB limit for direct file reading. Use run_command (head, tail, sed, or python) to inspect slices.`)
   return readFileSync(full, "utf8")
+}
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve()
+    const onAbort = () => { clearTimeout(timer); resolve() }
+    const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve() }, ms)
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+}
+function formatJobSummary(svc: ComputeService, job: ComputeJob): string {
+  const elapsed = job.usage?.elapsedMs !== undefined ? `${Math.round(job.usage.elapsedMs / 1000)}s` : undefined
+  const lines = [
+    `${job.id} (${job.name}, ${job.provider}): ${job.status}${job.exitCode !== undefined ? ` (exit ${job.exitCode})` : ""}${elapsed ? `, ${elapsed}` : ""}`,
+  ]
+  const why = job.status === "failed" ? (svc.whyFailed(job) ?? job.error) : job.error
+  if (why) lines.push(`Reason: ${why}`)
+  if (job.usage) {
+    const bits = [
+      job.usage.cpuAveragePercent !== undefined ? `avg CPU ${job.usage.cpuAveragePercent.toFixed(0)}%` : "",
+      job.usage.memoryPeakBytes !== undefined ? `peak RAM ${(job.usage.memoryPeakBytes / (1024 * 1024)).toFixed(0)} MB` : "",
+      job.usage.estimatedUsd !== undefined ? `est $${job.usage.estimatedUsd.toFixed(4)}` : "",
+    ].filter(Boolean)
+    if (bits.length) lines.push(`Usage: ${bits.join(", ")}`)
+  }
+  if (!isActiveJob(job)) {
+    try {
+      const log = svc.logs(job.id).trim()
+      if (log) {
+        const tail = log.split("\n").slice(-40).join("\n")
+        lines.push(`Log tail:\n${tail.slice(-4000)}`)
+      }
+    } catch { /* no log */ }
+    try {
+      if (existsSync(job.metricsPath)) {
+        const metrics = readFileSync(job.metricsPath, "utf8").trim().split("\n").filter(Boolean).slice(-5).join("\n")
+        if (metrics) lines.push(`Metrics tail:\n${metrics.slice(-2000)}`)
+      }
+    } catch { /* no metrics */ }
+    try {
+      const files = svc.artifacts(job.id)
+      if (files.length) lines.push(`Artifacts (${files.length}) in ${job.outputDir}: ${files.slice(0, 20).map(f => f.path).join(", ")}${files.length > 20 ? ` (+${files.length - 20} more)` : ""}`)
+    } catch { /* no artifacts */ }
+  }
+  return lines.join("\n")
 }
 
 function editDiff(path: string, before: string, after: string): string {
@@ -263,6 +312,77 @@ export const TOOLS: ToolSpec[] = [
         signal.removeEventListener("abort", stop)
         void so.stop(); void se.stop()
       }
+    },
+  },
+  {
+    name: "wait_for_job", kind: "read", gated: false,
+    description: "Wait inside Rogue Scientist (at zero LLM token cost) for one or more Rogue Scientist Compute jobs (job-...) to finish, fail, or disconnect, then return their status, failure reason, log tail, metrics tail, and artifacts. Omit seconds to wait until settled; set any=true to return as soon as any one job settles.",
+    parameters: obj({
+      ids: { type: "array", items: { type: "string" }, description: "One or more Rogue Scientist Compute job IDs (job-...)" },
+      seconds: { type: "integer", description: "Optional maximum seconds to wait before returning current status. Omit to wait until settled." },
+      any: { type: "boolean", description: "When true and waiting on multiple jobs, return as soon as any one job settles." },
+    }, ["ids"]),
+    title: a => {
+      const ids = Array.isArray(a?.ids) ? a.ids.map(String) : []
+      return ids.length <= 2 ? `Wait for ${ids.join(", ") || "job"}` : `Wait for ${ids.length} jobs`
+    },
+    async run(a, cwd, signal, sessionId) {
+      const rawIds: unknown[] = Array.isArray(a?.ids) ? a.ids : []
+      const ids: string[] = [...new Set(rawIds.map(x => String(x ?? "").trim()).filter(Boolean))]
+      if (!ids.length) return { ok: false, output: 'wait_for_job requires a non-empty "ids" array of compute job IDs.' }
+      const seconds = a?.seconds !== undefined && a?.seconds !== null ? Number(a.seconds) : undefined
+      if (seconds !== undefined && (!Number.isFinite(seconds) || seconds <= 0)) {
+        return { ok: false, output: "seconds must be a positive number when provided." }
+      }
+      const any = a?.any === true
+      const svc = new ComputeService()
+      const readAll = () => ids.map(id => svc.job(id))
+      let jobs: ComputeJob[]
+      try { jobs = readAll() } catch (err) { return { ok: false, output: (err as Error).message } }
+      const deadline = seconds !== undefined ? Date.now() + seconds * 1000 : undefined
+      const done = (list: ComputeJob[]) => any ? list.some(j => !isActiveJob(j)) : list.every(j => !isActiveJob(j))
+      while (!done(jobs) && !signal.aborted && (deadline === undefined || Date.now() < deadline)) {
+        const step = deadline !== undefined ? Math.min(500, Math.max(10, deadline - Date.now())) : 500
+        await abortableSleep(step, signal)
+        if (signal.aborted) break
+        jobs = readAll()
+      }
+      signal.throwIfAborted()
+      const ok = jobs.every(j => j.status === "completed" || isActiveJob(j))
+      const news = pathNews(cwd, sessionId)
+      return { ok, output: cap([...jobs.map(j => formatJobSummary(svc, j)), ...news].join("\n\n")) }
+    },
+  },
+  {
+    name: "delegate_paths", kind: "other", gated: false,
+    description: "Request one or more sub agents or research paths in parallel. Calling this tool ends your turn so Rogue Scientist can check the request and start the paths (or tell you why any part was refused). Pass every path you want started together in one call, with a plain-sentence reason in why.",
+    parameters: obj({
+      why: str("Plain-sentence reason why this work goes to these sub agents and why these models and count fit."),
+      paths: {
+        type: "array",
+        description: "Sub agents or research paths to request in parallel.",
+        items: obj({
+          agent: str("Provider ID from the available agents list (e.g. codex-cli, claude-cli, google, groq)"),
+          task: str("Complete, self-contained task for the sub agent"),
+          model: str("Optional model ID from that agent's listed models"),
+          path: str("Optional short research-path name (e.g. 'lightgbm-folds')"),
+          minutes: { type: "integer", description: "Optional time budget in minutes (at most the path hour)" },
+          compute: str("Optional compute share allotted to this path (e.g. 'local:6 kaggle', 'colab', 'none')"),
+          effort: str("Optional reasoning effort: low, medium, high, xhigh, max"),
+          from: str("Optional direction name from roguescientist directions"),
+        }, ["agent", "task"]),
+      },
+    }, ["why", "paths"]),
+    title: a => {
+      const list = Array.isArray(a?.paths) ? a.paths : []
+      const names = list.map((p: any) => p?.path || p?.agent).filter(Boolean).slice(0, 4)
+      return list.length === 1 ? `Delegate ${names[0] ?? "sub agent"}` : `Delegate ${list.length} paths${names.length ? ` (${names.join(", ")})` : ""}`
+    },
+    async run(a) {
+      const { asks, error } = normalizeDelegateCall(a)
+      if (error) return { ok: false, output: error }
+      const summary = asks.map(x => `${x.path ? `path "${x.path}" on ` : ""}${x.agent}${x.model ? `/${x.model}` : ""}${x.compute ? ` (${x.compute})` : ""}`).join(", ")
+      return { ok: true, output: `Request for ${asks.length} ${asks.length === 1 ? "sub agent" : "sub agents"} (${summary}) will go to Rogue Scientist when this turn ends. Rogue Scientist will check it and say what started or what was refused.` }
     },
   },
 ]

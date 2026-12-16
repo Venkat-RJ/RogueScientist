@@ -332,6 +332,8 @@ export interface OpenOptions {
    * begins its next turn and gates hold the order, so an adapter holds no turn open and adds no word of its own.
    */
   led?: boolean
+  /** Whether this conversation may delegate work to sub agents through delegate_paths. */
+  canDelegate?: boolean
   /** MCP servers from the config file, forwarded to runtimes that can use them. */
   mcpServers?: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>
 }

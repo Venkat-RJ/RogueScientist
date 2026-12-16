@@ -21,6 +21,7 @@ import { Stop, report } from "./commands/errors"
 import { COMMANDS, directory, isCommand, optionLike, parseArgs, turnOptions, type Next } from "./commands/args"
 import { keyCommand, readYes } from "./commands/keys"
 import { directionsNow, goalNow, ideasNow, linesNow, pathEnd, pathsNow, spentNow, survey, think } from "./commands/research"
+import { scoreCommand } from "./commands/score"
 import { sessions, status } from "./commands/status"
 import { turn } from "./commands/turn"
 
@@ -96,6 +97,7 @@ async function dispatch(argv: string[]): Promise<Next> {
     case "ideas": return ideasNow(rest.join(" "), typeof flags.as === "string" ? flags.as : undefined, json)
     case "path": return rest[0] === "end" || !rest[0] ? pathEnd(rest, typeof flags.as === "string" ? flags.as : undefined) : pathsNow(rest, typeof flags.as === "string" ? flags.as : undefined, json)
     case "survey": return survey(rest, typeof flags.as === "string" ? flags.as : undefined)
+    case "score": return scoreCommand(rest, flags, json)
     case "think": return think(rest, { as: typeof flags.as === "string" ? flags.as : undefined, model: typeof flags.model === "string" ? flags.model : undefined, cwd: directory(flags.cwd) })
     case "paths": return pathsNow(rest[0] === "all" ? ["all"] : [], typeof flags.as === "string" ? flags.as : undefined, json)
     case "lines": return linesNow(rest[0], typeof flags.as === "string" ? flags.as : undefined, json)

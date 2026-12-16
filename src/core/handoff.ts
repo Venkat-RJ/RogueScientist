@@ -71,6 +71,94 @@ export function parseDelegates(text: string): HelperAsk[] {
   }
   return out
 }
+
+/**
+ * A task of one word, which a sub agent cannot work from: it sees nothing of the conversation that asked, so its task
+ * is all it is told. A lead's first delegate_paths call gave four paths the task "TASK_PLACEHOLDER", and all four
+ * started on it (a live run, 2026-12-16).
+ */
+export const oneWordTask = (task: string) => task.trim().split(/\s+/).filter(Boolean).length < 2
+
+/** Validate and normalize structured delegate_paths tool input into HelperAsk[]. */
+export function normalizeDelegateAsks(raw: unknown): { asks: HelperAsk[]; error?: string } {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { asks: [], error: 'delegate_paths requires a non-empty "paths" array of { agent, task, ... } objects.' }
+  }
+  const asks: HelperAsk[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i]
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { asks: [], error: `paths[${i}] must be an object with "agent" and "task".` }
+    }
+    const o = entry as Record<string, unknown>
+    const agent = typeof o.agent === "string" ? o.agent.trim() : ""
+    const task = typeof o.task === "string" ? o.task.trim() : ""
+    if (!agent) return { asks: [], error: `paths[${i}] is missing a non-empty "agent" provider ID.` }
+    if (!task) return { asks: [], error: `paths[${i}] is missing a non-empty "task".` }
+    if (oneWordTask(task)) return { asks: [], error: `paths[${i}] has the one word "${oneLine(task, 60)}" as its task. A sub agent sees nothing of this conversation: its task is all it is told. Nothing was requested.` }
+    const model = typeof o.model === "string" && o.model.trim() ? o.model.trim() : undefined
+    const path = typeof o.path === "string" ? pathName(o.path) : undefined
+    const minutesRaw = typeof o.minutes === "number" ? o.minutes : typeof o.minutes === "string" ? Number(o.minutes) : NaN
+    const compute = typeof o.compute === "string" && o.compute.trim() ? o.compute.trim() : undefined
+    const effort = typeof o.effort === "string" ? EFFORTS.find(level => level === o.effort!.toString().trim().toLowerCase()) : undefined
+    const from = typeof o.from === "string" && o.from.trim() ? o.from.trim() : undefined
+    asks.push({
+      agent,
+      model,
+      task,
+      ...(path ? { path, minutes: pathMinutes(minutesRaw) } : minutesRaw > 0 && minutesRaw <= 24 * 60 ? { minutes: Math.round(minutesRaw) } : {}),
+      ...(compute ? { compute } : {}),
+      ...(effort ? { effort } : {}),
+      ...(from ? { from } : {}),
+    })
+  }
+  return { asks }
+}
+
+/** Validate and normalize a delegate_paths tool call ({ why, paths }). */
+export function normalizeDelegateCall(raw: unknown): { asks: HelperAsk[]; why?: string; error?: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { asks: [], error: 'delegate_paths requires an object with "why" and "paths".' }
+  }
+  const o = raw as Record<string, unknown>
+  const why = typeof o.why === "string" ? o.why.trim() : ""
+  if (!why) {
+    return { asks: [], error: 'delegate_paths requires a non-empty "why" explaining why this work goes to these sub agents and why these models and count fit.' }
+  }
+  const res = normalizeDelegateAsks(o.paths)
+  return res.error ? { asks: [], error: res.error } : { asks: res.asks, why }
+}
+
+/** The plain-sentence reason on a delegate_paths tool call, if present. */
+export function delegateWhy(item: Item): string | undefined {
+  if (item.kind !== "tool" || item.tool !== "delegate_paths" || item.status !== "ok") return undefined
+  const raw = (item.input as { why?: unknown } | undefined)?.why
+  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined
+}
+
+/** Extract HelperAsk[] from either a delegate_paths tool item or an assistant reply with <roguescientist-delegate> tags. */
+export function itemDelegates(item: Item): HelperAsk[] {
+  if (item.kind === "tool" && item.tool === "delegate_paths" && item.status === "ok") {
+    return normalizeDelegateAsks((item.input as { paths?: unknown } | undefined)?.paths).asks
+  }
+  if (item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate")) {
+    return parseDelegates(item.text)
+  }
+  return []
+}
+
+/** Collect all delegation requests across a turn's items (native delegate_paths tool calls and XML tags). */
+export function delegatesInItems(items: readonly Item[]): { asks: HelperAsk[]; key?: string } {
+  const asks: HelperAsk[] = []
+  let key: string | undefined
+  for (const item of items) {
+    const found = itemDelegates(item)
+    if (found.length) { asks.push(...found); key = item.id }
+  }
+  return { asks, key }
+}
+
+export const hasDelegates = (items: readonly Item[]): boolean => items.some(i => itemDelegates(i).length > 0)
 export const oneLine = (text: string, max: number) => { const t = text.replace(/\s+/g, " ").trim(); return t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t }
 /**
  * The beginning of a reply as one line of plain words: no headings, list marks or emphasis. Code and tables are

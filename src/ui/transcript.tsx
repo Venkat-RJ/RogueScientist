@@ -663,7 +663,24 @@ export const ItemView = memo(function ItemView({ item, expanded, full, selected,
           : expanded ? <box paddingLeft={2} paddingBottom={1}><text fg={c.muted} attributes={ITALIC} wrapMode="word">{clipLines(item.text, 60).text}</text></box> : null}
       </box>
     }
-    case "tool": return <ToolRow item={item} expanded={expanded} full={full} selected={selected} width={width} onToggle={onToggle} pendingPermission={pendingPermission} find={find} current={current} plan={plan} agent={agent} cwd={cwd} attached={attached} />
+    case "tool": {
+      if (delegation && !find) {
+        const room = Math.max(10, width - 2 - MARK_W - 1)
+        const card = delegation.helpers.length && delegation.helpers.every(h => h.path)
+          ? <PathsCard delegation={delegation} width={width} open={expanded} selected={selected} onPress={() => onToggle(item.id)} />
+          : <DelegationCard delegation={delegation} lead={lead} width={width} open={expanded} selected={selected} onPress={() => onToggle(item.id)} />
+        return <box id={item.id} flexShrink={0}>
+          {delegation.why ? <box flexShrink={0} marginTop={1} paddingLeft={2} paddingRight={1} flexDirection="row">
+            <text width={MARK_W} flexShrink={0} wrapMode="none" selectable={false}>{"  "}</text>
+            <box flexGrow={1} flexShrink={1} minWidth={0}>
+              {wrapText(delegation.why, room).map((row, i) => <text key={i} fg={c.text} wrapMode="none">{row || " "}</text>)}
+            </box>
+          </box> : null}
+          {card}
+        </box>
+      }
+      return <ToolRow item={item} expanded={expanded} full={full} selected={selected} width={width} onToggle={onToggle} pendingPermission={pendingPermission} find={find} current={current} plan={plan} agent={agent} cwd={cwd} attached={attached} />
+    }
     // What the turn's commands wrote, found in the directory. Under a turn's card it is part of the card.
     case "files": {
       if (inCard && !find) return null

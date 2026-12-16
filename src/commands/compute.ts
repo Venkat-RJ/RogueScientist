@@ -8,7 +8,7 @@ import { coresOf, jobUsed, machineNow, nowLine, standsIdle } from "../compute/no
 import type { ComputeJob } from "../compute/types"
 import { Store } from "../store/db"
 import { availableParallelism } from "node:os"
-import { addedByOthers } from "../board/memory"
+import { pathNews } from "../board/memory"
 import { readScoreFile } from "../board/judge"
 import { lastLocalScore } from "../compute/metrics"
 import { lookedKey } from "../board/order"
@@ -261,26 +261,11 @@ export async function runComputeCli(args: string[]): Promise<number> {
       const asked = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID
       if (asked) { try { const store = new Store(); try { store.set(lookedKey(asked), Date.now()) } finally { store.close() } } catch { /* read from the command's text */ } }
     }
-    // a share the agent that leads changed is said to the path with its next command here, once (share.ts)
+    // a share the agent that leads changed, an end of the path, and what other paths logged since the last command
     if (command !== "allot" && command !== "shares") {
-      try {
-        const store = new Store()
-        try {
-          const now = changedUnheard(store, opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID)
-          const self = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID
-          const over = self ? store.get<PathEnded | null>(pathEndedKey(self), null) : null
-          if (over) process.stderr.write(safe(`The agent that leads ended this path${over.why ? `: ${over.why}` : ""}. Start nothing new on it, and report what you have.`) + "\n")
-          if (now && command !== "mine") process.stderr.write(safe(`The agent that leads changed this path's compute: it is now ${shareText(now.machines)}. Written as: ${shareWritten(now.machines)}.`) + "\n")
-          // and so is what the paths beside it logged since it last ran a command here (board/memory.ts)
-          const me = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID, held = me ? shareOf(store, me) : undefined
-          if (me && held) {
-            const key = `score:heard:${me}`, heard = store.get<number | null>(key, null)
-            const others = addedByOthers(project, heard ?? Number.MAX_SAFE_INTEGER, held.share.path)
-            if (others.upTo !== heard) store.set(key, others.upTo)
-            if (heard !== null && others.line) process.stderr.write(safe(others.line) + "\n")
-          }
-        } finally { store.close() }
-      } catch { /* roguescientist compute mine says it all the same */ }
+      for (const line of pathNews(project, opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID, { skipShare: command === "mine" })) {
+        process.stderr.write(safe(line) + "\n")
+      }
     }
     switch (command) {
       case "resources":

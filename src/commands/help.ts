@@ -7,6 +7,35 @@ import { NVIDIA_KEYS_URL } from "../providers/nvidia"
 import { ZAI_KEYS_URL } from "../providers/zai"
 
 /** The version of Rogue Scientist, as its package says. */
+export const SCORE_HELP = `roguescientist score [status | add [options]]
+
+Reads or safely appends to roguescientist-score.jsonl in the working directory.
+Using "score add" acquires a lockfile so concurrent research paths never interleave
+or corrupt rows, validates fields, and fills --path automatically inside a path.
+
+Examples
+  roguescientist score add --score 0.842 --goal max --name val_auc --noise 0.002 --note "baseline lightgbm"
+  roguescientist score add --score 0.851 --note "added target encoding" --extra '{"model":"lgb_v2","preds":"out/p2.csv"}'
+  roguescientist score add --retracts 4 --note "leaked validation fold"
+
+Options
+  --score <N|nan|inf|-inf>   numeric score of the attempt
+  --goal <min|max>           direction of improvement (min or max)
+  --name <metric>            name of the measure
+  --baseline <N>             baseline score for this measure
+  --noise <N>                empirical noise floor (>= 0)
+  --path <name>              research path name (inferred automatically inside a path)
+  --note <text>              short note on what was tried or learned
+  --origin <own|outside|reference>  origin of the result (outside/reference requires --source)
+  --source <text>            citation, URL, or file for outside/reference results
+  --breaks <rule>            task rule intentionally broken by this attempt
+  --job <id>                 compute job id (job-...)
+  --retracts <row>           1-based row number to retract (requires --note)
+  --extra <json>             JSON object of additional columns (model, preds, seed, etc.)
+  --cwd <dir>                project directory (default: current directory)
+  --as <sessionId>           session id for inferring path name
+  --json                     machine-readable JSON output
+`
 export const VERSION = pkg.version
 
 export const HELP = `Rogue Scientist ${VERSION}
@@ -27,6 +56,7 @@ Usage
   roguescientist think AGENT "question"     one question to an agent that only thinks, and its answer
   roguescientist survey ["what to look for"]
                                             for the agent that leads: a literature survey of what is published, or how it stands
+  roguescientist score add [options]        append one validated row to roguescientist-score.jsonl safely under a lock
   roguescientist path end NAME ["why"]      for the agent that leads: end one of its research paths before its time is up
   roguescientist openrouter [login|models]  connect an account or list free models
   roguescientist nvidia [login|models|logout]  give Rogue Scientist your NVIDIA key, or list the models NVIDIA hosts

@@ -1781,6 +1781,19 @@ by GPT via Codex.
 - **Commands in words have not been seen in a turn that runs in a real
   run.** Seen on a copy of a real conversation and drawn in a test.
 
+## Not yet used by an agent in a real run
+
+- **`roguescientist score add`** (December 16). In run tt13 the lead wrote
+  its rows with Python, as before. The instructions do not name the
+  command; only `roguescientist --help` and `score --help` do. Rows other
+  writers append are not under its lock.
+- **The news of a path through `wait_for_job`.** The lead used the tool in
+  tt13, but news is said only to a path, and no path used it while the run
+  was watched. The instructions still tell paths to wait with
+  `roguescientist compute wait`.
+- **`delegate_paths` held back from a conversation that may not start
+  paths.** Covered by `tests/primitives.test.ts` only.
+
 ## Untested
 
 Linux, Windows, terminals without true colour, screen readers, SSH with high

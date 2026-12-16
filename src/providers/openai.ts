@@ -294,14 +294,16 @@ export class ModelSession implements AgentSession {
           }
           idleReplies = 0
           let answered = 0
+          let delegated = false
           try {
             for (const call of reply.calls) {
               signal.throwIfAborted()
               // the person spoke: what this reply still asked for is not run, the model decides again with their words
               if (this.corrected) break
-              const result = await this.runTool(call, emit)
-              if (scored || led) for (const id of result.match(/\bjob-[0-9a-f]{16}\b/g) ?? []) jobs.add(id)
-              this.messages.push({ role: "tool", tool_call_id: call.id, content: result })
+              const ran = await this.runTool(call, emit)
+              if (scored || led) for (const id of ran.output.match(/\bjob-[0-9a-f]{16}\b/g) ?? []) jobs.add(id)
+              if (call.function.name === "delegate_paths" && ran.ok) delegated = true
+              this.messages.push({ role: "tool", tool_call_id: call.id, content: ran.output })
               answered++
             }
             signal.throwIfAborted()
@@ -312,6 +314,9 @@ export class ModelSession implements AgentSession {
               : "This tool did not return a result."
             for (const call of reply.calls.slice(answered)) this.messages.push({ role: "tool", tool_call_id: call.id, content })
           }
+          // Ending the turn immediately after a successful delegate_paths call lets Helpers start the paths right away
+          // without burning an extra LLM round-trip just to say "paths started".
+          if (delegated && !this.corrected) { endTurn({ type: "turn-end", reason: "completed" }); return }
         }
       } catch (err) {
         const e = err as Error
@@ -331,8 +336,12 @@ export class ModelSession implements AgentSession {
    * connection ended ("The operation was aborted"), and a research path was lost for it (2026-12-07). A refusal the
    * endpoint put into words (a limit, a bad request) is not asked again.
    */
-  /** The tools this conversation has: none where it only thinks, those that change nothing where it may only read. */
-  private get tools(): typeof TOOLS { return this.opts.thinks ? [] : this.opts.permissionMode === "read-only" ? TOOLS.filter(t => !t.gated) : TOOLS }
+  /** The tools this conversation has: none where it only thinks, those that change nothing where it may only read, and delegate_paths only where it may start sub agents. */
+  private get tools(): typeof TOOLS {
+    if (this.opts.thinks) return []
+    const base = this.opts.permissionMode === "read-only" ? TOOLS.filter(t => !t.gated) : TOOLS
+    return this.opts.canDelegate ? base : base.filter(t => t.name !== "delegate_paths")
+  }
   private async complete(id: string, emit: (e: AgentEvent) => void): Promise<ModelReply> {
     const name = this.endpoint.name ?? this.id
     // how many times in a row the endpoint said "not now" and named no time
@@ -732,12 +741,12 @@ export class ModelSession implements AgentSession {
     return { text, calls, finishReason }
   }
 
-  private async runTool(call: any, emit: (e: AgentEvent) => void): Promise<string> {
+  private async runTool(call: any, emit: (e: AgentEvent) => void): Promise<{ output: string; ok: boolean }> {
     const spec = TOOLS.find(t => t.name === call.function.name)
     let args: any = {}
     try { args = call.function.arguments ? JSON.parse(call.function.arguments) : {} }
-    catch { emit({ type: "tool-start", id: call.id, tool: call.function.name, toolKind: "other", title: call.function.name }); emit({ type: "tool-end", id: call.id, status: "error", output: "The model sent arguments that are not valid JSON" }); return "Error: arguments were not valid JSON" }
-    if (!spec) { emit({ type: "tool-start", id: call.id, tool: call.function.name, toolKind: "other", title: call.function.name, input: args }); emit({ type: "tool-end", id: call.id, status: "error", output: "Unknown tool" }); return `Error: unknown tool ${call.function.name}` }
+    catch { emit({ type: "tool-start", id: call.id, tool: call.function.name, toolKind: "other", title: call.function.name }); emit({ type: "tool-end", id: call.id, status: "error", output: "The model sent arguments that are not valid JSON" }); return { ok: false, output: "Error: arguments were not valid JSON" } }
+    if (!spec) { emit({ type: "tool-start", id: call.id, tool: call.function.name, toolKind: "other", title: call.function.name, input: args }); emit({ type: "tool-end", id: call.id, status: "error", output: "Unknown tool" }); return { ok: false, output: `Error: unknown tool ${call.function.name}` } }
     emit({ type: "tool-start", id: call.id, tool: spec.name, toolKind: spec.kind, title: spec.title(args), input: args, paths: typeof args.path === "string" ? [args.path] : undefined })
     const diff = spec.preview?.(args, this.opts.cwd)
     if (diff) emit({ type: "tool-update", id: call.id, diff })
@@ -748,16 +757,16 @@ export class ModelSession implements AgentSession {
           { id: "allow", label: "Allow once", kind: "allow" }, { id: "always", label: `Always allow ${spec.name} this session`, kind: "allow-always" }, { id: "deny", label: "Deny", kind: "deny" } ] } })
       })
       this.abort!.signal.throwIfAborted()
-      if (choice === "deny") { emit({ type: "tool-end", id: call.id, status: "denied" }); return "The user declined this action." }
+      if (choice === "deny") { emit({ type: "tool-end", id: call.id, status: "denied" }); return { ok: false, output: "The user declined this action." } }
     }
     try {
       const result = await spec.run(args, this.opts.cwd, this.abort!.signal, this.opts.sessionId)
       emit({ type: "tool-end", id: call.id, status: result.ok ? "ok" : "error", output: result.output, exitCode: result.exitCode })
-      return result.output
+      return { ok: result.ok, output: result.output }
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err
       emit({ type: "tool-end", id: call.id, status: "error", output: (err as Error).message })
-      return `Error: ${(err as Error).message}`
+      return { ok: false, output: `Error: ${(err as Error).message}` }
     }
   }
 

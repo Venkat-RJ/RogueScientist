@@ -4,7 +4,7 @@
  * components take. Nothing is estimated or filled in: a figure that is not known is left out.
  */
 import type { Item, SessionRecord } from "../../core/types"
-import { parseDelegates, reportOf, type ReportRow } from "../../core/handoff"
+import { delegateWhy, itemDelegates, parseDelegates, reportOf, type ReportRow } from "../../core/handoff"
 import { keptFold, keptFor, keptLast, keptSome, sameAsLast, sameList, sameMap } from "../../core/kept"
 import { providerForRuntime } from "../../collab/runner"
 import { tildify } from "../../store/paths"
@@ -31,10 +31,14 @@ export interface HelperView {
   elapsedMs?: number
   sessionId?: string
 }
-export interface Delegation { helpers: HelperView[]; answered: boolean }
+export interface Delegation { helpers: HelperView[]; answered: boolean; why?: string }
 
 /** The agents an entry asked for, in the order it asked. Empty when it asked for none. */
-export const asksOf = (item: Item) => (item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate") ? asked(item) : [])
+export const asksOf = (item: Item) => (
+  item.kind === "assistant" && !item.streaming && item.text.includes("<roguescientist-delegate") ? asked(item)
+    : item.kind === "tool" && item.tool === "delegate_paths" && item.status === "ok" ? itemDelegates(item)
+    : []
+)
 /** What an answer asked for, read once for the answer as it stands (keptFor). For reading only. */
 const asked = keptFor((answer: Extract<Item, { kind: "assistant" }>) => parseDelegates(answer.text))
 
@@ -86,7 +90,8 @@ export function delegationOf(item: Item, children: SessionRecord[], report: Repo
       elapsedMs: Math.max(0, (row || !running ? Math.min(child.updatedAt, opts.reportAt ?? Infinity) : opts.now) - child.createdAt),
     }
   })
-  return { helpers, answered: !!report }
+  const why = delegateWhy(item)
+  return { helpers, answered: !!report, ...(why ? { why } : {}) }
 }
 
 /**
@@ -321,7 +326,7 @@ const acted = (t: ToolItem) => !!toolSaid(t)?.did
 function standsApart(t: ToolItem): boolean {
   // a wait that is over says nothing more; what a subagent reported, and a message between agents, is worth its row
   const waited = t.toolKind === "agent" && /(^|: )Wait for /.test(t.title)
-  return t.status === "running" || t.status === "pending" || t.status === "denied" || !!t.subagent || !!t.job || t.toolKind === "edit" || (t.toolKind === "agent" && !waited) || !!planSteps(t)
+  return t.status === "running" || t.status === "pending" || t.status === "denied" || !!t.subagent || !!t.job || t.toolKind === "edit" || (t.toolKind === "agent" && !waited) || !!planSteps(t) || asksOf(t).length > 0
 }
 /**
  * The entries of a conversation as the rows it is drawn in: each entry, or a run of quiet steps as one. `alone`

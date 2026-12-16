@@ -8,7 +8,7 @@ import { RESEARCH_HELP } from "../research/cli"
 import { expandHome } from "../store/paths"
 import { COMPUTE_HELP } from "./compute"
 import { Stop } from "./errors"
-import { CONFIG_HELP, DIRECTIONS_HELP, GOAL_HELP, GOOGLE_HELP, GROQ_HELP, HELP, HUGGINGFACE_HELP, IDEAS_HELP, LINES_HELP, NVIDIA_HELP, PATH_HELP, RESUME_HELP, RUN_HELP, SESSIONS_HELP, SPENT_HELP, STATUS_HELP, SURVEY_HELP, THINK_HELP, ZAI_HELP } from "./help"
+import { CONFIG_HELP, DIRECTIONS_HELP, GOAL_HELP, GOOGLE_HELP, GROQ_HELP, HELP, HUGGINGFACE_HELP, IDEAS_HELP, LINES_HELP, NVIDIA_HELP, PATH_HELP, RESUME_HELP, RUN_HELP, SCORE_HELP, SESSIONS_HELP, SPENT_HELP, STATUS_HELP, SURVEY_HELP, THINK_HELP, ZAI_HELP } from "./help"
 import { listed, quoted } from "./output"
 
 /** Options that take no value. Every other option takes one. */
@@ -28,6 +28,7 @@ export const COMMANDS = {
   directions: { options: ["as", "json"], help: DIRECTIONS_HELP },
   think: { options: ["as", "model", "cwd"], help: THINK_HELP },
   survey: { options: ["as"], help: SURVEY_HELP },
+  score: { options: ["cwd", "as", "json", "score", "goal", "name", "baseline", "noise", "path", "note", "origin", "source", "breaks", "job", "retracts", "extra"], help: SCORE_HELP },
   config: { options: ["json"], help: CONFIG_HELP },
   research: { options: [], help: RESEARCH_HELP },
   openrouter: { options: [], help: "roguescientist openrouter login   Connect through your browser.\nroguescientist openrouter models  List free tool-capable models.\n" },

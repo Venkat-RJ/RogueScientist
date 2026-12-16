@@ -300,6 +300,8 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/directions.test.ts` | Directions: the lines an answer of a mind from outside ends with, two minds naming one direction, a row taken by a path, set aside or with no answer, read from a real record (only answers given whole), `roguescientist directions` and `aside`, a path that reads like the most worked line held back until every row has an answer, and a path of another kind not. With it: a line of work against itself (its own best, its gains, attempts since), and the spread of attempts over the lines |
 | `tests/codex-thread.test.ts` | A conversation as one thread of Codex: the whole conversation in the first call and only what was added in each later one, a new thread when what Rogue Scientist holds changed, a failed turn, a wait, a call that is stopped, a thread that fills what the model takes. One test runs the installed Codex in its server mode against a local stand-in for the service and reads the requests: one name for the conversation in every call, each call the one before it with more at its end, no tool, and the person's tool server and end-of-turn program not started |
 | `tests/codex-model.test.ts`, `tests/model-harness.test.ts`, `tests/limits.test.ts` | The Codex and Claude routes: reading a reply, why a call failed, shortening a long conversation, provider switching, usage limits |
+| `tests/primitives.test.ts` | Three tools agents have beside the tags and commands: `roguescientist score add` (a row written under a lock with its `time`, a best within the noise said as such), `wait_for_job` (waiting on jobs inside Rogue Scientist, with the same news of the path as a `compute` command), and `delegate_paths` (offered only where paths may be started, a `why` required, an answer that says the request is checked when the turn ends, a task of one word refused), and the schema Codex is given for a tool whose arguments hold a list of objects |
+| `tests/review-fixes.test.ts` | The fixes of a review of December 16: a session freed when it is done, the reset time a service names read in its three forms and a wait it names kept as often as it names one, Claude's room in context, replies read as JSON before markup, tags inside code not taken for requests, and the other fixes of that commit (e92425b) |
 | `tests/collab.test.ts` | Workflows: sequence, parallel, review loop, limits, stopping, a run carried out by another Rogue Scientist, and a git worktree for each agent |
 
 ### Histories of other tools
@@ -1128,6 +1130,29 @@ no time named, so it cannot ask again at once without end.
 with the cap put back. Not seen in a run yet: a research path freed at
 the end of its hour (`Lab.closeIdle`), and a turn of a free model that
 waits out a service's limit.
+
+Run tt13, the same evening, was a fresh Titanic run on three new tools
+(`roguescientist score add`, `wait_for_job`, `delegate_paths`), with the
+instructions as they were and the same lead, sentence and no judge. The
+first start of it went to a General conversation: the key for Laboratory
+was lost while the list of models closed. It was stopped at 35 seconds and
+started again on a new folder and home, with Laboratory read on the
+screen before the sentence went. In its first three minutes the lead used
+`wait_for_job` for its baseline job and was given its state, the end of
+its log and its score in one answer, and asked for four paths with
+`delegate_paths`; the sentence of why was shown above the card of the
+paths. In that first call every task was the one word `TASK_PLACEHOLDER`,
+and all four paths started on it. The lead saw it 47 seconds later and
+asked for them again with the whole task, and later wrote the task to a
+file and gave each path a short task that names it. A task of one word is
+now refused: by the tool at the call, so that nothing starts and the turn
+goes on, and for a tag with what is missing before paths can start. The
+two tests fail without it. In the same minutes the three paths on GPT via
+Codex failed at their start: the subscription had reached its limit after
+tt12, and each was said as a failure with the time it is back. Not seen in
+the run: `roguescientist score add` (the lead wrote its rows with Python
+as before; the command is named only in `--help`), and the news of a path
+carried by `wait_for_job`, since no path had used it yet.
 
 The review's script, run again: its three controls and the three checks
 of the judge pass. Its last check asks for a draft after a second

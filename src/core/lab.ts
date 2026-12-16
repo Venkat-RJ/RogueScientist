@@ -85,6 +85,8 @@ export class Lab {
   onSessionDeleted: Array<(sessionId: string) => void> = []
   /** Extra standing instructions for a session's agent, on top of the ones in the config file. */
   instructionsFor?: (s: LiveSession) => string | undefined
+  /** Whether a session may delegate work to sub agents (set by Helpers). */
+  canDelegate?: (s: LiveSession) => boolean
   /** Rogue Scientist's own questions to the person that are still unanswered, by session and request. */
   private questions = new Map<string, (optionId: string | undefined) => void>()
 
@@ -623,6 +625,7 @@ export class Lab {
       ...(s.thinks ? { thinks: true } : {}),
       instructions: s.thinks ? undefined : [this.config.instructions, project && projectFileSaid(project), this.sharedInstructions, this.instructionsFor?.(s), catalog].filter(x => x?.trim()).join("\n\n") || undefined,
       settings: this.config.providers[provider.id], mcpServers: this.config.mcp_servers, led: this.spaceOf(s) === "laboratory",
+      ...(!s.thinks && this.canDelegate?.(s) ? { canDelegate: true } : {}),
     })
     s.conn = conn
     // said in the activity log once for a conversation, and again only where the file has changed since

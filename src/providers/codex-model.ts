@@ -46,18 +46,38 @@ async function catalog(cli: string) {
 
 const replyProtocol = "You are the language model for Rogue Scientist. Rogue Scientist supplies the history and executes its tools. In the reply object, use the key answer for a final answer, or the requested tool's name for its arguments. Set unused optional arguments to null. Use the tool results in the history. A later message holds only what was added to the history since your last reply."
 
-// Structured Outputs requires every property to be required. Represent optional tool
-// arguments with null on the wire and omit them before invoking a Rogue Scientist tool.
+// Structured Outputs requires every property on every object (including nested objects inside arrays) to be required.
+// Represent optional tool arguments with null on the wire and omit them recursively before invoking a tool.
+function strictNode(schema: unknown): unknown {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return schema
+  const s = schema as Record<string, unknown>
+  if (s.type === "object" && s.properties && typeof s.properties === "object") {
+    const required = Array.isArray(s.required) ? s.required as string[] : []
+    const props = Object.entries(s.properties as Record<string, unknown>).map(([key, field]) => {
+      const strictField = strictNode(field)
+      return [key, required.includes(key) ? strictField : { anyOf: [strictField, { type: "null" }] }]
+    })
+    return { ...s, type: "object", properties: Object.fromEntries(props), required: Object.keys(s.properties as Record<string, unknown>), additionalProperties: false }
+  }
+  if (s.type === "array" && s.items) {
+    return { ...s, items: strictNode(s.items) }
+  }
+  return s
+}
+
+function stripNulls(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripNulls)
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== null).map(([k, v]) => [k, stripNulls(v)]))
+  }
+  return value
+}
+
 function replySchema(tools: CompletionRequest["tools"]) {
   const object = (properties: Record<string, unknown>) => ({
     type: "object", properties, required: Object.keys(properties), additionalProperties: false,
   })
-  const choices = tools.map(tool => {
-    const required = tool.parameters.required as string[]
-    const properties = Object.entries(tool.parameters.properties as Record<string, unknown>)
-      .map(([key, field]) => [key, required.includes(key) ? field : { anyOf: [field, { type: "null" }] }])
-    return object({ [tool.name]: object(Object.fromEntries(properties)) })
-  })
+  const choices = tools.map(tool => object({ [tool.name]: strictNode(tool.parameters) }))
   return object({ reply: { anyOf: [object({ answer: { type: "string" } }), ...choices] } })
 }
 
@@ -69,7 +89,7 @@ export function decodeCodexReply(text: string, tools: CompletionRequest["tools"]
   const [name, value] = Object.entries(reply)[0]!
   if (name === "answer" && typeof value === "string") return { text: value, calls: [] }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new InvalidReplyFormat("Invalid Codex tool arguments.")
-  const args = Object.fromEntries(Object.entries(value).filter(([, field]) => field !== null))
+  const args = stripNulls(value)
   return decodeReply(JSON.stringify({ tool: name, arguments: args }), tools, "Codex")
 }
 

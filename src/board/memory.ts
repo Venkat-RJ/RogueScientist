@@ -17,6 +17,8 @@ import { precise, preciseAll } from "../core/format"
 import { readScoreFile } from "./judge"
 import { provenanceOf } from "./provenance"
 import { provenanceLine } from "./provenance-text"
+import { changedUnheard, pathEndedKey, shareOf, shareText, shareWritten, type PathEnded } from "../compute/share"
+import { Store } from "../store/db"
 
 /** A file larger than this is named and not read: instructions are written before the agent starts, and must not wait. */
 const MOST_BYTES = 8 * 1024 * 1024
@@ -99,6 +101,34 @@ export function addedByOthers(cwd: string, after: number, mine: string): { upTo:
   // with no score fail: counted here as failed, a path's note of what it observed read as a failed attempt
   const failed = added.filter(r => (r.out && r.out.by !== "measure") || (!r.out && !r.none && !Number.isFinite(r.score))).length
   return { upTo, line: `Since your last compute command, ${precise(added.length)} ${added.length === 1 ? "attempt was" : "attempts were"} added to ${SCORE_FILE} by others${failed ? ` (${precise(failed)} failed or ${failed === 1 ? "does" : "do"} not count)` : ""}.${said.length ? ` The best new one of each: ${said.join("; ")}.` : ""}${read.best ? ` The best of all attempts is ${precise(read.best.score)}.` : ""}` }
+}
+
+/**
+ * The three pieces of news a path hears when it checks compute or waits on a job: the agent that leads ended this
+ * path, the agent that leads changed this path's compute share, and what other paths logged to the score file since
+ * the path last checked. Shared between `roguescientist compute ...` and the `wait_for_job` tool so waiting inside
+ * Rogue Scientist carries the same news as `compute wait`.
+ */
+export function pathNews(project: string, sessionId: string | undefined, opts: { skipShare?: boolean } = {}): string[] {
+  if (!sessionId) return []
+  const lines: string[] = []
+  try {
+    const store = new Store()
+    try {
+      const now = changedUnheard(store, sessionId)
+      const over = store.get<PathEnded | null>(pathEndedKey(sessionId), null)
+      if (over) lines.push(`The agent that leads ended this path${over.why ? `: ${over.why}` : ""}. Start nothing new on it, and report what you have.`)
+      if (now && !opts.skipShare) lines.push(`The agent that leads changed this path's compute: it is now ${shareText(now.machines)}. Written as: ${shareWritten(now.machines)}.`)
+      const held = shareOf(store, sessionId)
+      if (held) {
+        const key = `score:heard:${sessionId}`, heard = store.get<number | null>(key, null)
+        const others = addedByOthers(project, heard ?? Number.MAX_SAFE_INTEGER, held.share.path)
+        if (others.upTo !== heard) store.set(key, others.upTo)
+        if (heard !== null && others.line) lines.push(others.line)
+      }
+    } finally { store.close() }
+  } catch { /* roguescientist compute mine says it all the same */ }
+  return lines
 }
 
 /** What a helper is told about the score its asker keeps, when there is one: where it is and how to add to it. */
