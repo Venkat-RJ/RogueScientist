@@ -703,7 +703,10 @@ characters. What does not fit is counted, as reports and as entries of the
 brief, and the lead is told where it is: `roguescientist path NAME all` gives
 every report of the path a name means now, and `roguescientist paths --json`
 every report of every path, which is where those of an earlier path of a
-name used again are. A mind from outside runs no command: it is told how
+name used again are. That holds also where the path a name means now has
+reported nothing yet: what an earlier path of its name wrote in this study
+is counted and said to be elsewhere, and nothing of it is said as the new
+path's. A mind from outside runs no command: it is told how
 many were left out and that its notes are partial. The latest report of
 every path is kept before any earlier one. What the brief refuted or set aside, with why, is
 kept before the rest of the brief, and each is said as it was written: a path
@@ -877,6 +880,18 @@ Rogue Scientist ends a goal in these cases:
      the same number: the goal ends, and its end says "the judge printed the
      same for row N". It prints another: the row is out, the agent is told
      with what the judge printed, and the goal goes on.
+   - The judge's own number is what reaches the score. A judge that printed
+     0.9 agrees with a row of 0.9004, so the row is no wrong claim, and a
+     goal of "above 0.9" is not reached by it: the agent is told so once,
+     with the next request to go on, and the judge is not run on that row
+     again.
+   - A verdict is of the files the judge's command was given for the row:
+     every word a blank of the row fills that names a file, also after an
+     "=". Where one of them holds something else now, or is gone, the
+     verdict confirms nothing: the goal is not ended by it, a saved goal is
+     taken up again, and the judge runs on the row anew. A file that
+     changed while the judge ran gives no verdict. A folder a row names is
+     not read, and a judge that is given no file is as it was.
    - The judge gives no verdict (it failed, it ran out of time, or the
      conversation is not in `allow-all`, where the judge does not start by
      itself): the goal waits for the person, with one row in the Inbox. "Run
@@ -912,7 +927,12 @@ Rogue Scientist ends a goal in these cases:
      work may use and must keep, what the brief found and set aside, how the
      paths' reports begin, and the rows written since the goal began, each as
      it stands. A best that is a row from before the goal is said as that.
-     Until December 16 it read the whole conversation by itself, and was
+     A row is from before the goal while the file still begins with the rows
+     the goal began with: the goal keeps how many there were and what they
+     said. Where rows were replaced or removed since, a row is from before
+     only where Rogue Scientist's own record saw that very row then, every
+     other row is shown, and the model is told that when a row was written
+     is not known. Until December 16 it read the whole conversation by itself, and was
      given rows of a study before, an agent's goal as the person's, and a
      note with no score as "failed, no score";
    - another model is asked first, never one whose service has said that a
@@ -1386,7 +1406,11 @@ requires:
 - a completed second job,
 - a `verified_local` metric naming the subject job,
 - and a matching checksum for at least one subject artifact staged by the
-  checker.
+  checker. Where the checker staged files of the subject that differ, its
+  metric names the one it checked in `subjectFile`, and the score is that
+  file's alone (with the same bytes under another name). Where it names
+  none, or one it did not stage, nothing is verified and the command says
+  so: that a file was staged does not say it was read.
 
 The checker determines whether the evaluation itself is sound.
 

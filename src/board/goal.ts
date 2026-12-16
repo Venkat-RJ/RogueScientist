@@ -168,9 +168,16 @@ export function bestScore(cwd: string, pace?: PaceAsked): {
   const note = read.best.row.note, n = read.best.n
   // a time is a number of seconds or of milliseconds, or a date as text
   const when = (time: unknown) => (typeof time === "string" ? Date.parse(time) : typeof time === "number" ? (time < 1e11 ? time * 1000 : time) : NaN)
-  const told = when(read.best.row.time)
+  // When a row was written is when Rogue Scientist first saw it, where its own record has the row (seenTimes), and
+  // what the row says only where it has not: the time in a row is what an agent wrote. In a live run (2026-12-16) a
+  // path wrote the time of its last gain 28 minutes ahead of the clock. The pace read the record already, and the
+  // best that stands did not: nothing was said of it until the clock had passed that time, and then it had to stand
+  // for the 42 minutes the gain seemed to have taken, where it had taken 14.
+  const seen = seenTimes(cwd)
+  const written = (r: { n: number; row: Record<string, unknown> } | undefined) => (r ? seen.get(r.n) ?? when(r.row.time) : NaN)
+  const told = written(read.best)
   const slow = pace?.round && pace.since !== undefined && pace.target !== undefined
-    ? paceNow(read, { since: pace.since, now: pace.now ?? Date.now(), round: pace.round, target: pace.target, ...(pace.others ? { others: true } : {}), ...(pace.gone ? { gone: pace.gone } : {}), seen: seenTimes(cwd) })
+    ? paceNow(read, { since: pace.since, now: pace.now ?? Date.now(), round: pace.round, target: pace.target, ...(pace.others ? { others: true } : {}), ...(pace.gone ? { gone: pace.gone } : {}), seen })
     : undefined
   let last: (typeof read.rows)[number] | undefined
   let before: number | undefined
@@ -179,7 +186,7 @@ export function bestScore(cwd: string, pace?: PaceAsked): {
     if (r.out || !Number.isFinite(r.score)) continue
     if (!last || realGain(last.score, r.score, read.goal, pace.target, start, noiseOf(r, read))) { before = last?.score; last = r }
   }
-  const gained = last && last.n !== n && beats(read.best.score, last.score, read.goal) ? last : undefined, gainedAt = when(gained?.row.time)
+  const gained = last && last.n !== n && beats(read.best.score, last.score, read.goal) ? last : undefined, gainedAt = written(gained)
   // the best is read against the noise its own row says, as every row is (noiseOf)
   const noise = noiseOf(read.best, read)
   // Inside the noise: no best since the last gain was beyond the noise its row is read against (bestSteps). The
@@ -190,7 +197,7 @@ export function bestScore(cwd: string, pace?: PaceAsked): {
   const ahead = (from: number) => pace?.target !== undefined && Number.isFinite(pace.target) && beats(pace.target, from, read.goal!)
   return {
     best: read.best.score, ...(read.best.outside ? { outside: true as const, ...(read.own ? { own: read.own.score } : {}) } : {}), goal: read.goal, ...(read.name ? { name: read.name } : {}), ...(noise !== undefined ? { noise } : {}), tried: read.tried, ...(typeof note === "string" && note ? { note } : {}), since: read.rows.filter(r => r.n > n).length, ...(Number.isFinite(told) ? { at: told } : {}),
-    ...(last ? { gained: { n: last.n, score: last.score, ...(before !== undefined ? { from: before } : {}), ...(Number.isFinite(when(last.row.time)) ? { at: when(last.row.time) } : {}), ...(typeof last.row.path === "string" && last.row.path.trim() ? { path: last.row.path.trim() } : {}), ...(last.outside ? { outside: true as const } : {}) } } : {}),
+    ...(last ? { gained: { n: last.n, score: last.score, ...(before !== undefined ? { from: before } : {}), ...(Number.isFinite(written(last)) ? { at: written(last) } : {}), ...(typeof last.row.path === "string" && last.row.path.trim() ? { path: last.row.path.trim() } : {}), ...(last.outside ? { outside: true as const } : {}) } } : {}),
     ...(slow ? { pace: slow } : {}),
     ...(gained ? { moved: { ...(noise !== undefined && !beyondSince ? { within: noise } : {}), toGo: ahead(gained.score), ...(pace?.others && ahead(gained.score) ? { others: pace.target } : {}), was: gained.score, ...(Number.isFinite(gainedAt) ? { at: gainedAt } : {}), since: read.rows.filter(r => r.n > gained.n).length } } : {}),
   }

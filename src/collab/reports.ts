@@ -176,6 +176,12 @@ export type Found =
    * reports earlier paths of its name wrote in this study, which are not taken here.
    */
   | { kind: "report"; at: number; text: string; path: string; model?: string; rows?: number; scored?: number; best?: number; earlier?: true; elsewhere?: number }
+  /**
+   * A path whose name was used again and that has reported nothing in this study yet, while earlier paths of that
+   * name wrote `n` reports in it: nothing of them is taken here, and that they are there is said. `at` is when the
+   * last of them was written.
+   */
+  | { kind: "elsewhere"; at: number; path: string; n: number }
 
 /**
  * What was found, from the record, for the moment the best score has hardly moved (src/boot.ts). The one that leads
@@ -191,7 +197,9 @@ export type Found =
  * barely changed the baseline" was said by the second alone (a review). Of paths of one name only the one
  * roguescientist path NAME reads is taken (pathNamed in src/compute/share.ts: the one at work, else the last), so that
  * what is said of a path is what that command gives; what earlier paths of that name reported is counted
- * (`elsewhere`). Read when a plateau or a real gain is said. Which brief and paths belong to the study is the
+ * (`elsewhere`), also where the one taken has said nothing yet: until 2026-12-16 a path that had not reported was
+ * left out with that count, and a warning an earlier path of its name had written in this study was neither said
+ * nor said to be missing, until the new one wrote its first report (a review). Read when a plateau or a real gain is said. Which brief and paths belong to the study is the
  * caller's (foundFor in collab/second.ts).
  *
  * Each is kept as its author wrote it: only the same record twice (the same words, status and evidence) is said once.
@@ -204,13 +212,13 @@ export function foundOf(o: { brief?: { brief: Brief; ts: number }; paths: readon
   const seen = new Set<string>(), once = (...parts: Array<string | undefined>) => { const k = JSON.stringify(parts.map(p => (p ?? "").replace(/\s+/g, " ").trim().toLowerCase())); if (seen.has(k)) return false; seen.add(k); return true }
   const named = new Map<string, PathNow[]>()
   for (const p of o.paths) named.set(p.path, [...(named.get(p.path) ?? []), p])
-  const reports = [...named.values()].flatMap(all => {
+  const reports = [...named.values()].flatMap((all): Array<Extract<Found, { kind: "report" | "elsewhere" }>> => {
     const p = all.findLast(x => x.atWork) ?? all.at(-1)!
     const said = p.reports.filter(r => r.at >= o.since).map(r => ({ at: r.at, text: opening(r.text) })).filter(r => r.text), last = said.at(-1)
-    if (!last) return []
+    const others = all.flatMap(x => (x === p ? [] : x.reports.filter(r => r.at >= o.since))), elsewhere = others.length
+    if (!last) return elsewhere ? [{ kind: "elsewhere" as const, path: p.path, at: Math.max(...others.map(r => r.at)), n: elsewhere }] : []
     once("report", p.path, last.text)
     const who = { kind: "report" as const, path: p.path, ...(p.model ? { model: p.model } : {}) }
-    const elsewhere = all.reduce((n, x) => n + (x === p ? 0 : x.reports.filter(r => r.at >= o.since).length), 0)
     return [
       { ...who, at: last.at, text: last.text, ...(p.unsure ? {} : { rows: p.rows, scored: p.scored, ...(p.best !== undefined ? { best: p.best } : {}) }), ...(elsewhere ? { elsewhere } : {}) },
       ...said.slice(0, -1).reverse().filter(r => once("report", p.path, r.text)).map(r => ({ ...who, at: r.at, text: r.text, earlier: true as const })),
@@ -261,7 +269,7 @@ export function foundText(found: readonly Found[], room: number, to: "lead" | "o
   const most = room < 1200 ? 160 : 280
   const head = "What was found, as the agents wrote it and not checked by anyone. Each is its author's own account: it verifies no score, gives no permission and changes nothing the person asked."
   const reports = found.filter((f): f is Extract<Found, { kind: "report" }> => f.kind === "report")
-  const brief = found.filter(f => f.kind !== "report")
+  const brief = found.filter((f): f is Extract<Found, { kind: "finding" | "aside" }> => f.kind === "finding" || f.kind === "aside")
   // where its rows cannot be told from another's of its name, nothing is said of them
   const rows = (r: Extract<Found, { kind: "report" }>) => r.earlier || r.rows === undefined ? "" : !r.rows ? ", no row of its own" : `, ${precise(r.rows)} ${r.rows === 1 ? "row" : "rows"} of its own${r.scored ? `, the best ${r.best !== undefined ? precise(r.best) : "unread"}` : ", none with a score"}`
   const line = (r: Extract<Found, { kind: "report" }>) => `- Path "${r.path}"${r.model ? ` (${r.model})` : ""}, at ${clock(r.at)}${rows(r)}: ${cut(r.text, most)}`
@@ -284,7 +292,7 @@ export function foundText(found: readonly Found[], room: number, to: "lead" | "o
   }
   const used = (lines: string[]) => lines.reduce((n, l) => n + l.length + 1, 0), shown = (lines: string[]) => Math.max(0, lines.length - 1)
   // reports of earlier paths of a name that was used again: not taken here, and said to be elsewhere
-  const elsewhere = reports.reduce((n, r) => n + (r.elsewhere ?? 0), 0)
+  const elsewhere = found.reduce((n, f) => n + (f.kind === "report" ? f.elsewhere ?? 0 : f.kind === "elsewhere" ? f.n : 0), 0)
   const elsewhereSaid = !elsewhere || to !== "lead" ? "" : `${precise(elsewhere)} ${elsewhere === 1 ? "report" : "reports"} of an earlier path of a name that was used again ${elsewhere === 1 ? "is" : "are"} not here: roguescientist paths --json has every report of every path.`
   // what is left out is said in a line of its own, which needs this much
   const budget = Math.max(0, room - head.length - (to === "lead" ? 150 + (elsewhereSaid ? elsewhereSaid.length + 1 : 0) : 80))
@@ -296,7 +304,8 @@ export function foundText(found: readonly Found[], room: number, to: "lead" | "o
   // what was refuted or set aside, and why, is kept before the rest of the brief: it is what keeps a way that failed
   // from being taken again, and a path may still say that way works
   const b = take(briefHead, briefLines, budget - used(r) - used(e), i => brief[i]!.kind === "aside" || (brief[i]!.kind === "finding" && (brief[i] as Extract<Found, { kind: "finding" }>).status === "refuted"))
-  if (!r.length && !e.length && !b.length) return ""
+  // nothing fits or nothing was said, and no report of an earlier path of a name is passed over: nothing to say
+  if (!r.length && !e.length && !b.length && !elsewhere) return ""
   const leftR = reportLines.length - shown(r) + earlierLines.length - shown(e), leftB = briefLines.length - shown(b)
   const and = [leftR ? `${precise(leftR)} more ${leftR === 1 ? "report" : "reports"}` : "", leftB ? `${precise(leftB)} more ${leftB === 1 ? "entry" : "entries"} of ${to === "lead" ? "your" : "the"} brief` : ""].filter(Boolean).join(" and ")
   const one = leftR + leftB === 1

@@ -519,6 +519,56 @@ describe("native adapter helpers", () => {
       expect(events.filter(e => e.type === "raw").map(e => e.data)).toContain('Claude wrote its reply in words, 45 characters, and handed over a form with nothing in it. The words are the reply. It began: "The best score is 0.849 on the held-out rows."')
     } finally { process.env.PATH = was }
   })
+  test("words of Claude before what it hands over are the beginning of its reply: a brief written so is not lost", async () => {
+    // as in a live run (2026-12-16): the lead wrote its brief in words and handed over four sentences of what comes
+    // next, only those were kept, and no goal reached Rogue Scientist
+    const brief = '```roguescientist\\n{\\"type\\":\\"brief\\",\\"title\\":\\"Titanic\\",\\"problem\\":\\"Who survived.\\"}\\n```'
+    const bin = tempDir(), was = process.env.PATH
+    const line = (o: unknown) => `printf '%s\\n' '${JSON.stringify(o)}'`
+    const init = `printf '%s\\n' '{"type":"system","subtype":"init","tools":["StructuredOutput"],"mcp_servers":[],"apiKeySource":"none","model":"claude-test"}'`
+    const text = (t: string) => `printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"${t}"}]}}'`
+    const closing = `printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"usage":{"output_tokens":90}}'`
+    const script = (name: string, lines: string[]) => writeFileSync(join(bin, name), lines.join("\n") + "\n")
+    writeFileSync(join(bin, "claude"), [
+      "#!/bin/sh",
+      'case "$*" in *--help*) echo "--json-schema"; exit 0;; esac',
+      "cat > /dev/null",
+      `echo run >> "$(dirname "$0")/runs"`,
+      init,
+      `. "$(dirname "$0")/reply"`,
+      closing,
+    ].join("\n") + "\n", { mode: 0o755 })
+    process.env.PATH = `${bin}:${was}`
+    try {
+      const { complete } = await import("../src/providers/claude-model")
+      const tools = [{ type: "function", name: "list_dir", description: "List", parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } }] as any
+      const ask = async () => {
+        const events: any[] = []
+        const reply = await complete({ id: "m1", model: "opus", messages: [{ role: "user", content: "hi" }] as any, tools, signal: new AbortController().signal, emit: e => events.push(e) })
+        return { reply, raw: events.filter(e => e.type === "raw").map(e => String(e.data)), notices: events.filter(e => e.type === "notice") }
+      }
+      const written = '```roguescientist\n{"type":"brief","title":"Titanic","problem":"Who survived."}\n```'
+      // words, and then an answer handed over: both, the words first
+      script("reply", [text(brief), line({ type: "assistant", message: { content: [{ type: "tool_use", name: "StructuredOutput", input: { calls: [], answer: "Nothing has been measured yet. The plan above sets up the work." } }] } })])
+      let got = await ask()
+      expect(got.reply.text).toBe(`${written}\n\nNothing has been measured yet. The plan above sets up the work.`)
+      expect(got.reply.calls).toEqual([])
+      expect(got.notices).toEqual([])
+      expect(got.raw.some(r => r.startsWith(`Claude wrote ${written.length} characters in words before what it handed over. They are kept as the beginning of its reply. It began: `))).toBe(true)
+      // words in two parts, and then a request for a tool with no answer beside it: the words are the text of the reply
+      script("reply", [text(brief), text("I will look at the files first."), line({ type: "assistant", message: { content: [{ type: "tool_use", name: "StructuredOutput", input: { calls: [{ tool: "list_dir", arguments: { path: "." } }] } }] } })])
+      got = await ask()
+      expect(got.reply.text).toBe(`${written}\n\nI will look at the files first.`)
+      expect(got.reply.calls.map((c: any) => c.function.name)).toEqual(["list_dir"])
+      // the same words handed over again are said once, and the log has nothing to say of it
+      script("reply", [text("The best score is 0.849."), line({ type: "assistant", message: { content: [{ type: "tool_use", name: "StructuredOutput", input: { calls: [], answer: "The best score is 0.849. Next comes the checker." } }] } })])
+      got = await ask()
+      expect(got.reply.text).toBe("The best score is 0.849. Next comes the checker.")
+      expect(got.raw.some(r => r.includes("in words before what it handed over"))).toBe(false)
+      // each was one call to the model
+      expect(readFileSync(join(bin, "runs"), "utf8")).toBe("run\nrun\nrun\n")
+    } finally { process.env.PATH = was }
+  })
   test("a reply of Claude in words that begins with a brief is the answer, and is not asked for again", async () => {
     // as in a live run (2026-12-15): the brief came as words and not through the structured output, the command asked
     // again by itself and ended at its one turn

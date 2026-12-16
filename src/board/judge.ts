@@ -15,13 +15,15 @@
  * in the file itself, with a row of the form {"retracts": N, "note": "why"}.
  */
 import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { createHash } from "node:crypto"
+import { isAbsolute, join } from "node:path"
 import { rogueScientistHome } from "../store/paths"
 import { SCORE_FILE } from "../core/name"
 import { readScore, type ScoreRead, type ScoreRow } from "./score"
 import { precise } from "../core/format"
 import { FEED_LIMITS, parseRow, type Disproved } from "./feed"
 import { rowHash } from "./row-identity"
+import { currentDigest } from "../research/verification-status"
 
 export const JUDGE_OPENING = "Rogue Scientist ran the judge"
 export interface JudgeSetting { command: string; setAt: number }
@@ -162,6 +164,18 @@ export function scoreLines(cwd: string, name = SCORE_FILE): number | null | unde
   const h = heldScore(join(cwd, name))
   return h ? h.n + (h.rest.trim() ? 1 : 0) : h
 }
+/**
+ * What the first `n` rows of a directory's score file say, as one mark: the same for as long as those rows are there
+ * as they were written. Undefined where the file has fewer rows or cannot be read. Kept with a goal for the rows
+ * that were there when it began (Kept.rows0h): their count alone does not say whether they are still the same rows.
+ */
+export function scoreMark(cwd: string, n: number, name = SCORE_FILE): string | undefined {
+  if (!(n > 0)) return undefined
+  try {
+    const lines = readFileSync(join(cwd, name), "utf8").split("\n").map(t => t.trim()).filter(Boolean)
+    return lines.length < n ? undefined : createHash("sha256").update(lines.slice(0, n).join("\n")).digest("hex").slice(0, 16)
+  } catch { return undefined }
+}
 /** The best row of a directory's score file: the first that has the best score, of the rows that count. */
 export function bestRow(cwd: string): { best: ScoreRow; goal: "min" | "max"; tried: number } | undefined {
   const read = readScoreFile(cwd)
@@ -204,6 +218,44 @@ export function sameScore(judged: { value: number; text: string }, claimed: numb
   return Math.abs(judged.value - claimed) <= 0.5 * Math.pow(10, -decimals) * (1 + 1e-9)
 }
 
+/** A file the judge's command was given, as the row names it, and what it held when the judge ran. */
+export interface JudgedFile { path: string; sha256: string }
+/**
+ * The files a judge's command is given for a row: every word of the command that a blank of the row fills and that
+ * names a file there, by itself or after an "=" ("--preds={preds}"). Each with what it holds now. A word that names
+ * no file is a word (a model's name, a seed), and a folder is not read: what is in it is not bound. Undefined where
+ * a file is there and cannot be read, or changed while it was read.
+ */
+export function judgeFiles(cwd: string, command: string, row: Record<string, unknown>): JudgedFile[] | undefined {
+  const split = splitCommand(command), built = judgeArgv(command, row)
+  if ("error" in split || "error" in built) return []
+  const out: JudgedFile[] = [], seen = new Set<string>()
+  for (const [i, word] of split.words.entries()) {
+    if (!/\{[A-Za-z_][\w.-]*\}/.test(word)) continue
+    const said = built.argv[i]!
+    for (const path of new Set([said, said.slice(said.lastIndexOf("=") + 1)])) {
+      if (!path || seen.has(path)) continue
+      const full = isAbsolute(path) ? path : join(cwd, path)
+      let file = false
+      try { file = statSync(full).isFile() } catch { /* nothing there: a word */ }
+      if (!file) continue
+      let sha256: string | undefined
+      try { sha256 = currentDigest(full) } catch { /* not readable */ }
+      if (!sha256) return undefined
+      seen.add(path); out.push({ path, sha256 })
+    }
+  }
+  return out
+}
+/**
+ * Whether a verdict still holds for the files it was given: each is there and holds what it held when the judge ran.
+ * A verdict of a judge that was given no file holds. An unchanged file is not read again (currentDigest keeps what
+ * it read by the file's size and times), so this may be asked wherever a verdict is about to decide something.
+ */
+export function judgedHolds(cwd: string, j: Pick<Judged, "files">): boolean {
+  return (j.files ?? []).every(f => { try { return currentDigest(isAbsolute(f.path) ? f.path : join(cwd, f.path)) === f.sha256 } catch { return false } })
+}
+
 export interface Judged {
   at: number; ms: number
   /** Which row was judged and what it claims. */
@@ -214,6 +266,12 @@ export interface Judged {
   /** Why there is no verdict: the command could not be run, ended with a fault, ran too long, or ended in a line without a number. */
   failed?: string
   command: string
+  /**
+   * The files the command was given for the row, with what each held (judgeFiles): the verdict is of those bytes.
+   * A row of 0.94 the judge had confirmed kept its goal reached after the file behind it was replaced by one that
+   * scores 0.51 (a review, 2026-12-16). Left out where the command was given no file.
+   */
+  files?: JudgedFile[]
   /** The last lines of what it printed. */
   tail: string
 }
@@ -273,6 +331,9 @@ export async function runJudge(cwd: string, timeoutMs = 10 * 60_000, of?: number
   running.add(cwd)
   const started = Date.now()
   try {
+    // what the files it is given hold, before it runs and after: a verdict is of bytes that stood still meanwhile
+    const before = judgeFiles(cwd, setting.command, row)
+    if (!before) return done({ ...base, ms: 0, failed: "a file the row names for it could not be read", tail: "" })
     let timedOut = false
     const proc = Bun.spawn(built.argv, { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" })
     const timer = setTimeout(() => { timedOut = true; try { proc.kill() } catch { /* gone */ } }, timeoutMs)
@@ -283,8 +344,10 @@ export async function runJudge(cwd: string, timeoutMs = 10 * 60_000, of?: number
     if (code !== 0) return done({ ...base, ms, failed: `it ended with status ${code}`, tail })
     const number = numberIn(out)
     if (!number) return done({ ...base, ms, failed: "its last line holds no number", tail })
+    const after = judgeFiles(cwd, setting.command, row)
+    if (!after || JSON.stringify(after) !== JSON.stringify(before)) return done({ ...base, ms, failed: "a file the row names for it changed while the judge ran", tail })
     const same = sameScore(number, score)
-    return done({ ...base, ms, value: number.value, text: number.text, same, tail })
+    return done({ ...base, ms, value: number.value, text: number.text, same, ...(before.length ? { files: before } : {}), tail })
   } catch (err) {
     return done({ ...base, ms: Date.now() - started, failed: `it could not be run: ${(err as Error).message}`, tail: "" })
   } finally { running.delete(cwd) }

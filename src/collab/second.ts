@@ -17,10 +17,10 @@ import type { HelperAsk } from "../core/handoff"
 import { SCORE_FILE } from "../core/name"
 import { briefsOf, latestBrief, type Brief } from "../core/blocks"
 import { clockAt, precise } from "../core/format"
-import { readScoreFile } from "../board/judge"
-import { rowSaid } from "../board/score"
-import { rowWriters } from "../board/provenance"
-import { kept } from "../board/keep"
+import { readScoreFile, scoreMark } from "../board/judge"
+import { rowSaid, type ScoreRow } from "../board/score"
+import { provenanceOf, rowWriters } from "../board/provenance"
+import { kept, type Kept } from "../board/keep"
 import { ENDED, goalOfBrief, targetText } from "../board/goal"
 import { NO_END, type SecondLevel } from "../board/plateau"
 import { namedATime, stillReached } from "../core/limits"
@@ -85,6 +85,24 @@ export const HANDS_MS = Number(process.env.ROGUESCIENTIST_HANDS_MS) || 15 * 60_0
 const few = (text: unknown, max: number) => { const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : ""; return t.length > max ? t.slice(0, max - 1) + "…" : t }
 
 /**
+ * Which rows of the score file were written before the goal began. The goal keeps how many rows there were then
+ * (Kept.rows0) and what they said (Kept.rows0h): while the file still begins with those rows, they are the ones from
+ * before. Until 2026-12-16 the count alone said it: three new rows written in the place of three old ones were all
+ * "written before this goal began", the best of them too, and none was shown to the model asked (a review).
+ *
+ * Where the file no longer begins with them (`replaced`), a row is from before only where Rogue Scientist's own
+ * record saw that very row before the goal began (provenanceOf, by what the row says). Of every other row it is
+ * not known, and it is shown. A goal kept from before the rows were marked is read by their count, as it was.
+ */
+export function rowsBefore(cwd: string, rows: readonly ScoreRow[], k: Pick<Kept, "since" | "rows0" | "rows0h"> | undefined): { before: (r: ScoreRow) => boolean; replaced: boolean } {
+  const rows0 = k?.rows0 ?? 0
+  if (!k || rows0 <= 0) return { before: () => false, replaced: false }
+  const whole = k.rows0h === undefined ? (rows.at(-1)?.n ?? 0) >= rows0 : scoreMark(cwd, rows0) === k.rows0h
+  if (whole) return { before: r => r.n <= rows0, replaced: false }
+  return { before: r => { try { const seen = provenanceOf(cwd, r)?.seen; return !!seen && seen < k.since } catch { return false } }, replaced: true }
+}
+
+/**
  * What the other model is told: the study as a mind from outside is told it at a plateau (studyFacts), what was found
  * (`found`, foundFor), what was tried in this study and how each row stands, and what is wanted of it.
  *
@@ -99,10 +117,9 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
   const facts = studyFacts(lead, true)
   const read = readScoreFile(cwd)
   const lower = read?.goal === "min"
-  // the rows of this study: those written since its goal began, where the file still has the rows from before it
-  const rows0 = kept.get(lead.record.id)?.rows0 ?? 0, all = read?.rows ?? []
-  const before = (n: number) => rows0 > 0 && (all.at(-1)?.n ?? 0) >= rows0 && n <= rows0
-  const rows = all.filter(r => !before(r.n)).slice(-12).reverse().map(r =>
+  // the rows of this study: those written since its goal began (rowsBefore)
+  const all = read?.rows ?? [], { before, replaced } = rowsBefore(cwd, all, kept.get(lead.record.id))
+  const rows = all.filter(r => !before(r)).slice(-12).reverse().map(r =>
     `- row ${r.n}${typeof r.row.path === "string" && r.row.path.trim() ? ` by path "${r.row.path.trim()}"` : ""}: ${few(r.row.note, 160) || "no note"}: ${rowSaid(r)}${read?.best?.n === r.n ? " (the best)" : ""}`)
   const stuck = `${leadName} is working in this directory on the problem below and has stopped making progress: its last ${tries ? `${tries} attempts` : still === 1 ? "turn" : `${still} turns`} brought ${kept.get(lead.record.id)?.crawl ? "next to no gain (each under a hundredth of the way still to go)" : "no real gain"}.`
   const meanwhile = tries ? "the other agent goes on working meanwhile and reads your answer when its turn ends, so be quick" : "the other agent waits for you meanwhile"
@@ -114,9 +131,11 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
     [goal, facts.task].filter(Boolean).join("\n"),
     facts.stale,
     // the best of the file may be a row of a study before this one: it is the best all the same, and said as from then
-    read?.best ? `Best so far: ${precise(read.best.score)} (${lower ? "lower" : "higher"} is better)${before(read.best.n) ? `, in row ${read.best.n}, which was written before this goal began` : ""}, after ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}.` : "",
+    read?.best ? `Best so far: ${precise(read.best.score)} (${lower ? "lower" : "higher"} is better)${before(read.best) ? `, in row ${read.best.n}, which was written before this goal began` : ""}, after ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}.` : "",
     foundText(found, 900, "outside"),
-    rows.length ? `What was tried in this study, newest first (every attempt is a row of ${SCORE_FILE}):\n${rows.join("\n")}` : "",
+    rows.length ? `${replaced
+      ? `Rows of ${SCORE_FILE} were replaced or removed since this goal began, so when a row below was written is not known: it may be from before the goal. What the file holds now, newest first:`
+      : `What was tried in this study, newest first (every attempt is a row of ${SCORE_FILE}):`}\n${rows.join("\n")}` : "",
   ].filter(Boolean).join("\n\n")
   // The agent said the work is finished: whether the record shows that is what is asked, with the noise of the
   // measure and the time the person gave that is left. Until 2026-12-15 this question named gains shrunk inside the

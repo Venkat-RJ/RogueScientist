@@ -194,6 +194,32 @@ describe("what follows from a slow stretch", () => {
     const seen = { n: 12 }
     gainSaid(small, seen); expect(seen.n).toBe(19)
   })
+  test("a best that stands is timed by when Rogue Scientist saw its rows: a row that says a time ahead of the clock holds no plateau back", () => {
+    // A live run (2026-12-16): the goal began at 12:43 and a path wrote the gain to 0.8618 at 12:57, in a row that said
+    // 13:25. The two bests after it lay inside the noise. By the run's own measure the standstill was due at 13:12,
+    // when the best had stood for the 14 minutes it took to reach. Read by what the row said, nothing was said until
+    // 13:25 had passed, the goal's command said "for some time", and the sentence was due at 14:07.
+    const cwd = tempDir("roguescientist-pace-"), g0 = new Date(2026, 11, 16, 12, 43, 0).getTime()
+    // seen at, the minutes its own time is ahead, the score, the path
+    const live: Array<[number, number, number, string?]> = [[2, 0, 0.7868], [4, 0, 0.8241], [6, 5, 0.8419, "s1"], [14, 28, 0.8618, "o1"], [18, 30, 0.8667, "o1"], [22, 60, 0.8705, "s2"], [25, 0, 0.83, "h2"]]
+    const lines: string[] = []
+    for (const [i, [at, ahead, score, path]] of live.entries()) {
+      lines.push(JSON.stringify({ score, time: new Date(g0 + (at + ahead) * m).toISOString(), ...(i === 0 ? { goal: "max", noise: 0.01 } : {}), ...(path ? { path } : {}) }))
+      writeFileSync(join(cwd, SCORE_FILE), lines.join("\n") + "\n"); record(cwd, { now: g0 + at * m, by: () => [] })
+    }
+    const k = { known: 0.8485, since: g0, until: g0 + 99 * h, asked: 0, objective: "Highest accuracy", first: 0.7868 }
+    const at = (min: number) => bestScore(cwd, paceWith(k, h, undefined, g0 + min * m))!
+    expect(at(26)).toMatchObject({ at: g0 + 22 * m, moved: { was: 0.8618, at: g0 + 14 * m, since: 3 }, gained: { n: 4, at: g0 + 14 * m, path: "o1" } })
+    // not yet: it has stood for 12 minutes and took 14
+    expect(stoodSaid(at(26), g0, {}, g0 + 26 * m)).toBeUndefined()
+    expect(goalStands(k, g0 + 26 * m, at(26)).join("\n")).toContain("It has hardly moved since 12:57, 12m 00s ago: it was 0.8618 then and is 0.8705 now, after 3 attempts.")
+    expect(stoodSaid(at(30), g0, {}, g0 + 30 * m)).toBe("The best score has hardly moved for 16m 00s: it was 0.8618 at 12:57 and is 0.8705 now, after 3 attempts. All the gains since then lie inside the noise, 0.01. 0.8618 was reached 14m 00s after the goal began. roguescientist goal says how the goal stands.")
+    // a real gain is said with the time it was seen, and a row the record does not know keeps the time it says
+    expect(gainSaid(at(16), { n: 3, name: at(16).name })).toContain('path "o1" wrote a score of 0.8618 (row 4, at 12:57)')
+    const bare = tempDir("roguescientist-pace-")
+    writeFileSync(join(bare, SCORE_FILE), lines.join("\n") + "\n")
+    expect(bestScore(bare, paceWith(k, h, undefined, g0 + 26 * m))!.moved!.at).toBe(g0 + 42 * m)
+  })
   test("read from the score file with the goal: the command, the order of the work and the look are one reading", () => {
     const cwd = tempDir("roguescientist-pace-")
     writeFileSync(join(cwd, SCORE_FILE), rowsOf(run).map(r => JSON.stringify(r.row)).join("\n") + "\n")

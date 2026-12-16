@@ -53,14 +53,36 @@ export async function verifyRun(id: string, verifier: string) {
   } finally { touchFolder(join(service.root, "jobs")) }
 }
 
+/**
+ * Which of the subject's files a check is of, among those the checker staged (`staged`: name and hash). That a file
+ * was staged does not say it was read: a checker that staged a.csv and b.csv and scored a.csv gave b.csv, which
+ * scores 0 by the same calculation, a.csv's score of 1 in a request to send it out (a review, 2026-12-16).
+ *
+ * One file, or several that hold the same bytes, is the file checked. Of several that differ, the one the checker's
+ * metric names in "subjectFile" is, with its copies, where it is among those staged. Where it names none, nothing is
+ * verified, and that is said.
+ */
+export function checkedOf(staged: Record<string, string>, subjectFile: unknown): Record<string, string> {
+  const names = Object.keys(staged).sort(), differ = new Set(Object.values(staged)).size
+  if (differ <= 1) return staged
+  const named = typeof subjectFile === "string" ? subjectFile.trim() : ""
+  if (!named) throw new Error(`${AMBIGUOUS_CHECK} The bytes the checker staged are those of ${names.length} files of the subject (${names.join(", ")}), which hold ${differ} different contents, and its metric names none of them. Stage the one file that was checked, or name it in the metric as "subjectFile".`)
+  const hash = staged[named]
+  if (hash === undefined) throw new Error(`${AMBIGUOUS_CHECK} The checker's metric names "${named}" as the file it checked, and that is none of the subject's files it staged (${names.join(", ")}).`)
+  return Object.fromEntries(Object.entries(staged).filter(([, h]) => h === hash))
+}
+/** How a check that cannot be given to one file is refused. */
+export const AMBIGUOUS_CHECK = "Nothing was verified: which file the score is of cannot be told."
+
 async function attachVerification(id: string, verifier: string) {
   if (id === verifier) throw new Error("Choose a separate verification job.")
   const [subject, proof] = await Promise.all([evidence(id), evidence(verifier)])
   if (subject.job.project !== proof.job.project || [subject, proof].some(s => s.job.status !== "completed")) throw new Error("Choose two completed jobs from the same project.")
   const metric = proof.localMetrics.find(r => r.subjectJob === id && r.scoreKind === "verified_local" && typeof r.score === "number" && Number.isFinite(r.score))
   if (!metric || !proof.inputs) throw new Error("The verification job must emit a verified_local metric naming the subjectJob and stage the artifact it checked.")
-  const matches = Object.fromEntries(Object.entries(subject.artifacts).filter(([, hash]) => Object.values(proof.inputs!).includes(hash)))
-  if (!Object.keys(matches).length) throw new Error("No subject artifact matches the bytes staged by the verifier.")
+  const staged = Object.fromEntries(Object.entries(subject.artifacts).filter(([, hash]) => Object.values(proof.inputs!).includes(hash)))
+  if (!Object.keys(staged).length) throw new Error("No subject artifact matches the bytes staged by the verifier.")
+  const matches = checkedOf(staged, metric.subjectFile)
   const coverage = checkedCoverage(metric.coverage)
   if (metric.coverage !== undefined && !coverage) throw new Error("Invalid verified coverage. Check accepted, total, fallback and unit.")
   const record = { verifier, ...(coverage ? { coverage } : {}), score: Number(metric.score), evidence: matches }

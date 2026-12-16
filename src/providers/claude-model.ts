@@ -181,7 +181,8 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
           for (const part of parts) if (part.type === "thinking") { thought = true; if (typeof part.thinking === "string" && part.thinking.trim()) thoughts += (thoughts ? "\n\n" : "") + part.thinking.trim() }
           if (parts.some(part => part.type === "tool_use")) { asked = parts.filter(part => part.type === "tool_use"); said = parts.filter(part => part.type === "text").map(part => part.text ?? "").join("\n").trim() }
           // words and no call: kept, in case they are all there is (see `overrun` below)
-          else spoke = parts.filter(part => part.type === "text").map(part => part.text ?? "").join("\n").trim() || spoke
+          // Each part of a reply is a message of its own, so there may be several of them: all are kept, in their order.
+          else { const words = parts.filter(part => part.type === "text").map(part => part.text ?? "").join("\n").trim(); if (words && !spoke.includes(words)) spoke = words.includes(spoke) ? words : `${spoke}\n\n${words}` }
         }
       }
       const decoder = new TextDecoder()
@@ -254,7 +255,14 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
         // run's lead were thrown away so and asked for again, each a whole call to the model (a live run,
         // 2026-12-15). Its words are the reply, read as where it made no call at all. The log says how much it wrote.
         if (empty) emit({ type: "raw", direction: "in", data: `Claude wrote its reply in words, ${spoke.length.toLocaleString("en-US")} characters, and handed over a form with nothing in it. The words are the reply.${began(spoke)}` })
-        reply = empty ? inWords(spoke) : decodeStructured({ calls, answer: answer || said }, tools, "Claude")
+        // Words, and then a form that holds something. Only the form was read, so the words before it were lost: the
+        // lead of a live run wrote its brief in words and handed over four sentences that began "The plan above", no
+        // brief and so no goal reached Rogue Scientist, and the run stood still from its first minute (2026-12-16).
+        // The words are part of the reply and stand before what was handed over. What says the same is said once.
+        const handed = answer || said
+        const whole = empty || !spoke || handed.includes(spoke) ? handed : spoke.includes(handed) ? spoke : `${spoke}\n\n${handed}`
+        if (whole !== handed) emit({ type: "raw", direction: "in", data: `Claude wrote ${spoke.length.toLocaleString("en-US")} characters in words before what it handed over. They are kept as the beginning of its reply.${began(spoke)}` })
+        reply = empty ? inWords(spoke) : decodeStructured({ calls, answer: whole }, tools, "Claude")
       } else reply = inWords(overrun ? spoke : typeof result.result === "string" ? result.result.trim() : "")
       if (reply.text) emit({ type: "text", id, text: reply.text })
       return reply

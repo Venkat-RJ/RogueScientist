@@ -911,7 +911,14 @@ with "Run the judge now". It is stopped after ten minutes. An agent that
 starts in a directory with a judge is told the command and which fields of a
 row it takes, so that its best row is one the judge can run on. A row the
 judge did not confirm no longer counts as the best (see below), and the best
-row after it is judged at the end of the agent's next turn.
+row after it is judged at the end of the agent's next turn. A verdict keeps
+what each file the command was given held (`judgeFiles`, `Judged.files`), and
+holds while they hold that (`judgedHolds`): asked where a verdict is about to
+end a goal, keep a saved one from being taken up or spare a new run of the
+judge, and an unchanged file is not read again (`currentDigest` in
+`src/research/verification-status.ts`). Whether a score to reach is reached is
+read from the number the judge printed, not from the row's (`targetMet` in
+`src/board/keep.ts`).
 
 Where a goal names a score to stop at and a judge is set, the row's own number
 does not end the goal. `targetMet` in `src/board/keep.ts` is the one place
@@ -1103,6 +1110,10 @@ inside such a stretch only when it is as big as the big steps (`big.least`).
 A row is as old as the ledger says (`seenTimes` in `src/board/provenance.ts`:
 when Rogue Scientist first saw it), and only where the ledger does not know
 the row as old as it says itself. The time in a row is an agent's writing.
+The pace reads it so (`paceNow`), and so does `bestScore` for when the best
+and the last real gain were written: read from the rows, a gain whose row
+said a time ahead of the clock held the sentence of a plateau back until
+that time had passed.
 
 **One file, more than one measure.** The measure is what the last row with a
 number calls it (`name`): a row with a note and no score may carry a name of

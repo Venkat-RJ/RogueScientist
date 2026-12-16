@@ -1443,6 +1443,57 @@ by GPT via Codex.
 
 ## Known bugs
 
+- **Five faults in how a result is measured and whose a job is, reproduced
+  on December 16: the first two are repaired, three are not.** A review
+  reproduced each with a small script on throwaway data, and each was
+  reproduced again on the code as it was. Until the rest are repaired, a
+  result of a run nobody watched is not to be trusted on Rogue Scientist's
+  word alone. In the order they matter:
+  - **Repaired, not seen in a run: a verdict outlived the file it was given
+    for, and a strict score was met by a rounded one.** A verdict is now of
+    the files the judge's command was given, and whether a score is reached
+    is read from the judge's own number (see "Keeping a goal" in
+    [research.md](research.md), `tests/judge.test.ts`). What is left: a
+    folder a row names for the judge is not read, so a verdict is not bound
+    to what is in it. The Board still shows a verdict whose file changed as
+    judged until the judge runs again: by itself at the end of the agent's
+    next turn where the agent is allowed everything, and else when the
+    person runs it.
+  - **Repaired, not seen in a run: one score for two staged files.** A
+    check that staged files of the subject that differ is of the one its
+    metric names in `subjectFile`, and is refused where it names none
+    (`checkedOf` in `src/research/evidence.ts`, `tests/research.test.ts`).
+    A check kept from before with several files that differ gives no
+    checked score to a request. What is left: the Board's "verified" for
+    the job as a whole still reads such an earlier check as one.
+  - **A changed measure meets the old score to reach.** With a goal of
+    accuracy at 0.90, a new row of 12 seconds, lower is better, met it. A
+    row of a loss that the judge had rejected changed the measure of the
+    file and hid the valid rows of accuracy. Wanted: the score to reach
+    kept with its measure, rows that were disproved left out before the
+    measure is read, and no rejected row that turns round which result
+    wins. Starts in `readScore` of `src/board/score.ts` and `targetMet`.
+  - **The pace and the goal read a percent differently, and a fall is said
+    as a gain.** A step from 0.80 to 0.85 was said as a real gain for a goal
+    of "above 0.90" and not said for "above 90%". Where rows say different
+    noise, 0.84 after 0.88 was said as "A real gain" though the best had
+    not moved. Wanted: one unit for the pace and for the score to reach,
+    and the best that stands told apart from the last gain worth the name,
+    for lower and for higher. Starts in `paceOf` of `src/board/plateau.ts`
+    and `reached` and `bestScore` of `src/board/goal.ts`.
+  - **A job of a path that has ended runs on after the goal.** A job on
+    this computer that a path had started went on after the goal ended,
+    because its path had ended before: only the jobs of paths still at work
+    are stopped then. Wanted: the queued and running jobs of every path of
+    the goal that has ended, with the lead's own jobs and those of other
+    studies left alone, and "stopped" said only of a job whose state says
+    so. Starts in `endAtGoal` of `src/collab/helpers.ts` and
+    `helpers.endJobs` in `src/boot.ts`.
+
+  The same script showed two more, not looked into: "Maximize AUC over 5
+  folds for 1h" was read as a score to reach of 5, and "Get loss below
+  1e-3" as one of 1.
+
 - **Every command of Rogue Scientist that agents ran waited for four and a
   half hours while the screen was locked, and why is not known.** In sg1
   (2026-12-16) from 04:25:45 every new `roguescientist` command of every agent

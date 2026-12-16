@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSyn
 import { join } from "node:path"
 import { boot, judgeHint } from "../src/boot"
 import { setJudge } from "../src/board/judge"
-import { LEDGER_FILE, provenanceOf, resultsDir } from "../src/board/provenance"
+import { LEDGER_FILE, provenanceOf, record, resultsDir } from "../src/board/provenance"
 import { tildify } from "../src/store/paths"
 import { loadConfig, type SaveResult } from "../src/config/config"
 import { patternWorkflow } from "../src/collab/runner"
@@ -644,7 +644,12 @@ describe("what is said of the score waits until the one that leads can take it, 
     try {
       const h = 3_600_000, now = Date.now()
       // a goal of three hours whose best, 0.71, came after one: the plateau is due at the first look
-      const study = (name: string) => writeFileSync(file, [[0.71, now - 2 * h], [0.7, now - h]].map(([score, time]) => JSON.stringify({ score, name, goal: "max", time })).join("\n") + "\n")
+      // each row is in Rogue Scientist's own record at the time it says: a best has stood since it was seen there
+      // (seenTimes), and rows written here in one moment would all be of that moment
+      const study = (name: string) => {
+        const rows = [[0.71, now - 2 * h], [0.7, now - h]].map(([score, time]) => ({ at: time!, line: JSON.stringify({ score, name, goal: "max", time }) }))
+        rows.forEach((r, i) => { writeFileSync(file, rows.slice(0, i + 1).map(x => x.line).join("\n") + "\n"); record(cwd, { now: r.at, by: () => [] }) })
+      }
       const goal = (since: number) => kept.set(id, { since, until: 8_640_000_000_000_000, asked: 0, still: 0 } as never)
       study("accuracy"); goal(now - 3 * h)
       await until(() => toLead().length === 1, 4000)

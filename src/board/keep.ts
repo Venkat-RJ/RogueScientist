@@ -28,7 +28,7 @@ import { beats, noiseOf } from "./score"
 import { latestBrief } from "../core/blocks"
 import { clockAt, precise, preciseAll, span } from "../core/format"
 import { ComputeService } from "../compute/service"
-import { judgeFor, judged, readScoreFile, type Judged } from "./judge"
+import { judgeFor, judged, judgedHolds, readScoreFile, scoreMark, type Judged } from "./judge"
 import { rowHash } from "./row-identity"
 import { paceWords } from "./pace"
 import { KEEP_HANDS, KEEP_IDLE, KEEP_LIMITS, KEEP_LIMIT_WAIT, KEEP_OPINION, KEEP_STALL, KEEP_TRIES, NO_END, endless, realGain, scoreStart, scoreStartOf, stillWords, type SecondLevel } from "./plateau"
@@ -71,6 +71,11 @@ export interface Kept {
   measure?: string
   /** The best score and the rows of the score file when it began: what the account at its end starts from. */
   first?: number; rows0?: number
+  /**
+   * What those rows said, as one mark (scoreMark in judge.ts): whether the file still begins with the rows the goal
+   * began with. Their count alone took three new rows for the three that were there before (a review, 2026-12-16).
+   */
+  rows0h?: string
   /** Turns in a row that failed. */
   failed: number
   /** Turns in a row, asked for by Rogue Scientist, that logged no attempt; and turns in a row Rogue Scientist stopped at a limit. */
@@ -172,7 +177,7 @@ export function cutBy(store: Store, leadId: string): { cut: string[]; own: boole
     return { cut: names(false), own, ...(started.length ? { started } : {}), ...(survey ? { survey: true } : {}) }
   } catch { return { cut: [], own: true } }
 }
-export interface KeptSaved { checkpoint?: GoalCheckpoint; /** It waits for the person, and for what (Kept.waiting): a goal taken up again still waits. */ waiting?: string; since: number; until: number; /** A score that stands still for KEEP_STALL turns ends it (not where the agent leads). */ stalls?: boolean; turns?: number; asked: number; best?: number; goal?: "min" | "max"; owner?: string; objective?: string; target?: Target; known?: number; byAgent?: boolean; still?: number; crawl?: boolean; noisy?: boolean; opinion?: boolean; hands?: boolean; first?: number; rows0?: number }
+export interface KeptSaved { checkpoint?: GoalCheckpoint; /** It waits for the person, and for what (Kept.waiting): a goal taken up again still waits. */ waiting?: string; since: number; until: number; /** A score that stands still for KEEP_STALL turns ends it (not where the agent leads). */ stalls?: boolean; turns?: number; asked: number; best?: number; goal?: "min" | "max"; owner?: string; objective?: string; target?: Target; known?: number; byAgent?: boolean; still?: number; crawl?: boolean; noisy?: boolean; opinion?: boolean; hands?: boolean; first?: number; rows0?: number; rows0h?: string }
 
 /** The one that keeps them working, where there is an interface (src/boot.ts makes it). */
 export const keeping: { keeper?: Keeper } = {}
@@ -268,7 +273,24 @@ export function targetMet(cwd: string, target: Target): { score: number; goal: "
   const setting = judgeFor(cwd), met = { score: row.score, goal: read.goal, n: row.n }
   if (!setting) return met
   const j = judged.get(cwd)
-  return { ...met, judge: !!j && j.same === true && j.command === setting.command && j.n === row.n && j.hash === rowHash(row.row) }
+  // No verdict on this very row, or one of files that hold something else now: the judge has not confirmed it.
+  // Asked here, where a verdict is about to end a goal or keep one from being taken up, and not at every look.
+  if (!j || j.same !== true || j.value === undefined || j.command !== setting.command || j.n !== row.n || j.hash !== rowHash(row.row) || !judgedHolds(cwd, j)) return { ...met, judge: false }
+  // The judge's own number is what reaches the score. That it is the row's number within the decimals the judge
+  // wrote says the row is no wrong claim, and no more: a row of 0.9004 with a judge that printed 0.9000 ended a goal
+  // of "above 0.90" (a review, 2026-12-16). Not reached by the judge's number, it is not reached, and the work goes on.
+  return reached(target, j.value, read.goal) ? { ...met, judge: true } : undefined
+}
+/**
+ * The judge confirmed the row that reaches the score by its own number, and the judge's number does not reach it:
+ * said to the agent once, with the next request to go on. Its row says the score is reached, and nothing else
+ * tells it why the goal is still open.
+ */
+export function judgeShort(cwd: string, target: Target, j: Judged | undefined): string | undefined {
+  const read = readScoreFile(cwd), row = read?.own
+  if (!j || !read?.goal || !row || j.same !== true || j.value === undefined || j.n !== row.n || j.hash !== rowHash(row.row)) return undefined
+  if (!reached(target, row.score, read.goal) || reached(target, j.value, read.goal)) return undefined
+  return `The judge printed ${j.text} for row ${precise(j.n)}, which says ${precise(row.score)}. The judge's number is the one that counts, and it is not ${targetText(target, read.goal)}: the goal is still open.`
 }
 /**
  * Whether a goal that was saved is still to be taken up: time is left, turns are left, and the score it names is
@@ -443,7 +465,7 @@ export class Keeper {
     const before = goal ? kept.get(id) : undefined, same = before?.objective ? before : undefined
     this.clear(id)
     const rows = scoreRows(s.record.cwd)
-    const k: Kept = { ...(goal ? { objective: goal.objective, ...(goal.target ? { target: goal.target } : {}), ...(goal.known !== undefined ? { known: goal.known } : {}), ...(goal.byAgent ? { byAgent: true } : {}) } : {}), since: same?.since ?? now, until: limits.until ?? (limits.minutes && Number.isFinite(limits.minutes) ? now + limits.minutes * 60_000 : NO_END), turns: limits.turns, limited: Number.isFinite(limits.turns), asked: 0, best: score?.best, goal: score?.goal, still: 0, failed: 0, idle: 0, cut: 0, rows, first: same?.first ?? score?.best, rows0: same?.rows0 ?? rows,
+    const k: Kept = { ...(goal ? { objective: goal.objective, ...(goal.target ? { target: goal.target } : {}), ...(goal.known !== undefined ? { known: goal.known } : {}), ...(goal.byAgent ? { byAgent: true } : {}) } : {}), since: same?.since ?? now, until: limits.until ?? (limits.minutes && Number.isFinite(limits.minutes) ? now + limits.minutes * 60_000 : NO_END), turns: limits.turns, limited: Number.isFinite(limits.turns), asked: 0, best: score?.best, goal: score?.goal, still: 0, failed: 0, idle: 0, cut: 0, rows, first: same?.first ?? score?.best, rows0: same?.rows0 ?? rows, ...(() => { const h = same ? same.rows0h : scoreMark(s.record.cwd, rows ?? 0); return h ? { rows0h: h } : {} })(),
       // the best result known of others is a fact about the problem, and stays where the new words name none
       ...(goal?.known === undefined && same?.known !== undefined ? { known: same.known } : {}) }
     kept.set(id, k)
@@ -532,6 +554,9 @@ export class Keeper {
     if (!met) {
       k.judging = undefined
       if (k.waiting?.startsWith(JUDGE_WAITS)) k.waiting = undefined
+      // the row says the score is reached and the judge's number does not reach it: the agent is told why it goes on
+      const short = judgeShort(s.record.cwd, k.target, j)
+      if (short) k.note = [k.note, short].filter(Boolean).join(" ")
       this.save(id)
       return this.goOn(id)
     }
@@ -597,7 +622,7 @@ export class Keeper {
   /** Written where `roguescientist status` in another terminal can read it; nothing when it is not kept any more. */
   private save(id: string) {
     const k = kept.get(id)
-    const saved: KeptSaved | null = k ? { since: k.since, until: k.until, ...(this.agentLeads ? {} : { stalls: true }), ...(k.limited ? { turns: k.turns } : {}), asked: k.asked, best: k.best, goal: k.goal, owner: this.lab.store.mark(), ...(k.waiting ? { waiting: k.waiting } : {}), ...(k.objective ? { objective: k.objective } : {}), ...(k.target ? { target: k.target } : {}), ...(k.known !== undefined ? { known: k.known } : {}), ...(k.byAgent ? { byAgent: true } : {}), still: k.still, ...(k.crawl ? { crawl: true } : {}), ...(k.noisy ? { noisy: true } : {}), ...(k.opinion ? { opinion: true } : {}), ...(k.hands ? { hands: true } : {}), first: k.first, rows0: k.rows0, ...(k.checkpoint ? { checkpoint: k.checkpoint } : {}) } : null
+    const saved: KeptSaved | null = k ? { since: k.since, until: k.until, ...(this.agentLeads ? {} : { stalls: true }), ...(k.limited ? { turns: k.turns } : {}), asked: k.asked, best: k.best, goal: k.goal, owner: this.lab.store.mark(), ...(k.waiting ? { waiting: k.waiting } : {}), ...(k.objective ? { objective: k.objective } : {}), ...(k.target ? { target: k.target } : {}), ...(k.known !== undefined ? { known: k.known } : {}), ...(k.byAgent ? { byAgent: true } : {}), still: k.still, ...(k.crawl ? { crawl: true } : {}), ...(k.noisy ? { noisy: true } : {}), ...(k.opinion ? { opinion: true } : {}), ...(k.hands ? { hands: true } : {}), first: k.first, rows0: k.rows0, ...(k.rows0h ? { rows0h: k.rows0h } : {}), ...(k.checkpoint ? { checkpoint: k.checkpoint } : {}) } : null
     try { this.lab.store.set(`kept:${id}`, saved) } catch { /* said again at the next change */ }
   }
   /** Whether a job belongs to this conversation: started by it, or by a sub agent below it. */
@@ -663,7 +688,7 @@ export class Keeper {
         ...(saved.objective ? { objective: saved.objective, ...(saved.target ? { target: saved.target } : {}), ...(saved.known !== undefined ? { known: saved.known } : {}), ...(saved.byAgent ? { byAgent: true } : {}) } : {}),
         since: saved.since, until: saved.until, turns: saved.turns ?? KEEP_LIMITS.turns, limited: saved.turns !== undefined, asked: saved.asked,
         best: score?.best ?? saved.best, goal: score?.goal ?? saved.goal, still: saved.still ?? 0, ...(saved.crawl ? { crawl: true } : {}), ...(saved.noisy ? { noisy: true } : {}), ...(saved.opinion ? { opinion: true } : {}), ...(saved.hands ? { hands: true } : {}),
-        failed: 0, idle: 0, cut: 0, rows, first: saved.first ?? saved.best, rows0: saved.rows0 ?? rows, ...(saved.waiting ? { waiting: saved.waiting } : {}),
+        failed: 0, idle: 0, cut: 0, rows, first: saved.first ?? saved.best, rows0: saved.rows0 ?? rows, ...(() => { const h = saved.rows0 === undefined ? scoreMark(r.cwd, rows ?? 0) : saved.rows0h; return h ? { rows0h: h } : {} })(), ...(saved.waiting ? { waiting: saved.waiting } : {}),
         note: (() => { const c = cutBy(this.lab.store, r.id), went = this.resumed?.(r.id) ?? []; return restartNote({ ...this.checkpoint(s, saved.checkpoint), ...c, cut: c.cut.filter(n => !went.includes(n)), ...(went.length ? { went } : {}) }) })(),
       }
       kept.set(r.id, k)

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { createHash } from "node:crypto"
 import { scoreForRun } from "../src/research/score-goal"
 import { ComputeService } from "../src/compute/service"
-import { evidence, verifyRun } from "../src/research/evidence"
+import { AMBIGUOUS_CHECK, evidence, verifyRun } from "../src/research/evidence"
 import { dispatchFromWorkspace, prepareRelease, sendApproved } from "../src/research/releases"
 import { APPROVAL, approvalSaid, preparedAt, releaseDir, releaseFacts, releaseRecord, releases, gapSaid, requestFacts, requestRow, scoreSaid, scoreStep, shownOf, type Release } from "../src/research/release-state"
 import { readState, writeState } from "../src/compute/state"
@@ -80,6 +80,39 @@ test("a request shows the score of its own bytes: a check of another file of the
   const own = await run("train", [], 'await Bun.write(process.env.ROGUESCIENTIST_ARTIFACT_DIR+"/c.csv","id,label\\n1,0\\n"); await Bun.write(process.env.ROGUESCIENTIST_METRICS_FILE, JSON.stringify({score:0.8492}))')
   expect(requestFacts(await prepareRelease("kaggle", "fixture", own.id, "c.csv", undefined, root))).toMatchObject({ score: 0.8492, scoreOf: "job" })
 })
+test("a check that staged several files that differ is of the one its metric names, and of none where it names none: no checked score reaches a file that was only staged", async () => {
+  // One job wrote a.csv and b.csv, of opposite predictions. A check staged both, read a.csv and gave 1. Every staged
+  // file was taken as checked, and the request for b.csv showed 1 as its checked score, where the same calculation
+  // on b.csv gives 0 (a review, 2026-12-16).
+  const revision = "a".repeat(64), sample = "id,label\n1,0\n", download = join(root, ".roguescientist-research", "kaggle", "fixture")
+  mkdirSync(join(download, revision), { recursive: true })
+  writeFileSync(join(download, "latest.json"), JSON.stringify(revision)); writeFileSync(join(download, revision, "sample_submission.csv"), sample)
+  writeFileSync(join(download, revision, "manifest.json"), JSON.stringify({ competition: "fixture", archiveSha256: revision, files: [{ path: "sample_submission.csv", sha256: createHash("sha256").update(sample).digest("hex") }] }))
+  const two = await run("two predictions", [], 'const d=process.env.ROGUESCIENTIST_ARTIFACT_DIR; await Bun.write(d+"/a.csv","id,label\\n1,1\\n"); await Bun.write(d+"/b.csv","id,label\\n1,0\\n"); await Bun.write(d+"/a-again.csv","id,label\\n1,1\\n")')
+  const dir = ".roguescientist-compute/" + two.id + "/", jobs = join(new ComputeService().root, "jobs")
+  const metric = (more: Record<string, unknown> = {}) => 'await Bun.write(process.env.ROGUESCIENTIST_METRICS_FILE,' + JSON.stringify(JSON.stringify({ subjectJob: two.id, scoreKind: "verified_local", score: 1, ...more })) + ')'
+  const draft = async (file: string) => requestFacts(await prepareRelease("kaggle", "fixture", two.id, file, undefined, root))
+  // both staged and neither named: refused in so many words, kept as refused, and nothing is attached to the job
+  const both = await run("a and b staged", [dir + "a.csv", dir + "b.csv"], metric())
+  await expect(verifyRun(two.id, both.id)).rejects.toThrow(AMBIGUOUS_CHECK + ' The bytes the checker staged are those of 3 files of the subject (a-again.csv, a.csv, b.csv), which hold 2 different contents, and its metric names none of them. Stage the one file that was checked, or name it in the metric as "subjectFile".')
+  expect(readState<{ status: string; reason: string }>(join(jobs, both.id, "check-result.json"))).toMatchObject({ subject: two.id, status: "rejected", reason: expect.stringContaining(AMBIGUOUS_CHECK) })
+  expect((await evidence(two.id)).verification).toBeNull()
+  for (const file of ["a.csv", "b.csv"]) { const f = await draft(file); expect(f.scoreOf).toBeUndefined(); expect(f.score).toBeUndefined() }
+  // a file it names and did not stage is no file it checked
+  const wrong = await run("names c", [dir + "a.csv", dir + "b.csv"], metric({ subjectFile: "c.csv" }))
+  await expect(verifyRun(two.id, wrong.id)).rejects.toThrow(AMBIGUOUS_CHECK + ' The checker\'s metric names "c.csv" as the file it checked, and that is none of the subject\'s files it staged (a-again.csv, a.csv, b.csv).')
+  expect((await evidence(two.id)).verification).toBeNull()
+  // the file it names, among those staged, is the one checked, with the same bytes under another name
+  const named = await run("names a", [dir + "a.csv", dir + "b.csv", dir + "a-again.csv"], metric({ subjectFile: "a.csv" }))
+  expect(Object.keys((await verifyRun(two.id, named.id)).evidence).sort()).toEqual(["a-again.csv", "a.csv"])
+  expect(await draft("a.csv")).toMatchObject({ score: 1, scoreOf: "check" }); expect(await draft("a-again.csv")).toMatchObject({ score: 1, scoreOf: "check" })
+  const b = await draft("b.csv")
+  expect(b.scoreOf).toBeUndefined(); expect(b.score).toBeUndefined()
+  // a check kept from before, with both files that differ: it says of neither that it was the one checked
+  const sums = (await evidence(two.id)).artifacts
+  writeState(join(jobs, two.id, "verification.json"), { verifier: named.id, score: 1, evidence: { "a.csv": sums["a.csv"], "b.csv": sums["b.csv"] } })
+  for (const file of ["a.csv", "b.csv"]) { const f = await draft(file); expect(f.scoreOf).toBeUndefined(); expect(f.score).toBeUndefined() }
+}, 30_000)
 test("approval binds immutable file bytes, one destination and one provider receipt", async () => {
   const revision = "a".repeat(64)
   const download = join(root,".roguescientist-research","kaggle","titanic")

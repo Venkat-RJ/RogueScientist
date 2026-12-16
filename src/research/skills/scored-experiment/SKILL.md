@@ -9,7 +9,7 @@ Measure a reproducible baseline. Write its measured value once in the experiment
 
 Waiting is what research costs. Candidates that do not need each other’s result can run at the same time: submit them without waiting in between, wait for all of them at once (`wait ID ID ...`) and compare them together. How many to start together is yours to decide each time, from what each candidate needs and from what the computer is doing then: every submit says what it is doing, and so does `roguescientist compute now`. Run one at a time when a candidate builds on the result of the one before.
 
-Run candidates through Rogue Scientist Compute, retaining unsuccessful attempts. A separate checker must read the exact staged output and recompute the score. A successful process exit alone is insufficient. On a failed check, print the concrete reason and exit unsuccessfully.
+Run candidates through Rogue Scientist Compute, retaining unsuccessful attempts. A separate checker must read the exact staged output and recompute the score. Stage the one file the checker reads. If it stages several files of the candidate that differ, add `"subjectFile":"<name of the file it read>"` to its metrics row: without it nothing is verified. A successful process exit alone is insufficient. On a failed check, print the concrete reason and exit unsuccessfully.
 
 For a task with countable cases, have the checker count the distinct accepted cases from the staged candidate. Obtain the total from the task definition. Count any cases receiving a default or fallback separately. Include the measured counts in the same metrics row as the verified score:
 

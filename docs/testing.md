@@ -881,7 +881,16 @@ by the real window in a pseudo-terminal of 110x32 with a real job on this
 computer: `Y` ended the job and the last line said "1 job was stopped.",
 the other choice left it running and said "1 job goes on without the
 window". The second test fails on the code before the change, where the
-window quit without a question. Not seen with the jobs of a real agent.
+window quit without a question. Seen with the jobs of real agents in the
+third run below: with five paths at work and two jobs on this computer,
+`Ctrl+Q` said "2 jobs started from here are still running on this Mac.
+Quit can stop them, or let them go on without the window." "Quit, jobs go
+on" closed the window and said "2 jobs go on without the window:
+roguescientist compute jobs lists them, and roguescientist compute stop ID
+ends one." Opened again with restore a minute later, each of the two
+paths that owned one was told "A job you started still runs: job-... on
+local", and the three others "No job you started runs now". "Quit and
+stop jobs" has not been taken with the jobs of a real agent.
 
 What the runs took: 6.8 million tokens sent on the changed code (6.3
 million read from a cache, $2.99 at list price, 7 cents of the Hugging
@@ -891,6 +900,152 @@ Face credit for two of the minds) and 5.8 million on the earlier code
 One pair of runs, with different paths and a different length each: it
 shows what Rogue Scientist said, and compares nothing about the research.
 What is open is in [known issues](known-issues.md).
+
+**A third run, on the code as pushed.** Titanic from one sentence on a
+fresh clone, a fresh home and a folder with the three files of the
+competition, Claude Opus leading at high reasoning, six paths on four
+models. At 12:58 a gain to 0.8618 was said with "Since your last reply,
+at 12:56, the paths of this goal reported: ..." under it: the first sight
+of that change in a run.
+
+One fault was seen in it and is repaired. The gain to 0.8618 was the last
+real gain: the two bests after it, up to 0.8705, lay inside the noise of
+0.01. The goal began at 12:43 and the row of that gain was written at
+12:57, so by the run's own measure the plateau was due at 13:12. The path
+had written 13:25 in the row. `roguescientist goal` said "It has hardly
+moved for some time", and the lead was told nothing: the best that stands
+was timed by what the row says, while the pace of the best was timed by
+Rogue Scientist's own record of when it saw the row. Read that way the
+sentence was due at 14:07. A real gain to 0.8727 at 13:18 ended the
+stretch, five minutes after a plateau should have been said. Of the first
+75 rows of that run, 34 said a time more than a minute ahead of the
+clock: the first by 6 minutes, the row of that gain by 27, one by 65.
+`bestScore` in `src/board/goal.ts` now takes the time of the best, of the
+last real gain and of the gain it says from the record of when each row
+was seen, and from the row only where the record does not know it.
+`tests/pace.test.ts` holds the case with the run's own times and fails on
+the code before. A test of `tests/boot.test.ts` that wrote rows dated two
+hours back in one moment now puts them in the record at those times. The
+run was quit at 13:22 and opened again with restore on the repaired code:
+`roguescientist goal` then said "The best was written at 13:18, 5m 23s
+ago". The run was stopped in its window at 13:35 with a best of 0.8760,
+before that best had stood as long as it took to reach: a plateau said on
+the repaired code has not been seen.
+
+**A recheck of the review, the same day.** It found the changes above
+holding in its own probes and two places where the context was still
+wrong. Both are repaired, each with a test that fails on the code before:
+
+- A path whose name was used again and that had reported nothing yet was
+  left out of what was found, and with it the count of what the earlier
+  path of that name had written in the study: a gain came with no report,
+  and the model asked to check a claim was not told that anything was
+  missing. The count is now said also where the new path is silent
+  (`foundOf` and `foundText` in `src/collab/reports.ts`,
+  `tests/directions.test.ts`: a silent path, one that has spoken, and a
+  warning of a study before, which stays out).
+- Whether a row was written before the goal was read from how many rows
+  the file had when the goal began. Three new rows in the place of three
+  old ones were all taken for old ones: the best was said to be from
+  before the goal and none of the three was shown to the model asked. A
+  goal now keeps what those rows said as well (`scoreMark` in
+  `src/board/judge.ts`, `Kept.rows0h`), and `rowsBefore` in
+  `src/collab/second.ts` reads a row as from before only while the file
+  still begins with them, or where Rogue Scientist's own record saw that
+  very row before the goal. `tests/directions.test.ts` holds rows added,
+  rows replaced at the same length, a shorter file and a row the record
+  does not know; `tests/keep.test.ts` holds that the mark stays through
+  other words for the goal, is saved, and is the saved one after a
+  restart.
+
+The review's probes, run again on the repaired code in a throwaway home:
+the gain now carries the count for the silent path and the check is
+marked partial, and the three replaced rows are shown with a best that is
+not said to be from before the goal. Its probes of the idea history, of
+what a reviewer is given, of a check that is out and of a lead that keeps
+its decision after an objection print what they printed before. Five
+faults it reproduced in how a result is measured and whose a job is were
+reproduced again and are not repaired: they are in
+[known issues](known-issues.md) under "Known bugs". Neither repair has
+been seen in a run.
+
+**Whether evidence can end a goal or verify a file, the same day.** The
+first of those five, in three parts, with the review's own script as the
+reproduction: four of its seven checks failed on the code before, and its
+three controls passed.
+
+- A verdict is of the bytes the judge was given. `runJudge` keeps what
+  each file the command was given for the row held (`judgeFiles`: every
+  word a blank of the row fills that names a file, also after an "="),
+  read before the judge runs and after. `targetMet` and the judge's run
+  at the end of a turn ask whether they still hold that (`judgedHolds`).
+  A file replaced or gone confirms nothing: the goal is not ended and a
+  saved goal is taken up again. A file that changed while the judge ran
+  gives no verdict. A judge given no file, and a verdict kept from
+  before, are as they were.
+- Whether a score is reached is read from the number the judge printed.
+  A judge that printed 0.9 agrees with a row of 0.9004 and does not
+  reach "above 0.9". The goal stays open, the agent is told why with the
+  next request to go on, once, and the judge is not run on that row
+  again.
+- A check is of one file. Where a checker staged files of the subject
+  that differ, the score is of the one its metric names in `subjectFile`
+  and of the same bytes under another name. Where it names none, or one
+  it did not stage, `roguescientist research verify` refuses with
+  "Nothing was verified: which file the score is of cannot be told." and
+  what was staged, and keeps the refusal with the check. A check kept
+  from before with files that differ gives no checked score to a request.
+
+`tests/judge.test.ts` holds three new tests: the bytes (replaced, the
+same bytes again, gone, judged anew, changed while the judge ran, no
+file given), the judge's own number (at the score, short of it and
+beyond it, strict and not, for higher and for lower, with what a saved
+goal does in each), and a goal with a real window that stays open on a
+judge's 0.9 for "above 0.9", says why once, judges the row once and ends
+on a later row of 0.93. `tests/research.test.ts` holds the check of
+several files: refused where none is named, refused where the one named
+was not staged, the named file with its copy, and a check kept from
+before. Each of the four fails on the behaviour before. Thirteen test
+files beside them pass (342 tests); the full suite was not run.
+
+**A brief written in words before the hand-over was lost, the same day.**
+A fourth Titanic run, fresh, with Opus leading, stood still from its
+first minute. The lead wrote its brief in words and then handed over
+four sentences that began "The plan above". Each part of a reply of
+Claude comes as a message of its own, and where the form handed over
+held anything, only the form was read (`src/providers/claude-model.ts`):
+the words before it were dropped. No brief and so no goal reached Rogue
+Scientist, nothing asked the lead to go on, and for eleven minutes there
+was no score, no path and no job. The sums said it: the two replies were
+counted as 2,106 tokens written and some 130 of the second were kept.
+The fault is older than the day's changes: words before a request for a
+tool were lost the same way in every run with Claude.
+
+Repaired: the words before a hand-over are the beginning of the reply,
+all parts of them in their order, what the form says again is said
+once, and the activity log says how much was written so ("Claude wrote
+108 characters in words before what it handed over. They are kept as the
+beginning of its reply."). `tests/adapters.test.ts` holds the case:
+a brief and then an answer, words in two parts and then a request for a
+tool, and the same words handed over again. It fails on the code before.
+
+Seen in the run: the window was quit and started again with restore on
+the repaired code, the lead was told its brief had not arrived, and its
+next reply held the brief. Rogue Scientist said "Goal, as the agent set
+it in its brief", kept it working, and the first best (0.8117, the
+baselines) was written 71 seconds later. Twice in the next minute the
+log said words before a request for tools were kept, and they stood in
+the conversation.
+
+The review's script, run again: its three controls and the three checks
+of the judge pass. Its last check asks for a draft after a second
+verification of two staged files; that verification is now refused, so
+the script ends there with the refusal and does not reach the check.
+The refusal is deliberate, and `tests/research.test.ts` shows what the
+check asked: no checked score is attached to the second file.
+
+Not seen in a run: no real agent has worked under a judge or attached a
+check since these changes.
 
 ### Titanic to Kaggle, and soil grain size from photos, the night of December 16
 

@@ -16,7 +16,7 @@ export function checkedCoverage(value: unknown): Coverage | undefined {
 
 // The Board polls while a window is open. Hash an unchanged artifact once, keyed by its file identity and timestamps.
 const digests = new Map<string, { stamp: string; digest: string }>()
-function currentDigest(path: string) {
+export function currentDigest(path: string) {
   const fd = openSync(path, "r")
   try {
     const stat = fstatSync(fd, { bigint: true })

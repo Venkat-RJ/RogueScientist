@@ -1,15 +1,16 @@
 /** The judge (src/board/judge.ts): the person's command, run by Rogue Scientist on the best row of the score file, and what is said of it. */
 import { afterEach, describe, expect, test } from "bun:test"
-import { appendFileSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { boot } from "../src/boot"
-import { JUDGE_OPENING, bestRow, disprovedIn, judgeArgv, judgeFor, judgeText, judged, judgedLine, numberIn, readJudges, readScoreFile, runJudge, scoreLines, sameScore, setJudge, splitCommand } from "../src/board/judge"
+import { JUDGE_OPENING, bestRow, disprovedIn, judgeArgv, judgeFiles, judgeFor, judgeText, judged, judgedHolds, judgedLine, numberIn, readJudges, readScoreFile, runJudge, scoreLines, sameScore, setJudge, splitCommand } from "../src/board/judge"
 import { FEED_LIMITS, Feed } from "../src/board/feed"
 import { rowHash } from "../src/board/row-identity"
 import { scorePanel } from "../src/ui/kit/board"
 import { SCORE_FILE } from "../src/core/name"
 import { scoreCount } from "../src/board/score"
-import { keeping, kept, targetMet } from "../src/board/keep"
+import { KEEP_OPENING, judgeShort, keeping, kept, savedOpen, targetMet } from "../src/board/keep"
 import { tempDir, until } from "./helpers"
 
 const NAMES = ["ROGUESCIENTIST_HOME", "ROGUESCIENTIST_PROVIDERS", "ROGUESCIENTIST_DISCOVERY", "ROGUESCIENTIST_SIM_SPEED", "ROGUESCIENTIST_BOARD_FEEDBACK", "ROGUESCIENTIST_KEEP_WAIT_MS"]
@@ -284,4 +285,107 @@ describe("the judge", () => {
     expect(judgeFor(cwd)?.command).toBe(`${command} --strict`); expect(judged.get(cwd)).toMatchObject({ n: 2, same: true, command })
     expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: false })
   }, 30_000)
+  // A review, 2026-12-16: a row of 0.94 the judge had confirmed kept its goal reached, and kept it from being taken
+  // up again after a restart, when the file behind it had been replaced by one that scores 0.51.
+  test("a verdict is of the bytes the judge was given: a file replaced, gone or changed while the judge ran confirms nothing, and a judge given no file is as it was", async () => {
+    const home = tempDir("roguescientist-judge-home-"), cwd = tempDir("roguescientist-judge-work-")
+    Object.assign(process.env, { ROGUESCIENTIST_HOME: home })
+    const target = { value: 0.9, way: "max" as const }, saved = { until: Date.now() + 3_600_000, target }
+    writeFileSync(join(cwd, "judge.ts"), JUDGE); writeFileSync(join(cwd, "m.txt"), "val: 0.7\n"); writeFileSync(join(cwd, "won.txt"), "val: 0.95\n"); mkdirSync(join(cwd, "folder"))
+    writeFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.7, goal: "max", model: "m.txt" }, { score: 0.95, model: "won.txt", seed: 7, dir: "folder", name: "resnet" }]))
+    const command = `${process.execPath} judge.ts {model}`, row = readScoreFile(cwd)!.rows[1]!.row
+    // the files of a command: a word a blank fills that names a file, also after an "="; a word, a number and a folder are none
+    const sum = createHash("sha256").update("val: 0.95\n").digest("hex")
+    expect(judgeFiles(cwd, command, row)).toEqual([{ path: "won.txt", sha256: sum }])
+    expect(judgeFiles(cwd, "python3 judge.py --preds={model} --seed {seed} --arch {name} {dir} m.txt", row)).toEqual([{ path: "won.txt", sha256: sum }])
+    expect(judgeFiles(cwd, "python3 judge.py", row)).toEqual([])
+    setJudge(cwd, command)
+    expect(await runJudge(cwd)).toMatchObject({ n: 2, same: true, files: [{ path: "won.txt", sha256: sum }] })
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: true }); expect(savedOpen(saved, cwd, Date.now())).toBe(false)
+    // kept with the home, so that it is of those bytes after a restart too
+    expect(JSON.parse(readFileSync(join(home, "judged.json"), "utf8"))[cwd].files).toEqual([{ path: "won.txt", sha256: sum }])
+    // another file in its place: the row is the same row and says the same number, and nothing confirms it now
+    writeFileSync(join(cwd, "won.txt"), "val: 0.51\n")
+    expect(judgedHolds(cwd, judged.get(cwd)!)).toBe(false)
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: false }); expect(savedOpen(saved, cwd, Date.now())).toBe(true)
+    // the same bytes again are the bytes that were judged, and a file that is gone is not
+    writeFileSync(join(cwd, "won.txt"), "val: 0.95\n")
+    expect(targetMet(cwd, target)).toMatchObject({ n: 2, judge: true })
+    rmSync(join(cwd, "won.txt"))
+    expect(targetMet(cwd, target)).toEqual({ score: 0.95, goal: "max", n: 2, judge: false }); expect(savedOpen(saved, cwd, Date.now())).toBe(true)
+    // judged again on what is there now, the row is no longer the best, and the goal is open
+    writeFileSync(join(cwd, "won.txt"), "val: 0.51\n")
+    expect(await runJudge(cwd)).toMatchObject({ n: 2, same: false, text: "0.51" })
+    expect(targetMet(cwd, target)).toBeUndefined(); expect(savedOpen(saved, cwd, Date.now())).toBe(true)
+    // a file that changes while the judge runs: what the judge read is not known, and there is no verdict
+    const moving = tempDir("roguescientist-judge-work-")
+    writeFileSync(join(moving, "judge.ts"), 'const f = process.argv[2]!, t = await Bun.file(f).text(); await Bun.write(f, "val: 0.2\\n"); console.log(t.trim())\n')
+    writeFileSync(join(moving, "won.txt"), "val: 0.95\n"); writeFileSync(join(moving, SCORE_FILE), jsonl([{ score: 0.95, goal: "max", model: "won.txt" }]))
+    setJudge(moving, command)
+    const j = await runJudge(moving)
+    expect(j).toMatchObject({ n: 1, failed: "a file the row names for it changed while the judge ran" }); expect(j!.same).toBeUndefined(); expect(j!.files).toBeUndefined()
+    expect(targetMet(moving, target)).toEqual({ score: 0.95, goal: "max", n: 1, judge: false }); expect(savedOpen(saved, moving, Date.now())).toBe(true)
+    // a judge that is given no file by the row: its verdict is bound to nothing and holds as it did
+    const plain = tempDir("roguescientist-judge-work-")
+    writeFileSync(join(plain, "fixed.ts"), 'console.log("0.95")\n'); writeFileSync(join(plain, "other.txt"), "one\n")
+    writeFileSync(join(plain, SCORE_FILE), jsonl([{ score: 0.95, goal: "max", seed: 7 }]))
+    setJudge(plain, `${process.execPath} fixed.ts --seed {seed}`)
+    const fixed = await runJudge(plain)
+    expect(fixed).toMatchObject({ n: 1, same: true }); expect(fixed!.files).toBeUndefined()
+    writeFileSync(join(plain, "other.txt"), "two\n")
+    expect(judgedHolds(plain, fixed!)).toBe(true); expect(targetMet(plain, target)).toEqual({ score: 0.95, goal: "max", n: 1, judge: true }); expect(savedOpen(saved, plain, Date.now())).toBe(false)
+  }, 60_000)
+  // The same review: a goal of "above 0.90" ended as reached on a row that said 0.9004 where the judge printed 0.9.
+  // The two agree within the decimals the judge wrote, and that agreement was taken for the score.
+  test("with a judge, its own number is what reaches the score: at the score itself, just short of it, and beyond it, for higher and for lower", async () => {
+    Object.assign(process.env, { ROGUESCIENTIST_HOME: tempDir("roguescientist-judge-home-") })
+    const one = async (goal: "max" | "min", claims: number, prints: string, target: { value: number; way: "max" | "min"; strict?: boolean }) => {
+      const cwd = tempDir("roguescientist-judge-work-")
+      writeFileSync(join(cwd, "judge.ts"), JUDGE); writeFileSync(join(cwd, "r.txt"), prints + "\n")
+      writeFileSync(join(cwd, SCORE_FILE), jsonl([{ score: claims, goal, model: "r.txt" }]))
+      setJudge(cwd, `${process.execPath} judge.ts {model}`)
+      const j = await runJudge(cwd)
+      // the judge says the row is no wrong claim, in every case here
+      expect(j).toMatchObject({ n: 1, same: true, text: prints })
+      return { met: targetMet(cwd, target), open: savedOpen({ until: Date.now() + 3_600_000, target }, cwd, Date.now()), short: judgeShort(cwd, target, j) }
+    }
+    // higher is better. The row says 0.9004 and the judge printed 0.9: "above 0.9" is not reached, "at least 0.9" is
+    expect(await one("max", 0.9004, "0.9", { value: 0.9, way: "max", strict: true })).toEqual({ met: undefined, open: true, short: "The judge printed 0.9 for row 1, which says 0.9004. The judge's number is the one that counts, and it is not above 0.9: the goal is still open." })
+    expect(await one("max", 0.9004, "0.9", { value: 0.9, way: "max" })).toEqual({ met: { score: 0.9004, goal: "max", n: 1, judge: true }, open: false, short: undefined })
+    expect(await one("max", 0.94, "0.94", { value: 0.9, way: "max", strict: true })).toEqual({ met: { score: 0.94, goal: "max", n: 1, judge: true }, open: false, short: undefined })
+    // a judge that writes one decimal agrees with a row of 0.95, and its 0.9 is not at least 0.92
+    expect(await one("max", 0.95, "0.9", { value: 0.92, way: "max" })).toMatchObject({ met: undefined, open: true })
+    // lower is better: the same three
+    expect(await one("min", 0.0996, "0.1", { value: 0.1, way: "min", strict: true })).toEqual({ met: undefined, open: true, short: "The judge printed 0.1 for row 1, which says 0.0996. The judge's number is the one that counts, and it is not below 0.1: the goal is still open." })
+    expect(await one("min", 0.0996, "0.1", { value: 0.1, way: "min" })).toEqual({ met: { score: 0.0996, goal: "min", n: 1, judge: true }, open: false, short: undefined })
+    expect(await one("min", 0.05, "0.05", { value: 0.1, way: "min", strict: true })).toEqual({ met: { score: 0.05, goal: "min", n: 1, judge: true }, open: false, short: undefined })
+  }, 60_000)
+  test("a goal whose row reaches the score and whose judge printed less stays open: the agent is told why once and goes on, the judge is not run again on that row, and a row the judge's number carries ends it", async () => {
+    Object.assign(process.env, { ROGUESCIENTIST_HOME: tempDir("roguescientist-judge-home-"), ROGUESCIENTIST_PROVIDERS: "sim", ROGUESCIENTIST_DISCOVERY: "off", ROGUESCIENTIST_SIM_SPEED: "400", ROGUESCIENTIST_BOARD_FEEDBACK: "off", ROGUESCIENTIST_KEEP_WAIT_MS: "60" })
+    const cwd = tempDir("roguescientist-judge-work-")
+    writeFileSync(join(cwd, "judge.ts"), JUDGE); writeFileSync(join(cwd, "edge.txt"), "val: 0.9\n"); writeFileSync(join(cwd, "won.txt"), "val: 0.93\n")
+    setJudge(cwd, `${process.execPath} judge.ts {model}`)
+    const core = boot({ cwd, ui: true }); cores.push(core)
+    core.workspace.bounds = { x: 0, y: 0, w: 200, h: 50 }
+    const lab = core.lab, keeper = keeping.keeper!, target = { value: 0.9, way: "max" as const, strict: true }
+    const s = lab.createSession({ target: { provider: "sim" }, cwd, permissionMode: "allow-all" }), id = s.record.id
+    const notices = () => lab.session(id)!.items.flatMap(i => (i.kind === "notice" ? [i.text] : []))
+    const asked = () => lab.session(id)!.items.flatMap(i => (i.kind === "user" && i.text.startsWith(KEEP_OPENING) ? [i.text] : []))
+    expect(keeper.start(id, { minutes: 10, turns: 50 }, Date.now(), { objective: "above 0.9", target, quiet: true })).toBeUndefined()
+    writeFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.9004, goal: "max", model: "edge.txt" }]))
+    await lab.send(id, "hello")
+    // the judge printed 0.9 for the row that says 0.9004: no end, no waiting for the person, and the agent is told why it goes on
+    const WHY = "The judge printed 0.9 for row 1, which says 0.9004. The judge's number is the one that counts, and it is not above 0.9: the goal is still open."
+    await until(() => asked().some(t => t.includes(WHY)), 12_000)
+    await until(() => asked().length >= 3, 12_000)
+    expect(kept.get(id)).toBeDefined(); expect(kept.get(id)!.waiting).toBeUndefined(); expect(kept.get(id)!.judging).toBeUndefined()
+    expect(notices().some(n => n.includes("the goal is reached"))).toBe(false); expect(notices().some(n => n.includes("the judge has not confirmed"))).toBe(false)
+    // said once, and the row was judged once: the same verdict is not waited for again at every turn
+    expect(asked().filter(t => t.includes(WHY))).toHaveLength(1)
+    expect(notices().filter(n => n.startsWith("The judge: "))).toHaveLength(1)
+    // a row whose judged number is above the score ends the goal
+    appendFileSync(join(cwd, SCORE_FILE), jsonl([{ score: 0.93, model: "won.txt" }]))
+    await until(() => !kept.has(id), 12_000)
+    expect(notices().some(n => n.includes("the goal is reached: the best score is 0.93, and above 0.9 was asked for; the judge printed the same for row 2"))).toBe(true)
+  }, 60_000)
 })

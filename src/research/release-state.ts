@@ -98,7 +98,9 @@ export function requestFacts(r: Release): RequestFacts {
   const rows = Array.isArray(proof?.localMetrics) ? proof.localMetrics : []
   // a check is of the bytes it was given, under whatever name: the same file under another name was checked, another file of the same job was not
   const hashes = proof?.verification?.evidence && typeof proof.verification.evidence === "object" ? Object.values(proof.verification.evidence as Record<string, unknown>) : []
-  const checked1 = proof?.verification && finite(proof.verification.score) && !!r.sha256 && hashes.includes(r.sha256) ? proof.verification : undefined
+  // and of one file: a check kept with several files that differ (made before 2026-12-16, when every staged file was
+  // taken as checked) does not say which of them the score is of, and is the score of none
+  const checked1 = proof?.verification && finite(proof.verification.score) && !!r.sha256 && new Set(hashes).size === 1 && hashes.includes(r.sha256) ? proof.verification : undefined
   const told = checked1 ?? rows.findLast(m => finite(m.score))
   const cover = (v: unknown) => { const c = v as { accepted?: unknown; total?: unknown; unit?: unknown } | undefined; return c && finite(c.accepted) && finite(c.total) && c.total > 0 ? { accepted: c.accepted, total: c.total, ...(typeof c.unit === "string" && c.unit.trim() ? { unit: c.unit.trim() } : {}) } : undefined }
   const checked = cover(told?.coverage) ?? cover(rows.findLast(m => cover(m.coverage))?.coverage)

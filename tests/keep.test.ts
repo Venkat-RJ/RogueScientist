@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { boot } from "../src/boot"
 import { KEEP_OPENING, KEEP_TOGETHER, Keeper, accountOf, goalCommand, broughtIn, cutBy, goalStands, keepText, kept, keptLine, restartNote, type Kept } from "../src/board/keep"
 import { clockAt } from "../src/core/format"
+import { scoreMark } from "../src/board/judge"
 import { bestScore, deadlineOf, goalArg, goalOfBrief, goalOver, madeHere, parseGoal, parseKeep, reached, scoreRows, targetText, untilOf } from "../src/board/goal"
 import { atWord, gainSaid, hearsNow, standStep, stoodAgain, stoodSaid, toldFor, toldIs, type StoodTold } from "../src/board/stood"
 import { KEEP_IDLE, KEEP_LIMITS, KEEP_STALL, NO_END, STOOD_LEAST, paceOf, realGain } from "../src/board/plateau"
@@ -432,6 +433,30 @@ describe("keeping an agent working", () => {
     expect(kept.get(id)!.since).toBe(anew); expect(kept.get(id)!.known).toBeUndefined()
     keeper.stop(id, "you ended it")
   })
+
+  test("a goal keeps what the rows said that were there when it began: through other words for it, in what is saved, and when it is taken up again", async () => {
+    const { core, keeper, id, cwd } = start()
+    const file = join(cwd, SCORE_FILE), row = (score: number) => JSON.stringify({ score, goal: "min" })
+    writeFileSync(file, [row(9), row(8)].join("\n") + "\n")
+    const mark = scoreMark(cwd, 2)!
+    expect(mark).toHaveLength(16); expect(scoreMark(cwd, 3)).toBeUndefined(); expect(scoreMark(cwd, 0)).toBeUndefined()
+    expect(keeper.start(id, { turns: KEEP_LIMITS.turns }, Date.now(), { objective: "the lowest score" })).toBeUndefined()
+    expect(kept.get(id)).toMatchObject({ rows0: 2, rows0h: mark })
+    // rows written after them change neither, and other rows in their place are another mark
+    appendFileSync(file, row(7) + "\n")
+    expect(scoreMark(cwd, 2)).toBe(mark)
+    expect(keeper.start(id, { turns: KEEP_LIMITS.turns }, Date.now(), { objective: "the lowest score of all" })).toBeUndefined()
+    expect(kept.get(id)).toMatchObject({ objective: "the lowest score of all", rows0: 2, rows0h: mark })
+    expect(core.lab.store.get<{ rows0h?: string } | null>(`kept:${id}`, null)).toMatchObject({ rows0: 2, rows0h: mark })
+    // taken up again after a restart, it is the saved one: the file as it is then says nothing of how the goal began
+    await until(() => core.lab.session(id)!.record.status !== "working", 8000)
+    kept.delete(id)
+    writeFileSync(file, [row(5), row(4)].join("\n") + "\n")
+    expect(scoreMark(cwd, 2)).not.toBe(mark)
+    expect(keeper.restore()).toBe(1)
+    expect(kept.get(id)).toMatchObject({ rows0: 2, rows0h: mark })
+    keeper.stop(id, "you ended it")
+  }, 20_000)
   test("a goal as the agent wrote it in its brief", () => {
     expect(goalOfBrief(undefined)).toBeUndefined()
     expect(goalOfBrief({ objective: "  pack the squares  smaller " })).toEqual({ objective: "pack the squares smaller", turns: KEEP_LIMITS.turns, timed: false })

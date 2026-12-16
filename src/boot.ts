@@ -43,7 +43,7 @@ import { foundText } from "./collab/reports"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
 import { namedATime, stillReached } from "./core/limits"
 import { linePaths } from "./collab/lines"
-import { bestRow, judgeFor, judgeText, judged, judgedLine, judging, readScoreFile, runJudge } from "./board/judge"
+import { bestRow, judgeFor, judgeText, judged, judgedHolds, judgedLine, judging, readScoreFile, runJudge } from "./board/judge"
 import { rowHash } from "./board/row-identity"
 import { claimProblems, claimText } from "./board/claims"
 import { rowWriters, type Cut, type Writer } from "./board/provenance"
@@ -945,7 +945,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       const setting = judgeFor(cwd)
       if (!setting || judging(cwd)) return
       const found = bestRow(cwd), last = judged.get(cwd)
-      if (!found || (last && !last.failed && last.command === setting.command && last.n === found.best.n && last.hash === rowHash(found.best.row))) return
+      if (!found || (last && !last.failed && last.command === setting.command && last.n === found.best.n && last.hash === rowHash(found.best.row) && judgedHolds(cwd, last))) return
       judgeFor1(id, cwd)
     })
     // What a reply says it found, held against the score file (src/board/claims.ts): a number given as the best or
