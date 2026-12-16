@@ -553,13 +553,22 @@ what came back from each that has ended.
 words of their tasks: `distances` (each task as its words, a word weighed
 by how few tasks have it), `groupsOf` (a tree by average distance, cut at
 `alikeBelow`, the distance a quarter of all pairs lie under), `placesOf` (a
-flat map by scaling, the same each time), `improvedBy` (which paths wrote a
-row that was the best of the run as it was written) and `linesOf`, which
-makes the lines from them. The sentences of a row are made there too
+flat map by scaling, the same each time), `gainRows` and `improvedBy` (which
+rows were the best of the run as they were written, and which paths wrote
+one) and `linesOf`, which makes the lines from them. In the lines a name is
+one path: where a name was used twice, its attempts are put together, each
+row once. The sentences of a row are made there too
 (`lineTitle`, `lineState`, `lineFacts`, `linesText`), so the page and the
 command say the same. `src/collab/lines.ts` reads the paths from the
 record: the task is the end of the first message of a path's conversation,
-read with `Store.firstItems` and kept, since a task never changes.
+read with `Store.firstItems` and kept, since a task never changes. Whose a
+row is has one reader, `rowsBy` in `src/collab/reports.ts`: by who was
+writing when the row came where a name was used twice, and "cannot be told"
+where the record does not say. `roguescientist paths`, the lines, the
+account at a path's end and what the lead is given at a plateau all ask it.
+How one row stands is said in one place too, `rowSaid` in
+`src/board/score.ts`: counted, taken back, from outside, breaking a rule, a
+note with no score, failed.
 
 The page is `src/ui/analytics-pane.tsx`, a pane of the kind `analytics`
 that names the conversation it is about, opened in a tab of its own by
@@ -575,7 +584,10 @@ and done again only when a path is started: 60 ms for 83 paths, 640 ms for
 
 A job is a record in the Rogue Scientist home (`compute/jobs/<id>/record.json`) and a
 worker process of its own (`src/compute/worker.ts`) that outlives the window
-and the conversation. The interface, the agent's `roguescientist compute` and the
+and the conversation. Whether the jobs of a window go on after a quit is
+asked at the quit (`src/ui/kit/quit.ts`: which jobs are the window's, by the
+conversation that started each, and the words; `quit` in `src/main.tsx`
+stops them or leaves them, and says which). The interface, the agent's `roguescientist compute` and the
 workers read and write the same records through `src/compute/service.ts`.
 What a job writes stays in the project under `.roguescientist-compute/<id>/`.
 
@@ -1172,7 +1184,9 @@ the person names one ("below 22.5 within 2h").
 It ends when the score named in the goal is reached, when the person stops a
 turn or asks the agent to pause, when the agent says it needs something from
 the person, when the agent says the goal cannot be reached and says so again
-after another model has looked at the claim, or when something is broken: a
+after what another model said of the claim began a turn of the agent
+(`checking` in `src/board/keep.ts`: asked is not yet answered, and a claim
+said again while the check is out leaves the goal open), or when something is broken: a
 turn fails twice running (one failure is waited out for two minutes), two
 turns in a row are stopped at a limit, or eight turns in a row that Rogue Scientist
 asked for log no attempt in the score file. A usage limit is waited out
@@ -1246,13 +1260,15 @@ from it: `breadthOf` gathers the spread, the directions with no answer and
 `src/board/directions.ts` holds what minds from outside named: `directionsIn`
 reads the lines an answer ends with (`DIRECTION_FORM`, added to every
 question in `src/collab/second.ts`), `directionsOf` makes the rows (one row
-for names that share half their words), and `directionsMissing` says what a
-request for paths is held back for. `src/collab/directions.ts` reads them
-from the record: the answers are the conversations of the minds (only those
-given whole), a path's share says the direction it took up (`from`), and
-what the lead set aside is kept under `directions:aside:<lead>`.
-`heldForDirections` is asked where the order of the work is held
-(`held` in `src/collab/helpers.ts`).
+for names that share half their words). `src/collab/directions.ts` reads
+them from the record: the answers are the conversations of the minds (only
+those given whole), a path's share says the direction it took up (`from`),
+and what the lead set aside is kept under `directions:aside:<lead>`. What
+is said of them with a request and at a plateau is of the open goal:
+`directionsFor` and `directionsSaid` take the moment it began.
+`heldForDirections` is asked where the order of the work is held (`held` in
+`src/collab/helpers.ts`) and refuses one thing: a request whose
+`from="NAME"` names no row. Nothing holds a path for what its task says.
 
 A row has three sources. A line "Direction:" of an answer is one a mind
 named. A line "Left out:" is one it thought of and left out of what it

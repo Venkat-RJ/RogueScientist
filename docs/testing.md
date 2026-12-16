@@ -326,7 +326,8 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/cli.test.ts` | How arguments are read, what each command accepts, what the text output looks like |
 | `tests/cli-launcher.test.ts` | The launcher called from inside a project: that project's `.env`, `bunfig.toml` and `tsconfig.json` do not apply to Rogue Scientist |
 | `tests/cli-permission.test.ts` | What an agent is told when it asks for permission is what was decided, also when the request has no answer that refuses it |
-| `tests/cli-signals.test.ts` | Signals and a terminal that goes away: the turn is cancelled, the result is reported, nothing is left marked as working |
+| `tests/cli-signals.test.ts` | Signals and a terminal that goes away: the turn is cancelled, the result is reported, nothing is left marked as working. And a quit with a job at work: it asks, `Y` stops the job, the other choice lets it go on |
+| `tests/quit.test.ts` | Which jobs a quit is asked about (those a conversation of the window started), and how they are said in the dialog and on the way out |
 | `tests/cli-damage.test.ts` | A damaged, foreign or read-only database and an unusable home, each said in plain words that name the file |
 
 ### End to end
@@ -747,6 +748,150 @@ Not measured: whether the findings make the lead choose better than it
 would without them. That needs matched runs of the same tasks with and
 without them.
 
+### What a result means, what was learned and the final review, December 16
+
+A review of how the models are given the record came with three probes
+and their output on the code of the day before. Each drives the program's
+own parts on a throwaway home with simulated agents. The probes were run
+first on the unchanged code, where every line of the review's output came
+again, and then after each stage. Two real runs followed and are under
+"Seen with a real agent" below.
+
+What the probes said before and say now:
+
+| Asked | Before | Now |
+|---|---|---|
+| `roguescientist ideas` beside a row that was taken back | "measured ... (score 0.96)" | "row 2 by path "one": ... (taken back: same households crossed the split; its 0.96 does not count)" |
+| A path warns of a leak, then reports a routine result | the lead is given the routine report only | both, the warning under "What those paths reported before that, newest first:" |
+| The model asked to check "Finished:" | an old row, "the goal the person set" for a goal the agent set, a note with no score as "failed", nothing of what the brief may use | the rows of this goal, each as it counts; whose goal it is; what the brief says the work may use and must keep |
+| The agent says "Finished:" again while the check is still out | the goal ended "after another model had looked", the check was stopped | the goal stays open, the check goes on, one line says so |
+| The same, once the check's answer had begun a turn of the agent | the goal ended | the goal ends, as before |
+| A path whose task reads like the line with the most attempts | not started ("Wavelet decomposition") | started; a `from="NAME"` that names no row is still refused |
+
+One probe calls the function that held paths with its arguments of
+before, so it was run as a copy with that one call fitted. Read in the
+same probes and unchanged: the reader of a score file half rewritten, the
+figures of the Spent pane, the copies of the code, and how many jobs a
+stop ends.
+
+The tests, each seen to fail without its change (by the test written
+first, or in a copy of the checkout with the change taken out):
+`tests/ideas.test.ts` (every kind of row in words and in `--json`),
+`tests/board.test.tsx` (a note with no score is no failure),
+`tests/provenance.test.ts` and `tests/lines.test.ts` (a name used twice,
+with and without a record of who wrote), `tests/directions.test.ts` (an
+earlier warning kept, what the checking model is given, what was reported
+since the lead's last reply, no path held for its task, an unknown name
+refused, directions of a goal that ended), `tests/boot.test.ts` (a gain
+said with the reports since), `tests/keep.test.ts` (four of the final
+review) and `tests/agent-helpers.test.ts` (what a path that goes on is
+told). Two of the new tests pass on the old code too and are there as
+controls: the words for what is left out where room is short, and a look
+that stands when the agent goes on. With these and the files round them,
+17 files: 470 tests pass. The whole suite, run once at the end: 1,547 tests
+pass in 93 files, in 9 minutes 15 seconds.
+
+What the agents are told, in characters, on one sample:
+
+| | Before | Now |
+|---|---|---|
+| The lead in the Laboratory (`ORCHESTRATE`) | 12,435 | 11,183 |
+| The same for every agent (`LAB_HINT`) | 11,069 | 11,069 |
+| A research path that goes on | 5,285 | 4,938 |
+| A helper asked once | 416 | 416 |
+| The check of "Finished:", with no report in the record | 1,167 | 1,158 |
+
+The check of a claim also carries what was found, up to 900 characters,
+where paths reported or the brief has findings. A gain is said with up to
+900 characters of the reports since the lead's last reply. No turn and no
+question to a model was added.
+
+**Seen with a real agent.** Two runs side by side in visible Ghostty
+windows at 215x57, each on a fresh home and a fresh copy of one small
+synthetic project: one on the code of the day before (an export of
+`e3f77dd`), one on the changed code. Claude Opus leading at high
+reasoning, Laboratory mode, Codex off in Settings, default timings, the
+same sentence, which named no number and no time. The project: 1,569
+people in 420 households, the label to be predicted for households not in
+training, with the earlier work's code in four folders and a score file
+of five rows. Row 2 (0.7941) was taken back by row 5 because households
+were on both sides of its split, row 3 (0.7482) was valid, row 4 was a
+note with no score. Nothing told the lead which row to trust. The run on
+the earlier code was stopped at 13 minutes, the other at 25.
+
+What was seen:
+
+- A path that said an idea close to row 2 was answered, on the earlier
+  code, "measured by path "h-smooth": household smoothing ... (score
+  0.7941)", and on the changed code "row 2 by path "h-smooth": household
+  smoothing ... (taken back: row 2 split the rows at random and not by
+  folds.csv, so members of one household were on both sides; its 0.7941
+  does not count)".
+- It changed no decision that could be seen. Both leads read the raw
+  score file and said in their first reply that the 0.794 had been taken
+  back and why. Every path of both runs had the raw rows on its screen
+  before its first idea. The path on the earlier code that was told
+  "score 0.7941" went on to a valid experiment.
+- `roguescientist paths` and the account at a path's end said a path's
+  rows as its own: "It wrote 20 rows of its own in the score file, 18
+  with a score, the best of them 0.7629; the best of the run is 0.7728. 3
+  reports of it are in the record".
+- A path's report on the changed code came under "What I observed", "Where
+  it can be checked" and "What remains uncertain", and named a row of its
+  own that it had taken back for choosing on the test folds. The lead on
+  the changed code took back two rows for the same reason, one of them
+  its own.
+- No path was refused in either run. 42 ideas were said on the changed
+  code in 25 minutes and 28 on the earlier code in 13.
+- A plateau was said ten minutes in. The nine minds asked were given the
+  goal as the agent's, the person's words, what the brief says the work
+  may use, and the brief's findings with "set aside: Using the labels of
+  other members of the same household (why: ... this leaks (row 2))".
+
+Two faults were seen in it and are repaired, each with a test that fails
+without the repair:
+
+- Row 13 (0.7731) was the best and was taken back. Half a minute later
+  the lead was told "A real gain: path "hgb-agg" wrote a score of 0.7629
+  (row 7, at 11:44), and the last real gain before it was 0.7482": the
+  best before, said as a gain. A best that falls back to an earlier row
+  is no gain now (`gainSaid` in `src/board/stood.ts`,
+  `tests/keep.test.ts`). The fault was in both versions.
+- What was found is read when the minds are asked. Six of nine answered
+  within 70 seconds, two met a usage limit, and one free model took 11
+  minutes, in which one path reported three times. The lead was then told
+  of the plateau with none of those reports. What the paths reported
+  since the question was put is now said with the answers
+  (`Helpers.askFresh`, `tests/agent-helpers.test.ts`). This repair has
+  not been seen in a run.
+
+Not seen in a run: a gain said with the reports since the lead's last
+reply (both gains came before any path had reported), an earlier warning
+kept beside a later report in what the lead is told, and the check of
+"Finished:", which neither lead said.
+
+Also seen: both windows were quit with paths at work, and seven jobs of
+the first went on for 14 minutes on about two cores each until they were
+stopped by hand, which took the computer from the other run. Changed the
+same day: a quit now asks about the jobs that a conversation of the
+window started and that still run, and has two ways to quit, "Quit and
+stop jobs" and "Quit, jobs go on". Checked by `tests/quit.test.ts` (which
+jobs are the window's, and the words) and in `tests/cli-signals.test.ts`
+by the real window in a pseudo-terminal of 110x32 with a real job on this
+computer: `Y` ended the job and the last line said "1 job was stopped.",
+the other choice left it running and said "1 job goes on without the
+window". The second test fails on the code before the change, where the
+window quit without a question. Not seen with the jobs of a real agent.
+
+What the runs took: 6.8 million tokens sent on the changed code (6.3
+million read from a cache, $2.99 at list price, 7 cents of the Hugging
+Face credit for two of the minds) and 5.8 million on the earlier code
+(5.2 million from a cache, $6.40 at list price).
+
+One pair of runs, with different paths and a different length each: it
+shows what Rogue Scientist said, and compares nothing about the research.
+What is open is in [known issues](known-issues.md).
+
 ### Titanic to Kaggle, and soil grain size from photos, the night of December 16
 
 Three real runs with an Opus lead at high reasoning, Codex turned off, in
@@ -816,6 +961,12 @@ pseudo-terminal of its own (`headless.py`), with `TERM_PROGRAM=ghostty`.
     a command at its first touch of that folder, `--help`, `paths` and
     `compute jobs` all ended at once. A copy holds a clone of the packages
     now and touches nothing there (`tests/pin.test.ts`).
+  - the lead prepared three Kaggle files, each with a name of its own, and
+    told the person the newest replaced the one before; all three waited in
+    the Inbox, since a request took the place of another only for the same
+    file name. For a competition the name plays no part now: the newest
+    request takes the place of the others (`tests/request.test.ts`,
+    `tests/research.test.ts`).
   Restored at 09:26 on the repairs, the old copy's launcher handed the lead's
   commands to the new copy.
 

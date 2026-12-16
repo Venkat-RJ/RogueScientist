@@ -30,6 +30,11 @@ frame to make it taller.
 
 Job and lease workers can outlive the Rogue Scientist window. Read their
 state from the same project and Rogue Scientist home when you reopen it.
+A quit with `Ctrl+Q` asks about the jobs that a conversation of the window
+started and that still run: "Quit and stop jobs" stops them, "Quit, jobs go
+on" leaves them. A window closed from outside leaves them, and says so in
+its last line. `roguescientist compute jobs` lists what runs, and
+`roguescientist compute stop ID` ends one.
 
 ## Accounts and spending
 

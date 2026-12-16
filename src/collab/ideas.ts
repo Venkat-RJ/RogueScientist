@@ -85,6 +85,12 @@ export const ideaWords = (text: string): Set<string> => new Set(text.toLowerCase
  * the path reads the lines and decides (the person wanted paths left free to choose).
  */
 export function closeTo(text: string, others: Array<{ who: string; text: string; result?: string }>, most = 3): string[] {
+  return closest(text, others, most).map(closeLine)
+}
+/** One of them in a line: who said or wrote it, its words, and how it stands where it is a row of the score file. */
+export const closeLine = (o: { who: string; text: string; result?: string }) => `${o.who}: ${o.text}${o.result ? ` (${o.result})` : ""}`
+/** The same as closeTo, giving back what was found close and not its line: the caller says each as it stands. */
+export function closest<T extends { text: string }>(text: string, others: readonly T[], most = 3): T[] {
   const mine = ideaWords(text)
   if (mine.size < 2) return []
   return others.flatMap(o => {
@@ -93,5 +99,5 @@ export function closeTo(text: string, others: Array<{ who: string; text: string;
     // half of the smaller idea's words, and at least two of them: one shared word is a topic, not an idea
     const near = shared >= 2 && shared / Math.min(mine.size, theirs.size) >= 0.5
     return near ? [{ o, shared }] : []
-  }).sort((a, b) => b.shared - a.shared).slice(0, most).map(({ o }) => `${o.who}: ${o.text}${o.result ? ` (${o.result})` : ""}`)
+  }).sort((a, b) => b.shared - a.shared).slice(0, most).map(({ o }) => o)
 }

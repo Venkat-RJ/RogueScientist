@@ -36,7 +36,7 @@ export interface LinePath {
   rows: number
   improved: number
   /** Its rows in the order they were written: where each stands in the file, and its score where it has one that counts. */
-  tries?: Array<{ n: number; score?: number }>
+  tries?: Array<{ n: number; score?: number; up?: true }>
   /** Whether a lower or a higher score is better, as the score file says. */
   goal?: "min" | "max"
 }
@@ -114,14 +114,11 @@ export function wordsOf(text: string): string[] {
  * How far apart every two texts are, 0 (the same words) to 1 (no word in common). A word counts for more the fewer
  * texts have it, and a word only one text has is left out: it can make no two alike.
  */
-export function distances(texts: string[], whole = false): number[][] {
+export function distances(texts: string[]): number[][] {
   const n = texts.length, lists = texts.map(wordsOf)
   const df = new Map<string, number>()
   for (const list of lists) for (const w of new Set(list)) df.set(w, (df.get(w) ?? 0) + 1)
-  // `whole` keeps the words only one text has: they make no two alike, and they say how much of a text the words
-  // it shares with another are. Without them two tasks with one word in common, and that word in no third, are
-  // the same text: right for drawing groups, and wrong for holding work back.
-  const least = n > 3 && !whole ? 2 : 1
+  const least = n > 3 ? 2 : 1
   const vectors = lists.map(list => {
     const tf = new Map<string, number>()
     for (const w of list) if ((df.get(w) ?? 0) >= least) tf.set(w, (tf.get(w) ?? 0) + 1)
@@ -223,17 +220,22 @@ export function placesOf(d: number[][]): Array<readonly [number, number]> {
 }
 
 /**
- * For each path name, how many of its rows were the best of the run when they were written. A best by no more than
- * the noise of the measure is not one (bestSteps in src/board/score.ts).
+ * The rows that were the best of the run when they were written, by their number. A best by no more than the noise
+ * of the measure is not one (bestSteps in src/board/score.ts). The first row that counts is where the run began,
+ * and no gain. A result brought in from outside moved the best and is no gain of the line that wrote its row.
  */
-export function improvedBy(read: ScoreRead | undefined): Map<string, number> {
-  const by = new Map<string, number>()
-  if (!read?.goal) return by
+export function gainRows(read: ScoreRead | undefined): Set<number> {
+  const out = new Set<number>()
+  if (!read?.goal) return out
   const steps = bestSteps(read)
-  for (const row of read.rows) {
-    // the first row that counts is where the run began, and no gain
-    // a result brought in from outside moved the best and is no gain of the line that wrote its row
-    if (!steps.real.has(row.n) || row.n === steps.first || row.outside) continue
+  for (const row of read.rows) if (steps.real.has(row.n) && row.n !== steps.first && !row.outside) out.add(row.n)
+  return out
+}
+/** For each path name, how many of its rows were the best of the run when they were written (gainRows). */
+export function improvedBy(read: ScoreRead | undefined): Map<string, number> {
+  const by = new Map<string, number>(), gains = gainRows(read)
+  for (const row of read?.rows ?? []) {
+    if (!gains.has(row.n)) continue
     const path = typeof row.row.path === "string" ? row.row.path.trim() : ""
     if (path) by.set(path, (by.get(path) ?? 0) + 1)
   }
@@ -252,12 +254,18 @@ function shapeOf(paths: LinePath[]) {
   return kept
 }
 
-/** The lines of work of these paths. A path started twice under one name is one path. */
+/**
+ * The lines of work of these paths. A path started twice under one name is one path, and its attempts are those of
+ * both, each counted once by its place in the score file: the two may carry the same attempts (rows taken by the
+ * name) or each its own (rows taken by who wrote them, linePaths in collab/lines.ts).
+ */
 export function linesOf(given: LinePath[]): Lines {
   const byName = new Map<string, LinePath>()
   for (const p of [...given].sort((a, b) => a.started - b.started)) {
     const had = byName.get(p.name)
-    byName.set(p.name, had ? { ...had, task: p.task || had.task, atWork: had.atWork || p.atWork, rows: Math.max(had.rows, p.rows), improved: Math.max(had.improved, p.improved), ...((p.tries?.length ?? 0) > (had.tries?.length ?? 0) ? { tries: p.tries } : {}) } : p)
+    if (!had) { byName.set(p.name, p); continue }
+    const tries = [...new Map([...(had.tries ?? []), ...(p.tries ?? [])].map(t => [t.n, t] as const)).values()].sort((a, b) => a.n - b.n)
+    byName.set(p.name, { ...had, task: p.task || had.task, atWork: had.atWork || p.atWork, rows: Math.max(tries.length, had.rows, p.rows), improved: Math.max(tries.filter(t => t.up).length, had.improved, p.improved), ...(tries.length ? { tries } : {}) })
   }
   const paths = [...byName.values()], goal = paths.find(p => p.goal)?.goal
   const { d, group, at } = shapeOf(paths)

@@ -109,6 +109,12 @@ test("approval binds immutable file bytes, one destination and one provider rece
     expect(approvalSaid(draft)).toEndWith(" One request waits for a destination, the newest: this one took the place of the request that waited before it, and that one is withdrawn.")
     r = draft
   }
+  // a file of another name for the same competition takes the place of the one that waited, as the agent is told
+  writeFileSync(join(job.outputDir, "other.csv"), csv)
+  const other = await prepareRelease("kaggle","titanic",job.id,"other.csv",undefined,root)
+  expect(other.replaces).toBe(1); expect(readState<Release>(releaseRecord(r.id))).toMatchObject({ status: "withdrawn", replacedBy: other.id })
+  expect(releases(root).filter(x => x.status === "pending").map(x => x.id)).toEqual([other.id])
+  r = await prepareRelease("kaggle","titanic",job.id,"submission.csv",undefined,root,copy,"  the first\n try ")
   // what the card of a request reads: the line the agent gave, the rows of the file, the job, and that one waits
   expect(requestFacts(r)).toMatchObject({ job: "train", note: "the first try", rows: 1 }); expect(requestFacts(r).score).toBeUndefined(); expect(requestFacts(r).given).toBeUndefined()
   expect(shownOf(root).map(x => [x.r.id, x.r.status])).toEqual([[r.id, "pending"]]); expect(approvalSaid(first)).toContain('say that line with --note "..."'); expect(approvalSaid(r)).not.toContain("--note")

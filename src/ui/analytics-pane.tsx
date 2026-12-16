@@ -14,6 +14,7 @@ import type { BoxRenderable, MouseEvent } from "@opentui/core"
 import { readScoreFile } from "../board/judge"
 import { linesHead, linesOf, lineTitle } from "../board/lines"
 import { linePaths } from "../collab/lines"
+import { rowWriters } from "../board/provenance"
 import { plain, useApp, useKeys, useTheme, useTopic } from "./context"
 import { BOLD } from "./primitives"
 import { Picture, useImageMode } from "./kit/chart"
@@ -38,7 +39,7 @@ export function AnalyticsPane({ sessionId, width, height }: { sessionId: string;
   const written = useMemo(() => { try { const s = statSync(join(cwd ?? "", SCORE_FILE)); return `${s.size}:${s.mtimeMs}` } catch { return "" } }, [cwd, tick])
   const read = useMemo(() => { try { return cwd ? readScoreFile(cwd) : undefined } catch { return undefined } }, [cwd, written])
   const tasks = useRef(new Map<string, string>()).current
-  const x = useMemo(() => { try { return linesOf(linePaths(app.lab.store, sessionId, read, tasks)) } catch { return linesOf([]) } }, [sessionId, at, read, tick])
+  const x = useMemo(() => { try { return linesOf(linePaths(app.lab.store, sessionId, read, tasks, cwd ? rowWriters(cwd) : undefined)) } catch { return linesOf([]) } }, [sessionId, at, read, tick])
 
   // the chosen line is kept by its name: lines change their order as attempts are written
   const [chosenName, choose] = useState<string | undefined>()

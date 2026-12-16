@@ -60,9 +60,9 @@ Competitions, jobs and files:
    runs its jobs on its share, writes its attempts to the one score file and
    reports. The lead keeps what holds, moves compute, ends paths and starts
    others. See [Research paths](#research-paths).
-5. **When the best score stands still, Rogue Scientist says so.** It asks
-   minds from outside again, keeps what they name as directions, and does not
-   start a path that reads like the line of work with the most attempts. See
+5. **When the best score stands still, Rogue Scientist says so.** It says
+   what was found, asks minds from outside again and keeps what they name as
+   directions. See
    [When the best score stands still](#when-the-best-score-stands-still).
 6. **The goal ends, and a result can go out.** See [What ends a
    goal](#what-ends-a-goal). A result is [verified by a second
@@ -160,7 +160,8 @@ allot compute.
 - Light and fast models do the many attempts. A heavy model is used where its
   thinking changes the outcome. Which model takes which path is the lead's
   choice each time, from the models signed in.
-- A task of the lead names an approach only when a result gives the reason.
+- What deserves further work is the lead's to decide. Where evidence changes
+  its understanding, its brief says what changed and why.
 
 The agent that leads adds its value afterwards, from results:
 
@@ -281,7 +282,7 @@ this page:
 | The path has no share of compute | [A path's share](#a-paths-share) |
 | Rogue Scientist could not keep the path's share (the database could not be written) | The path is not started, the others of the request are, and the lead is told which and why. A job of a path whose share cannot be read is refused in the same way, with "Send the job again." |
 | Its model may not be given a path | [Which agent does what](#which-agent-does-what) |
-| Directions have no answer, or the best score stands still, and the task reads like the line of work with the most attempts | [Paths that are not started](#paths-that-are-not-started) |
+| Its request says `from="NAME"` and no direction has that name | [Paths that are not started](#paths-that-are-not-started) |
 
 ### Which model takes a path
 
@@ -307,11 +308,27 @@ Before a path runs an idea it says it in one line:
 roguescientist ideas "what you are about to try"
 ```
 
-- The command shows what the other paths are on, so that no two run the same
-  experiment.
-- It names what was already said or measured that shares its words with the
-  new idea. It is a match of words only: the same idea said in other words is
-  not found.
+- The command shows what the other paths are on.
+- It names what was already said, or written in the score file, that shares
+  its words with the new idea. It is a match of words only: the same idea
+  said in other words is not found, and two ideas that read alike may be
+  different experiments. Whether it is the same experiment is the path's to
+  judge.
+- A row of the score file is said as it stands, in the words every other
+  place uses for it:
+
+  | The row | What is said of it |
+  |---|---|
+  | It has a score that counts | The measure and the score, with "from outside" or "breaks: the rule" where the row says so. |
+  | It was taken back, or a judge found another score | That, with the reason, and "its 0.96 does not count". |
+  | It is a number someone else reported | That it is a reference and no result here. |
+  | It is of another measure than the file has now | That it counts toward nothing. |
+  | It has a note and no score | "a note with no score". |
+  | Its score is no number | "failed". |
+
+  Until December 16 every row found was said as "(score 0.96)", also one that
+  had been taken back. With `--json`, `close` holds the lines and `rows` each
+  row found with `counts`, `out`, `outside`, `breaks`, `none` or `failed`.
 - A path that has said two or more ideas since it last started an experiment
   is told the count.
 - `roguescientist ideas` with no words lists what every path has said.
@@ -331,6 +348,32 @@ idea. The lead reads what a path reported when it chooses:
 
 What `roguescientist lines` says, the person reads on the Analytics page, and
 the lead is not told of the command.
+
+**Whose a row is.** A row of the score file carries a path's name, and a name
+can be used twice: by a later path of the same lead, or by a path of another
+lead in the same folder. Every place that speaks of a path's rows reads them
+one way (`rowsBy` in `src/collab/reports.ts`):
+
+- A name used once in the folder is its path's: every row of that name is
+  its own.
+- Where a name was used again, Rogue Scientist's record of who was writing
+  when each row came decides. A row is a path's own where it was working
+  then and no other path of that name was.
+- A row nobody can place is said as that and is in no count and no best: "1
+  more carries its name and cannot be told from another path's of that
+  name". A project with no such record has none of its reused names placed.
+- `roguescientist paths` says a path that began before the open goal as
+  "started before this goal began", so that what an earlier study reached
+  is read as what it is. `roguescientist path NAME` reads the path at work
+  of that name, and else the last.
+- In the lines of work a name is one path. Its attempts are those of every
+  path of that name of this lead, each counted once, with the rows nobody
+  can place among them and never a row another lead's path is known to have
+  written.
+
+Until December 16 only what is said at a plateau asked who wrote a row. The
+commands and the account at a path's end went by the name, and a path that
+wrote one row of 0.61 was said to have "2 rows of its own, the best 0.99".
 
 ### What a path knows of the others
 
@@ -383,7 +426,11 @@ A turn of the lead's own then begins:
 
 - when a path ends, fails or asks for compute,
 - when the best score makes a real gain (one that covers a hundredth of the
-  way still to go),
+  way still to go). With it comes what the paths of this goal reported since
+  the lead last replied, where any did: how each report begins, the latest of
+  each path first, within 900 characters. A report alone still begins no
+  turn. A best that was taken back is no gain: the best before it stands
+  again, and nothing is said of it,
 - and when it has hardly moved for long or has been slow by its pace.
 
 What is said then reaches it also in the middle of a turn, before its next
@@ -635,6 +682,10 @@ no one:
 
 - how the latest report of each path of this study begins, newest first, with
   the path's name, its model, the time and its rows in the score file,
+- then how what each of those paths reported before that begins, where it
+  says something else: a path that warned of a leak and then reported an
+  ordinary result is said with both (until December 16 the later report
+  took the place of the earlier),
 - and the findings of the lead's brief, each with its status and its
   evidence, and what the brief set aside, each with why.
 
@@ -648,8 +699,13 @@ was working when they came and no other path of its name was. Where that
 cannot be told for a row of its name, nothing is said of its rows.
 
 It is read once, when the plateau is said, and kept to about 1,600
-characters. What does not fit is counted, and `roguescientist path NAME all`
-gives every report whole. What the brief refuted or set aside, with why, is
+characters. What does not fit is counted, as reports and as entries of the
+brief, and the lead is told where it is: `roguescientist path NAME all` gives
+every report of the path a name means now, and `roguescientist paths --json`
+every report of every path, which is where those of an earlier path of a
+name used again are. A mind from outside runs no command: it is told how
+many were left out and that its notes are partial. The latest report of
+every path is kept before any earlier one. What the brief refuted or set aside, with why, is
 kept before the rest of the brief, and each is said as it was written: a path
 that says an idea works does not take the place of the brief's word that it
 was refuted. A heading on a line of its own is not taken for a report. Each
@@ -703,7 +759,10 @@ of date: what the person wrote then is not given. Each is asked which
 assumption or unanswered question could explain the results, and what
 evidence would tell that apart from the explanation the work rests on now.
 The answers reach the lead together, with the sentence about the score and
-what was found. Answers that come after the goal they were asked for has
+what was found. What was found is read when the minds are asked, and the
+slowest of them may take many minutes: what the paths reported since the
+question was put is said under the answers, as what those asked did not
+have. Answers that come after the goal they were asked for has
 ended, after the person set another, or after its time was up, are kept in
 each mind's own conversation and begin no turn. Answers that come while the
 lead waits for the person or a judge, or out a usage limit, are held: the
@@ -767,30 +826,32 @@ their words: the same direction named in other words makes two rows.
 
 ### Paths that are not started
 
-**While directions have no answer**, a path that reads like the line of work
-with the most attempts is not started: its task is nearest to a path of that
-line and shares more than half of what their words weigh, every word of each
-task counted.
+A request whose `from="NAME"` names no direction is not started, and what
+comes back names the directions there are. That is a fact of the record, and
+the only thing the directions hold.
 
-- A path of another kind starts, and so does one that takes a direction up.
-- The lead decides each direction, and the order holds only that it decides on
-  the record.
+Nothing holds a path for what its task says. From December 10 to December 16
+a path whose task shared more than half of what its words weigh with the
+line of work with the most attempts was not started, while directions had no
+answer or while the best score stood still. It was taken out on December 16,
+at the person's word after a review: words in common do not say that two
+experiments are the same (an ablation and its control read alike and are
+opposite tests), and a direction named for a goal that had ended held the
+first path of the next.
 
-**While the best score stands still**, the same holds: from when the plateau
-was said to the lead until a real gain (or, where it stands by its pace, until
-the pace is back), a path that reads like the line of work with the most
-attempts is not started, whether or not a direction waits for an answer.
+What the hold was built on is still said, as facts the lead reads:
 
-- What comes back says since when the best has stood, after how many attempts,
-  and which line the path joins.
-- A path that takes a direction up starts.
-- A path that takes up a direction of the lead's own is held like any other
-  where its task joins the line of work with the most attempts; one that takes
-  up a direction a mind from outside named is started.
-- The lead's own experiments are not held back.
-- A path whose task is open ("explore on your own") reads like no line and
-  starts: what makes such paths alike is what they do, and that is not known
-  when they are asked for.
+- with the result of a request, which line of work each new path joins by
+  what its task says, how many attempts that line took and whether it
+  improved the best,
+- at a plateau, where the lines of work have landed by their own bests,
+- and with the answers of minds from outside, which directions have no
+  answer.
+
+Each is of the study that is open: the paths begun since its goal began, and
+the directions named since then. `roguescientist lines` and
+`roguescientist directions` read the whole record. Whether one more path of
+a line is worth its hour is the lead's to judge.
 
 ## What ends a goal
 
@@ -835,6 +896,25 @@ Rogue Scientist ends a goal in these cases:
    only where the person named no score to stop at), and says so again after
    another model has looked at the record. Rogue Scientist does not take one
    model's word:
+   - the look counts when its report has begun a turn of the agent, which is
+     when the agent has been given it, and not when the model was asked. The
+     line said again before that (in answer to a question of the person
+     while the model is at work, or in a turn that was running when the
+     report came) ends nothing and asks nobody a second time, and that is
+     said once. Until December 16 it ended the goal "after another model had
+     looked at the record" and stopped that model;
+   - a model that the person stopped, with nothing sent back, made no check:
+     the claim is put to a model anew. A check of one kind of claim is none
+     of the other, and nothing of a check that is out is written down, so a
+     restart takes none as made;
+   - the model is told the study as a mind from outside is told it at a
+     plateau: the goal and who set it, the problem, the measure, what the
+     work may use and must keep, what the brief found and set aside, how the
+     paths' reports begin, and the rows written since the goal began, each as
+     it stands. A best that is a row from before the goal is said as that.
+     Until December 16 it read the whole conversation by itself, and was
+     given rows of a study before, an agent's goal as the person's, and a
+     note with no score as "failed, no score";
    - another model is asked first, never one whose service has said that a
      usage limit is reached. The lead's own service is left out only where
      its limit names the time it resets and that time is still ahead: a turn
@@ -914,7 +994,16 @@ Quitting Rogue Scientist with `Ctrl+Q` keeps the goal.
 - A literature survey the lead asked for that was at work starts again, on
   what its record holds. Other sub agents that are not research paths, and
   views from outside, end with the window.
-- Jobs go on while Rogue Scientist is closed.
+- Jobs that a conversation of the window started and that still run are
+  asked about at the quit: the dialog says how many and on which machines,
+  and has two ways to quit. "Quit and stop jobs" (also `Y`, or `Ctrl+Q` a
+  second time) stops them, on every machine. "Quit, jobs go on" leaves them
+  at work while Rogue Scientist is closed, for a window that is opened again
+  soon. What was done is said in the terminal after the window is gone. A
+  window that is closed from outside (its terminal is closed, a signal)
+  asks nothing: its jobs go on, and the last line says how many and how to
+  stop them. A job that nobody here started, such as one typed in a shell,
+  is left alone.
 - When it is opened again the lead is told whether its own turn was cut, which
   research paths went on, which other agents ended with the closing, and how
   each job that had not ended stands now.
@@ -1642,9 +1731,10 @@ and questions that wait there: the top bar counts it in "● 1 needs you".
   approves.
 
 One request waits for a destination, the newest. A request that is prepared
-takes the place of those that waited for the same destination and file name:
-they are withdrawn in the same step, and the answer of `research prepare` says
-how many.
+takes the place of those that waited for the same competition, or for the same
+file of a model or a dataset: they are withdrawn in the same step, and the
+answer of `research prepare` says how many. A competition takes a file whatever
+its name, so for Kaggle the name plays no part.
 
 ### The card of a request
 

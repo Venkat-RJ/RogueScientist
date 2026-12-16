@@ -171,12 +171,15 @@ Exit status: 1 when the file has errors, 0 otherwise.
 export const IDEAS_HELP = `roguescientist ideas ["what you are about to try"] [--as ID] [--json]
 
 With words: notes the idea you are taking up, in one line, for the path you work on,
-and shows what the other paths of this work are on now, so that no two run the same
-experiment. Say it before you run it. Without words: lists what every path has said.
-Nothing is decided or refused here.
+and shows what the other paths of this work are on now, and what was said or written
+in the score file that reads like it. Each row of the score file is said as it stands:
+its score, or that it was taken back and why, that it is a note with no score, a
+result from outside, or failed. Say it before you run it. Without words: lists what
+every path has said. Nothing is decided or refused here.
 
   --as <id>            the conversation you are, when Rogue Scientist cannot tell (it is in your task)
-  --json               the list as JSON
+  --json               as JSON: "close" holds the lines, "rows" each close row of the score
+                       file with whether it counts and why not
 `
 export const SURVEY_HELP = `roguescientist survey ["what to look for"] [--as ID]
 
@@ -242,10 +245,9 @@ The rows are read from the answers of the minds: each ends its answer with a lin
 every direction it named. Two minds are taken to name one direction when the names
 they gave share half their words.
 
-While rows have no answer, a research path that joins the line of work with the most
-attempts (roguescientist lines) is not started. The same holds while the best score
-stands still, from when that was said until a real gain; a path that takes a row up
-with from="NAME" starts.
+A request for a research path whose from="NAME" names no row is not started. Nothing
+else here holds a path back: what a new path joins by what its task says, and what
+that line of work took and brought, is said with the result of the request.
 
 roguescientist directions aside NAME "why" sets a row aside. Only the conversation that leads
 can, and the reason is kept with the row.

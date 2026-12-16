@@ -9,6 +9,7 @@ import type { Panel } from "../core/blocks"
 import { linesOf, rowsOf, statsOf } from "./panels"
 import { EXTREMES, type ColumnStats, type Disproved, type Extreme, type SourceData } from "./feed"
 import { rowHash } from "./row-identity"
+import { precise } from "../core/format"
 
 export const beats = (a: number, b: number, goal: "min" | "max"): boolean =>
   (goal === "min" ? a < b : a > b) && Math.abs(a - b) > 1e-12 * Math.max(Math.abs(a), Math.abs(b))
@@ -239,6 +240,46 @@ export function breaksOf(row: Record<string, unknown> | undefined): string | und
 export const outWords = (out: NonNullable<ScoreRow["out"]>) => (out.by === "measure" ? `measured another way, not counted: ${out.why}` : out.by === "reference" ? `a number reported outside, not held here${out.why ? `: ${out.why}` : ""}` : out.by === "file" ? `taken back${out.why ? `: ${out.why}` : ""}` : `disproved: the judge printed ${out.why || "another number"}`)
 /** Where a row that counts is from, when it is a result from outside held here: the label beside it, in a few words. */
 export const outsideWords = (o: NonNullable<ScoreRow["outside"]>) => `from outside${o.source ? `: ${o.source}` : ""}`
+/**
+ * How a row stands, in a few words, wherever a row is said to an agent: its number where it counts, with where it
+ * is from and what it breaks; and where it does not count, why, with the number it said inside that reason and
+ * nowhere by itself. A note with no score is that, and neither failed nor succeeded; a score that is no number is
+ * an attempt that failed.
+ *
+ * The command a path runs before it tries an idea said a row that was taken back as "measured by path ... (score
+ * 0.96)", beside a best of 0.78, and a note with no score as "score NaN": the reader had both right, and the caller
+ * kept only the number (a review, 2026-12-16). Every place that says a row reads here, so that a row means the same
+ * in each.
+ */
+export function rowSaid(r: ScoreRow): string {
+  const had = Number.isFinite(r.score) ? `; its ${precise(r.score)} does not count` : ""
+  if (r.out) return `${outWords(r.out)}${had}`
+  if (r.none) return "a note with no score"
+  if (!Number.isFinite(r.score)) return `failed: its score is ${Number.isNaN(r.score) ? "NaN" : "infinite"}`
+  return `${r.of ?? "score"} ${precise(r.score)}${rowLabels(r)}`
+}
+/** What stands beside the number of a row that counts: that it is from outside, and the rule of the task it breaks. Nothing for most rows. */
+export function rowLabels(r: ScoreRow): string {
+  const breaks = breaksOf(r.row)
+  return `${r.outside ? `, ${outsideWords(r.outside)}` : ""}${breaks ? `, breaks: ${breaks}` : ""}`
+}
+/** The same as plain facts, for the JSON of a command: what the row says, and whether and why it counts. */
+export interface RowFacts {
+  n: number; path?: string; note?: string
+  /** What its number was called, and the number: null where it gave none or one that is no number. */
+  of?: string; score: number | null
+  /** It counts toward the best of the file. */
+  counts: boolean
+  none?: true; failed?: true; out?: NonNullable<ScoreRow["out"]>; outside?: NonNullable<ScoreRow["outside"]>; breaks?: string
+}
+export function rowFacts(r: ScoreRow): RowFacts {
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+  const path = text(r.row.path), note = text(r.row.note), finite = Number.isFinite(r.score), breaks = breaksOf(r.row)
+  return {
+    n: r.n, ...(path ? { path } : {}), ...(note ? { note } : {}), ...(r.of ? { of: r.of } : {}), score: finite ? r.score : null, counts: !r.out && finite,
+    ...(r.none ? { none: true as const } : !finite ? { failed: true as const } : {}), ...(r.out ? { out: r.out } : {}), ...(r.outside ? { outside: r.outside } : {}), ...(breaks ? { breaks } : {}),
+  }
+}
 /** Whether one of the cached extremes still counts, even after its row leaves the visible history. */
 const outOf = (read: ScoreRead, disproved: Disproved[], e: Extreme) => {
   const row = e.row

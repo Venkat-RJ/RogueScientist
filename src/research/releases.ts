@@ -7,7 +7,7 @@ import { fileDigest } from "../compute/input-manifest"
 import { atomically, childPath, entries, readState, writeState } from "../compute/state"
 import { evidence } from "./evidence"
 
-import { releaseDir as dir, releaseRecord as record, releaseRoot as root, type Release } from "./release-state"
+import { releaseDir as dir, releaseRecord as record, releaseRoot as root, waitsFor, type Release } from "./release-state"
 
 export async function prepareRelease(kind: string, destination: string, jobId: string, artifact: string, remotePath?: string, project = process.cwd(), sample?: string, note?: string, /** The noise of the measure of the project's score file now, where it says one (Release.noise). */ noise?: number) {
   if (kind !== "kaggle" && kind !== "model" && kind !== "dataset") throw new Error("Choose kaggle, model or dataset.")
@@ -56,7 +56,7 @@ export async function prepareRelease(kind: string, destination: string, jobId: s
     // that writes this one, so that no moment holds two and none is lost where the writing fails.
     return atomically(root(), () => {
       const older = entries(root()).flatMap(x => readState<Release>(record(x)) ?? []).filter(r =>
-        r.id !== id && r.status === "pending" && r.project === request.project && r.kind === kind && r.destination === destination && r.remotePath === path)
+        r.id !== id && r.status === "pending" && r.project === request.project && waitsFor(r) === waitsFor(request))
       for (const r of older) writeState(record(r.id), { ...r, status: "withdrawn", replacedBy: id })
       if (older.length) request.replaces = older.length
       writeState(record(id), request)

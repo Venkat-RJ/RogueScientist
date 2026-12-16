@@ -4,7 +4,7 @@ import type { Space } from "./core/types"
 import { Collab } from "./collab/runner"
 import { Helpers } from "./collab/helpers"
 import { ORCHESTRATE } from "./collab/prompts"
-import { PATH_MINUTES } from "./core/handoff"
+import { PATH_MINUTES, SAID_CANNOT, SAID_FINISHED } from "./core/handoff"
 import { clock, clockAt, precise, span } from "./core/format"
 import { ALIVE_MS, Away, closedFor, keepAwake, look, sleptSaid, watchSleep, type Slept } from "./core/awake"
 import { experimentSkill } from "./research/score-goal"
@@ -38,7 +38,7 @@ import { openDirections } from "./board/directions"
 import { directionsFor } from "./collab/directions"
 import { pathTimeKey } from "./collab/reports"
 import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
-import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, foundFor, freshAsks, lastThought, secondAsk } from "./collab/second"
+import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, foundFor, freshAsks, lastThought, secondAsk, studyOf } from "./collab/second"
 import { foundText } from "./collab/reports"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
 import { namedATime, stillReached } from "./core/limits"
@@ -46,7 +46,7 @@ import { linePaths } from "./collab/lines"
 import { bestRow, judgeFor, judgeText, judged, judgedLine, judging, readScoreFile, runJudge } from "./board/judge"
 import { rowHash } from "./board/row-identity"
 import { claimProblems, claimText } from "./board/claims"
-import { type Cut, type Writer } from "./board/provenance"
+import { rowWriters, type Cut, type Writer } from "./board/provenance"
 import { backNotice, bestNotice, cutNotice, cutText } from "./board/provenance-text"
 import { RowWatch, turnsOf } from "./board/row-watch"
 import { boardDir } from "./store/paths"
@@ -544,6 +544,8 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       keeping.keeper.helping = id => !!h.active(id)
       keeping.keeper.paths = id => h.running(id).filter(x => x.path && !x.ended).length
       keeping.keeper.answered = id => h.answered(id)
+      // a model brought in is still at work, or its report has not been read to its end by the agent
+      keeping.keeper.checkOut = id => !!h.active(id) || !!h.ended(id)
       keeping.keeper.brought = id => { try { return broughtIn(lab.store.sessions(1000).filter(r => r.parentId === id)) } catch { return 0 } }
       // The order of the work is held where sub agents are asked for (src/board/order.ts): the goal, the brief, a
       // baseline with the noise of its measure and a look at what compute is available come first, and a request before them is not started.
@@ -633,12 +635,16 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       lab.onReply.push(s => { if (!closing) { try { surveyAsked(s) } catch { /* looked for again at its next reply */ } } })
       lab.onTurnEnd.push(s => { if (!closing) { try { surveyLooked.delete(s.record.id); surveyAsked(s) } catch { /* looked for again at its next turn */ } } })
       // how the tasks of new paths read beside those before them is said with the result of the request (board/lines.ts)
+      // the paths of the study the one that leads works on now: those at work, and those begun since it began (studyOf)
+      const studyPaths = <T extends { started: number; atWork: boolean }>(lead: Parameters<typeof studyOf>[0], paths: T[]): T[] => { const from = studyOf(lead).from; return paths.filter(p => p.atWork || p.started >= from) }
       h.alike = (id, started) => {
         const lead = lab.session(id)
         if (!lead || !started.length) return ""
         let read: ReturnType<typeof readScoreFile>
         try { read = readScoreFile(lead.record.cwd) } catch { /* said without the attempts */ }
-        const lines = linesOf(linePaths(store, id, read ?? undefined, new Map(started.map(x => [x.sessionId, x.task])))), alike = alikeSaid(lines, started.map(x => x.name))
+        // the lines of this study: what a new path joins is said of the paths of the goal that is open, and not of
+        // those of a goal of this conversation that has ended (a review, 2026-12-16)
+        const lines = linesOf(studyPaths(lead, linePaths(store, id, read ?? undefined, new Map(started.map(x => [x.sessionId, x.task])), rowWriters(lead.record.cwd)))), alike = alikeSaid(lines, started.map(x => x.name))
         // and where the lines have landed by their own bests, beside the best known of others (landedSaid)
         return alike ? [alike, landedSaid(lines, kept.get(id)?.known)].filter(Boolean).join(" ") : ""
       }
@@ -692,6 +698,10 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         if (!g || g.at === undefined || g.at <= at) return undefined
         return `Since then a real gain ended that standstill: ${g.path ? `path "${g.path}" wrote` : "a row with no path named holds"} ${precise(g.score)} at ${clockAt(g.at)} (row ${precise(g.n)}).`
       }
+      // what the paths of the goal reported after a moment, as the one that leads reads it: said with a real gain, and
+      // with the answers of minds that were asked before those reports came (foundFor with `after`)
+      const reportedSince = (id: string, at: number): string => { const s = lab.session(id); return s ? foundText(foundFor(lab, s, at), 900, "lead") : "" }
+      h.reported = reportedSince
       const idleLook = setInterval(() => {
         const stoodLook = ++looks % 10 === 0
         for (const id of kept.keys()) {
@@ -716,7 +726,16 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
               const seen = gainTold.get(id) ?? {}
               gainTold.set(id, seen)
               const gain = hears ? gainSaid(score, seen) : undefined
-              if (gain) h.wake(id, gain)
+              if (gain) {
+                // With it, what the paths of this study reported since the one that leads last replied: a gain begins a
+                // turn of it, and until 2026-12-16 that turn began with the number alone, while a path's warning of
+                // the same hour stayed in the record until the lead asked for it (a review). Read only here, when a
+                // gain is said, and nothing is added where no path reported since
+                let reported = ""
+                const replied = s.items.findLast(i => i.kind === "assistant")?.ts
+                try { if (replied !== undefined) reported = reportedSince(id, replied) } catch { /* the gain is said without it */ }
+                h.wake(id, reported ? `${gain}\n\nSince your last reply, at ${clockAt(replied!)}, the paths of this goal reported:\n${reported}` : gain)
+              }
               // One look: the sentence about a plateau, a round of minds from outside with it, or nothing (standStep
               // in board/keep.ts). The first round of a plateau is the long one at the highest effort; each further
               // one is a few lines of everyone, when a path's hour has passed since minds of this goal were last heard.
@@ -740,7 +759,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
                 // that are asked with the sentence (landedSaid in board/lines.ts). The best known of others is not
                 // said again here: the sentence of a plateau names it where it has one
                 try {
-                  const landed = landedSaid(linesOf(linePaths(store, id, readScoreFile(s.record.cwd) ?? undefined)))
+                  const landed = landedSaid(linesOf(studyPaths(s, linePaths(store, id, readScoreFile(s.record.cwd) ?? undefined, undefined, rowWriters(s.record.cwd)))))
                   if (landed) step.fact = `${step.fact} ${landed}`
                 } catch { /* the sentence is said without it */ }
                 // and what was found, from the brief and the paths' latest reports of this goal, read once here for the
@@ -811,8 +830,8 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       keeping.keeper.second = (id, level, still, claim, tries, finished) => {
         const s = lab.session(id), asked = s ? secondAsk(lab, s, level, still, claim, tries, finished) : undefined
         if (!asked) return undefined
-        const why = claim && finished ? `the agent said the work is finished, and the record was put to it to look at${finishedFacts(id)}`
-          : claim ? "the agent said the goal cannot be reached, and that was put to it to check"
+        const why = claim && finished ? `${SAID_FINISHED}, and the record was put to it to look at${finishedFacts(id)}`
+          : claim ? `${SAID_CANNOT}, and that was put to it to check`
           : tries ? `your last ${tries} attempts brought no real gain, and ideas of another kind were asked of it while you worked` : `the best score ${stillWords(kept.get(id))} in ${still} ${still === 1 ? "turn" : "turns"}${level === "opinion" ? ", and ideas of another kind were asked of it" : ", and it was given a turn at the work itself"}`
         return h.askByRogueScientist(id, asked.ask, why, level === "opinion" ? OPINION_MS : HANDS_MS, !!tries) ? undefined : asked.who
       }

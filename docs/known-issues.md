@@ -25,6 +25,52 @@ by GPT via Codex.
 
 **Not good enough yet**
 
+- **What a review of December 16 changed is seen in a real run only in
+  part.** A review of how the models are given the record found six places
+  where Rogue Scientist knew a fact and said it wrongly or not at all, and
+  all six are changed (see "What a result means, what was learned and the
+  final review, December 16" in [testing.md](testing.md)). Two real runs
+  with a Claude Opus lead showed a row said as taken back, a path's rows
+  said as its own, and no path refused. What is open:
+  - Never seen in a run: a gain said with the reports since the lead's
+    last reply, an earlier warning kept beside a later report, the check
+    of "Finished:" and a claim said again while the check is out, and the
+    reports said with the answers of minds that were asked before them.
+  - That a lead decides differently for any of it is not shown. In the
+    two runs both leads, and every path, read the raw score file and knew
+    the row was taken back whatever the command said.
+  - The model asked to check "Finished:" is given what the brief and the
+    paths found. Its question grew by up to 900 characters for it, and
+    whether its answer is better for it is not measured.
+  - Without the hold on paths of the most worked line (taken out, at the
+    person's word), nothing but what the lead is told keeps a run from
+    adding path after path to one line. The runs of December 9 and 10 did
+    that before the hold was there. In the run of December 16 the four
+    paths of the lead spread over 3.7 of 4 lines.
+  - The lines of work count a name as one path. A name used for two
+    studies of one conversation is one line with the attempts of both in
+    `roguescientist lines` and on the Analytics page. What the lead is
+    told at a plateau and with a request is of the open study only.
+  - What is said of a plateau waits for the slowest mind asked, up to its
+    30 minutes. One free model took 11 minutes where six others took 70
+    seconds or less, and the sentence the lead then read ("is 0.7661
+    now") was 11 minutes old.
+- **Two rules of Rogue Scientist's own still decide what a model would,
+  and stay as they are for now.** The same review named them, and the
+  person chose to change only the hold on paths in that pass.
+  - Eight turns in a row that Rogue Scientist asked for and that logged no
+    attempt end a goal (`KEEP_IDLE` in `src/board/plateau.ts`). Reading
+    papers or checking a proof logs none. Taking the count out alone is
+    not enough: a lead with no path at work that answers in words is then
+    asked to go on again every few seconds, with nothing to end it but the
+    goal's own time.
+  - Which model is asked at a plateau is read from the names of models
+    (`STRONGEST`, `FRESH_FAMILIES` and `quickModel` in
+    `src/collab/second.ts`): a model called "fable" is taken for the
+    strongest of its family, and one whose name holds "high", "max",
+    "deep", "think" or "pro" for a slow one. A model renamed by its
+    service changes who is asked. `ROGUESCIENTIST_FRESH_MODEL` also names
+    a model the person has kept from thinking.
 - **Three hours of research moved the hidden score by nothing, and
   nothing in the run could see it.** A night on one task of a benchmark
   for research agents (15 December 2026, led by Claude Opus, ten research
@@ -178,12 +224,12 @@ by GPT via Codex.
   - The hold on one more path of the most worked line was passed by a
     direction the lead wrote itself: in that run the lead wrote four of
     its own, took each up at once, and was then told that all four join
-    the line with the most attempts. Changed the same day: while the best
-    stands, a path that takes up a direction of the lead's own is held
-    like any other, and one that takes up a direction a mind from outside
-    named is started. Tested, and not seen in a real run. What is left of
-    the way past: a mind the lead asks itself (`roguescientist think`) can
-    be led to name the direction.
+    the line with the most attempts. The hold was taken out on December
+    16 (see "What a review of December 16 changed" below): no path is held
+    for what its task says. The lead is still told which line each new
+    path joins and what that line took and brought. Whether a lead told
+    so adds one more path of the same kind, as this one did, is not known
+    for the code as it stands.
   - The long round of minds from outside comes with the sentence only
     while paths are at work. Where it is first said with none at work, as
     after a restart, no long round is asked for that standstill: the later
@@ -734,8 +780,11 @@ by GPT via Codex.
   - Held answers are kept in memory: where Rogue Scientist is closed while
     they wait, they are not said after the restart, and the plateau stays
     kept as said.
-  - `roguescientist paths` and `roguescientist path NAME` still count a
-    path's rows by its name alone.
+  - Closed on December 16: `roguescientist paths`, `roguescientist path
+    NAME`, `roguescientist lines` and the account at a path's end read a
+    path's rows as the plateau does, by who was writing when a name was
+    used twice. Left: a project with no record of who wrote its rows has
+    none of a reused name placed, and they are said as "cannot be told".
   - A row a path marks as a result from outside counts toward the best and
     not toward that path's own best. In the Titanic run the sentence named
     the best, 0.8994, and the same message gave its path's best as 0.8547.
@@ -753,9 +802,8 @@ by GPT via Codex.
   once with real models (see the live checks in [testing](testing.md)):
   minds ended their answers with the lines asked for, and the one that led
   took every direction up with a path. Not seen in a run: two minds naming
-  one direction in other words, a direction set aside, a path held back
-  because directions had no answer, the spread and a line's own tally with
-  real attempts (the run was stopped before a path wrote one), and an
+  one direction in other words, a direction set aside, the spread and a
+  line's own tally with real attempts (the run was stopped before a path wrote one), and an
   attempt written with no score. The spread and the directions with no
   answer are on the Board, under the heading of the Attempts card; the
   rest is said by `roguescientist lines` and `roguescientist directions`, and none of it is on
@@ -1046,11 +1094,24 @@ by GPT via Codex.
   - A research path is not asked to search. In the first real run with the
     tools, no path searched on its own.
 
-- **Jobs after the window is quit.** Jobs a run started on this computer
-  keep running when its window is quit with `Ctrl+Q`. Nothing says so at
-  the quit. `roguescientist compute jobs` lists them and `roguescientist
-  compute stop` ends one (seen in a real run, 2026-12-12: six jobs were
-  still at work after the window was gone).
+- **Jobs after the window is closed from outside.** A quit with `Ctrl+Q`
+  asks about the jobs still at work and can stop them (since 2026-12-16:
+  before, a quit said nothing of them and left them all, and seven jobs of
+  a window that was quit kept about two cores each for 14 minutes while
+  another run on the same computer was at work). What is left:
+  - A window that ends without the question (its terminal is closed, a
+    signal, `Ctrl+C` twice) leaves its jobs at work. Its last line says how
+    many, and how to stop them.
+  - Which jobs are a window's is read from the conversations it has open.
+    Two windows on one home that have the same conversation open each take
+    its jobs for their own, and a quit of one can stop them.
+  - A job on another machine that has not confirmed its stop within five
+    seconds is said as asked and not yet confirmed. Its worker goes on
+    asking after the window is gone.
+  - The dialog with its third choice is checked at 110 columns. On a
+    screen narrower than about 72 columns the row of choices is cut.
+  - Stopping jobs at a quit has not been seen in a real run with a real
+    agent's jobs, only with a job started by command in the tests.
 
 - **Boards.** A board has seven kinds of panel: figures, a row for each run,
   lines, the score of an experiment, a layout of squares, a heat map of two

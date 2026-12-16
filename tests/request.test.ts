@@ -91,6 +91,15 @@ describe("a request to send a file out, as a card", () => {
     expect(standing(sent, r => ({ a: 1, b: 2, z: 3 })[r.id]).map(r => r.id)).toEqual(["z"])
     expect(standing([], () => 0)).toEqual([])
   })
+  test("a competition takes one file whatever its name, so only the newest request for it stands; a repository's files stand each on its own", () => {
+    const file = (id: string, name: string, kind: Release["kind"] = "kaggle"): Release => ({ ...base, id, kind, artifact: `subs/${name}`, remotePath: name, ...(kind === "kaggle" ? {} : { destination: "me/soil" }) })
+    // three files for one competition, each with a name of its own (the soil run, 2026-12-16)
+    const soil = [file("a", "sandmaster_mean2_job.csv"), file("b", "ft_snap_joint3_job.csv"), file("c", "stretch_ens2_upper_half_job.csv")]
+    expect(standing(soil, r => ({ a: 1, b: 2, c: 3 })[r.id]).map(r => r.id)).toEqual(["c"])
+    // two files of one model are two things to publish
+    const hub = [file("m", "weights.bin", "model"), file("n", "config.json", "model")]
+    expect(standing(hub, r => ({ m: 1, n: 2 })[r.id]).map(r => r.id)).toEqual(["m", "n"])
+  })
   test("the figures", () => {
     expect(figure(124759)).toBe("124,759"); expect(figure(0.8412345678)).toBe("0.8412346"); expect(figure(22.07)).toBe("22.07")
   })

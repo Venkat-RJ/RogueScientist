@@ -430,6 +430,43 @@ describe("helpers on request", () => {
     await t.helpers.stop(lead.record.id); await t.helpers.stop(plain.record.id)
   }, 30_000)
 
+  // Case F of the review of 2026-12-16: a path that goes on was told to write when it has learned something, and
+  // two sentences later to "reply when it is done or your time is nearly up", with "When you are done, reply with
+  // the result" after that. What each kind of task is told, as it is assembled.
+  test("what a path that goes on is told does not ask it to hold its report until the end, and a task that ends with one reply keeps its words", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const brief = (ask: Record<string, unknown>) => (t.helpers as unknown as { brief(lead: unknown, ask: unknown, id: string): string }).brief(lead, ask, "child-1")
+    const path = { agent: "codex", task: "Find what limits accuracy on unseen households.", path: "amber", minutes: 60 }
+    const once = "So do the work of the path, and reply when it is done or your time is nearly up."
+    const done = "When you are done, reply with the result in a form the other agent can use directly."
+    // a path while no goal is open ends with its one reply, and a helper with no path is a single task: as they were
+    expect(brief(path)).toContain(once); expect(brief(path)).toContain(done)
+    const helper = brief({ agent: "codex", task: "Review the split code for leaks." })
+    expect(helper).toContain(done); expect(helper).not.toContain("research path")
+    // a path of an open goal goes on after each report
+    kept.set(lead.record.id, { since: Date.now(), until: Date.now() + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "the best held-out accuracy" })
+    try {
+      const going = brief(path)
+      expect(going).toContain("So write when you have learned something, not when you have run out: a turn in which you run nothing ends your path.")
+      expect(going).toContain("A turn of yours lasts for as long as you ask for tools: your first reply that asks for none ends the turn and is your report of it.")
+      for (const not of [once, done, "nothing you name there as a next step is done afterwards"]) expect(going).not.toContain(not)
+      // its hour is still said, and that Rogue Scientist ends it then
+      expect(going).toContain("You have about 60 minutes: Rogue Scientist ends your work then, so reply with where it stands before that.")
+      // it is given the problem as its task and no method: the approach is its own, and what reads like its idea is its to judge
+      expect(going).toContain("Choose your own approach within the task")
+      expect(going).toContain("Whether yours is the same experiment or another is yours to judge.")
+      expect(going).not.toContain("so that no two of you run the same experiment"); expect(going).not.toContain("take a different one")
+      expect(going).toEndWith("\n\nTask:\nFind what limits accuracy on unseen households.")
+      expect(going).not.toMatch(/[\u2013\u2014]/)
+    } finally { kept.delete(lead.record.id) }
+    // the one that leads: what it reads, that the judgement is its own, and no claim that a like idea is the same experiment
+    expect(ORCHESTRATE).toContain("You decide what deserves further work. When evidence changes your understanding, update the brief with what changed and why")
+    expect(ORCHESTRATE).toContain("A result can matter for the cases it explains even when its overall score is lower.")
+    for (const not of ["so that no two run the same experiment", "do not run the same experiment twice", "is not started. The same holds while the best score stands still", "When the paths report, compare what they reached"]) expect(ORCHESTRATE).not.toContain(not)
+    // and what it needs to act is all still there: the request, the commands, the time and the compute
+    for (const has of ['<roguescientist-delegate agent="ID" model="NAME" path="short-name" minutes="N" compute="MACHINES">', "roguescientist path end NAME", "roguescientist paths says in a line how every path stands", 'roguescientist directions aside NAME "why"', 'A request whose from="NAME" names no row is not started.', "roguescientist compute allot PATH MACHINES", 'roguescientist survey "what to look for"', 'roguescientist think AGENT "question"']) expect(ORCHESTRATE).toContain(has)
+  })
   test("a path of an open goal goes on after each report until the one that leads ends it, and a path that ran nothing ends with its answer", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
@@ -978,8 +1015,27 @@ describe("helpers on request", () => {
       expect(t.helpers.askFresh(id, [{ ask: { agent: "claude", task: "think" }, who: "Sim Claude" }], "FACT_STILL", 60_000)).toBeUndefined()
       await until(() => t.reports(lead).some(r => r.includes("FACT_STILL")), 15_000)
       expect(t.reports(lead).find(r => r.includes("FACT_STILL"))!).toStartWith("FACT_STILL\n\nRogue Scientist asked Sim Claude")
-    } finally { kept.delete(id) }
-  }, 40_000)
+      // What the paths reported after the minds were asked is said with their answers: what was found is read when
+      // they are asked, and in a live run (2026-12-16) the slowest of nine took eleven minutes, in which a path
+      // reported three times and none of it was in what the one that led was told.
+      const since: number[] = []
+      t.helpers.reported = (_, at) => { since.push(at); return "REPORTS_SINCE" }
+      await until(() => !t.helpers.thinks(id), 6000)
+      const then = Date.now()
+      expect(t.helpers.askFresh(id, [{ ask: { agent: "claude", task: "think" }, who: "Sim Claude" }], "FACT_LATER", 60_000)).toBeUndefined()
+      await until(() => t.reports(lead).some(r => r.includes("FACT_LATER")), 15_000)
+      const later = t.reports(lead).find(r => r.includes("FACT_LATER"))!
+      expect(since.at(-1)).toBeGreaterThanOrEqual(then)
+      expect(later).toEndWith(`What the paths of this goal reported since the question was put, at ${new Date(since.at(-1)!).toTimeString().slice(0, 5)}, which those asked did not have:\nREPORTS_SINCE`)
+      expect(later.indexOf("Rogue Scientist asked Sim Claude")).toBeLessThan(later.indexOf("REPORTS_SINCE"))
+      // and where nothing was reported since, nothing is added
+      t.helpers.reported = () => ""
+      await until(() => !t.helpers.thinks(id), 6000)
+      expect(t.helpers.askFresh(id, [{ ask: { agent: "claude", task: "think" }, who: "Sim Claude" }], "FACT_NONE", 60_000)).toBeUndefined()
+      await until(() => t.reports(lead).some(r => r.includes("FACT_NONE")), 15_000)
+      expect(t.reports(lead).find(r => r.includes("FACT_NONE"))!).not.toContain("since the question was put")
+    } finally { kept.delete(id); t.helpers.reported = undefined }
+  }, 60_000)
   test("answers that come while the one that leads cannot take them are held: said once it can, kept where a gain ended the standstill or the time is up, and no other round is asked meanwhile", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" }), id = lead.record.id

@@ -168,4 +168,48 @@ describe("the interface", () => {
     expect(t.raw()).not.toContain("Rogue Scientist closed.") // no agent was working, so there is nothing to say on the way out
     t.close()
   }, T)
+
+  // Seven jobs of a window that was quit ran on for 14 minutes on about two cores each, beside another run on the
+  // same computer, and nothing at the quit had said they would (a live run, 2026-12-16).
+  test("quitting while a job that a conversation here started still runs asks about it: Y stops the job, the other choice lets it go on", async () => {
+    const jobsNow = async (fx: ReturnType<typeof fixture>) => (await roguescientist(fx, ["compute", "jobs"])).stdout
+    for (const keep of [false, true]) {
+      const fx = fixture()
+      const t = terminal(fx)
+      expect(await t.shows("What should we work on?")).toBe(true)
+      await t.type("hello there")
+      t.write("\r")
+      expect(await until(() => stored(fx).sessions[0]?.status === "idle" && stored(fx).sessions.length === 1, 30_000)).toBe(true)
+      const id = stored(fx).sessions[0]!.id
+      const sent = await roguescientist(fx, ["compute", "submit", "--json", "--", "/bin/sleep", "120"], { env: { ROGUESCIENTIST_SESSION_ID: id } })
+      const job = JSON.parse(sent.stdout).id as string
+      expect(job).toStartWith("job-")
+      try {
+        let runs = false
+        for (const end = Date.now() + 20_000; !runs && Date.now() < end; await sleep(200)) runs = (await jobsNow(fx)).includes("running")
+        expect(runs).toBe(true)
+        t.write("\x11") // Ctrl+Q: no agent works and nothing is typed, and still it asks, for the job
+        expect(await t.shows("Quit Rogue Scientist?")).toBe(true)
+        // the words of the dialog alone: it lies over the panes, whose text stands left and right of it in every row
+        const rows = t.screen().split("\n"), top = rows.findIndex(r => r.includes("│ Quit Rogue Scientist?")), from = rows[top]!.indexOf("│ Quit"), to = rows[top]!.indexOf("│", from + 1)
+        const asked = rows.slice(top, top + 8).map(r => r.slice(from + 1, to)).join(" ").replace(/\s+/g, " ")
+        expect(asked).toMatch(/1 job started from here is still running on this (Mac|computer)\. Quit can stop it, or let it go on without the window\./)
+        expect(asked).toContain("Cancel"); expect(asked).toContain("Quit and stop jobs"); expect(asked).toContain("Quit, jobs go on")
+        if (keep) { t.write("\x1b[C"); await sleep(150); t.write("\x1b[C"); await sleep(150); t.write("\x1b[C"); await sleep(150); t.write("\x1b[D"); await sleep(150); t.write("\r") } // right past the end comes round to Cancel; left from there is the last choice
+        else t.write("y")
+        expect(await t.exit()).toBe(0)
+        const after = await jobsNow(fx)
+        if (keep) {
+          expect(after).toContain("running")
+          expect(t.raw()).toContain("1 job goes on without the window: roguescientist compute jobs lists it, and roguescientist compute stop ID ends it.")
+        } else {
+          expect(after).toContain("cancelled"); expect(after).not.toContain("running")
+          expect(t.raw()).toContain("1 job was stopped.")
+        }
+      } finally {
+        await roguescientist(fx, ["compute", "stop", job])
+        t.close()
+      }
+    }
+  }, T)
 })

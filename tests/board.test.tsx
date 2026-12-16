@@ -13,7 +13,7 @@ import { rowHash } from "../src/board/row-identity"
 import { FEEDBACK_LAYOUT, FEEDBACK_OPENING, boardProblems, dataFiles, feedbackText, refusedBoards, seenHint } from "../src/board/feedback"
 import { boardFacts, layoutProblems } from "../src/board/seen"
 import { boardText } from "../src/ui/board-text"
-import { helperScoreHint, isScoreFile, triedHere } from "../src/board/memory"
+import { addedByOthers, helperScoreHint, isScoreFile, triedHere } from "../src/board/memory"
 import { inflateSync } from "node:zlib"
 import type { Item } from "../src/core/types"
 import { BLOCKS_HINT, BLOCK_LIMITS, latestBoard, parseBlock, parsePartial, sourceProblem, type Board, type Panel } from "../src/core/blocks"
@@ -1090,6 +1090,23 @@ describe("the score file: a score that is drawn without a board", () => {
     expect(scoreView(scorePanel(failed)!, failed)).toMatchObject({ verdict: "2 tried, none that counts" })
     expect(rowsOf(f.runs[0]!.table).map(r => r.n)).toEqual([1, 2, 3, 4, 5])
   })
+  test("what others added while a path works says each best new row with where it is from, and a note with no score did not fail", () => ownHome(() => {
+    const acc = { name: "accuracy", goal: "max" }
+    const p = place({ [SCORE_FILE]: jsonl([
+      { ...acc, score: 0.78, note: "baseline" },
+      { ...acc, path: "one", score: 0.96, note: "household smoothing" },
+      { retracts: 2, note: "same households crossed the split" },
+      { ...acc, path: "two", score: 0.9, origin: "outside", source: "a published notebook", note: "their model" },
+      { path: "two", note: "predictions did not change" },
+    // a failed attempt as a program writes it: JSON has no NaN, and the reader takes the literal
+    ]) + '{"name":"accuracy","goal":"max","path":"three","score":NaN,"note":"ran out of memory"}\n' + jsonl([
+      { ...acc, path: "three", score: 0.85, breaks: "no external data", note: "with external data" },
+    ]) })
+    // row 2 was taken back and row 6 failed: two. The note of row 5 gave no score, and is neither
+    expect(addedByOthers(p.dir, 1, "mine")).toEqual({ upTo: 7, line: `Since your last compute command, 5 attempts were added to ${SCORE_FILE} by others (2 failed or do not count). The best new one of each: path "two": 0.9, from outside: a published notebook (their model); path "three": 0.85, breaks: no external data (with external data). The best of all attempts is 0.9.` })
+    // the number of a row that was taken back is said nowhere
+    expect(addedByOthers(p.dir, 1, "mine").line).not.toContain("0.96")
+  }))
   test("what was tried in a directory before is told to the next agent there, and a helper is told where its asker keeps the score", () => ownHome(() => {
     expect(isScoreFile("roguescientist-score.jsonl")).toBe(true); expect(isScoreFile("roguescientist-score-2026-12-01.jsonl")).toBe(true); expect(isScoreFile("roguescientist-scores.jsonl")).toBe(false); expect(isScoreFile("roguescientist-score.json")).toBe(false)
     const p = place()

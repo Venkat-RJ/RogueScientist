@@ -129,6 +129,10 @@ export async function survey(words: string[], as: string | undefined): Promise<n
     return 0
   } finally { store.close() }
 }
+/** When the goal that is open for a conversation began, from what the window wrote down: a command is another process. */
+function goalSince(store: Store, leadId: string): number | undefined {
+  try { const since = store.get<{ since?: number } | null>(`kept:${leadId}`, null)?.since; return typeof since === "number" ? since : undefined } catch { return undefined }
+}
 /**
  * roguescientist paths, roguescientist path NAME [all]: how every research path of this work stands, and what one of them has
  * reported. Reports are kept in the record and sent to nobody (collab/reports.ts): this is where they are read.
@@ -137,6 +141,7 @@ export async function pathsNow(words: string[], as: string | undefined, json: bo
   const { standing } = await import("../compute/share")
   const { pathLine, pathReports, pathsNow: read } = await import("../collab/reports")
   const { readScoreFile } = await import("../board/judge")
+  const { rowWriters } = await import("../board/provenance")
   const store = new Store()
   try {
     const me = as ?? process.env.ROGUESCIENTIST_SESSION_ID, st = standing(store, me)
@@ -145,7 +150,9 @@ export async function pathsNow(words: string[], as: string | undefined, json: bo
     const cwd = store.sessions(1000).find(r => r.id === leadId)?.cwd
     let score: ReturnType<typeof readScoreFile>
     try { score = cwd ? readScoreFile(cwd) : undefined } catch { score = undefined }
-    const all = read(store, leadId, score), now = Date.now()
+    // whose a row is, by who was writing when it came, and when the open goal began: a path named like an earlier one
+    // is said with its own rows, and one from before the goal as that
+    const all = read(store, leadId, score, cwd ? rowWriters(cwd) : undefined), now = Date.now(), since = goalSince(store, leadId)
     const words0 = words[0]?.trim().toLowerCase()
     if (!words.length || (words0 === "all" && words.length === 1 && !all.some(p => p.path === "all"))) {
       if (json) { out(JSON.stringify({ paths: all }, null, 2) + "\n"); return 0 }
@@ -154,14 +161,14 @@ export async function pathsNow(words: string[], as: string | undefined, json: bo
       say(`${all.length === 1 ? "1 research path" : `${all.length} research paths`}, ${atWork.length} at work. What a path reports is kept here and sent to nobody: roguescientist path NAME gives it.`)
       // those at work, then those that ended within the hour, newest first: the rest are counted, and "roguescientist paths all" lists them
       const ended = all.filter(p => !p.atWork).reverse(), lately = words0 === "all" ? ended : ended.filter(p => now - p.last < 60 * 60_000)
-      for (const p of [...atWork, ...lately]) say(`- ${pathLine(p, now)}`)
+      for (const p of [...atWork, ...lately]) say(`- ${pathLine(p, now, since)}`)
       if (lately.length < ended.length) say(`And ${ended.length - lately.length} that ended more than an hour ago: roguescientist paths all lists them.`)
       return 0
     }
     const name = words[0]!.trim().toLowerCase(), found = all.findLast(p => p.path === name && p.atWork) ?? all.findLast(p => p.path === name)
     if (!found) throw new Stop(`No path named "${words[0]}" was started here. The paths: ${[...new Set(all.map(p => p.path))].join(", ") || "none yet"}.`, 1)
     if (json) { out(JSON.stringify(found, null, 2) + "\n"); return 0 }
-    for (const line of pathReports(found, words[1] === "all", now)) say(line)
+    for (const line of pathReports(found, words[1] === "all", now, since)) say(line)
     return 0
   } finally { store.close() }
 }
@@ -208,6 +215,7 @@ export async function linesNow(name: string | undefined, as: string | undefined,
   const { linePaths } = await import("../collab/lines")
   const { linesOf, linesText } = await import("../board/lines")
   const { readScoreFile } = await import("../board/judge")
+  const { rowWriters } = await import("../board/provenance")
   const store = new Store()
   try {
     const me = as ?? process.env.ROGUESCIENTIST_SESSION_ID, st = standing(store, me)
@@ -216,7 +224,7 @@ export async function linesNow(name: string | undefined, as: string | undefined,
     const cwd = store.sessions(1000).find(r => r.id === leadId)?.cwd
     let score: ReturnType<typeof readScoreFile>
     try { score = cwd ? readScoreFile(cwd) : undefined } catch { score = undefined }
-    const all = linesOf(linePaths(store, leadId, score))
+    const all = linesOf(linePaths(store, leadId, score, undefined, cwd ? rowWriters(cwd) : undefined))
     if (json) { out(JSON.stringify({ paths: all.paths.map((p, i) => ({ name: p.name, line: all.lines[all.lineOf[i]!]!.name, started: p.started, atWork: p.atWork, rows: p.rows, improved: p.improved, nearest: all.nearest[i] !== undefined ? all.paths[all.nearest[i]!]!.name : undefined })), lines: all.lines.map(l => ({ ...l, paths: l.paths.map(i => all.paths[i]!.name) })), rows: all.rows }, null, 2) + "\n"); return 0 }
     let known: number | undefined
     try { known = store.get<{ known?: number } | null>(`kept:${leadId}`, null)?.known } catch { /* said without it */ }
@@ -228,9 +236,10 @@ export async function linesNow(name: string | undefined, as: string | undefined,
 }
 /** roguescientist ideas: a path says what it is about to try and is shown what the others are on (collab/ideas.ts). */
 export async function ideasNow(words: string, as: string | undefined, json: boolean): Promise<number> {
-  const { addIdea, closeTo, ideaLines, ideasOf, leadOf, saidNotRun } = await import("../collab/ideas")
+  const { addIdea, closeLine, closest, ideaLines, ideasOf, leadOf, saidNotRun } = await import("../collab/ideas")
   const { shareOf } = await import("../compute/share")
   const { readScoreFile } = await import("../board/judge")
+  const { rowFacts, rowSaid } = await import("../board/score")
   const { precise } = await import("../core/format")
   const store = new Store()
   try {
@@ -248,13 +257,16 @@ export async function ideasNow(words: string, as: string | undefined, json: bool
       const path = mine.own ? "" : shareOf(store, me)?.share.path ?? /^↳\s*([^·]+?)\s*·/.exec(row?.title ?? "")?.[1] ?? me
       const all = addIdea(store, leadId, { from: me, path, text, at: now, ...(row ? { agent: row.model || row.provider } : {}) })
       const others = ideaLines(all, now, { not: me, each: 2 })
-      // what is close to it: an idea another path said, or an attempt that was measured already, with its score
-      let close: string[] = []
+      // What is close to it: an idea another path said, or a row of the score file, said as the row stands (rowSaid).
+      // Until 2026-12-16 every such row was "measured ... (score N)": one that was taken back with its number and no
+      // word of why, and a note with no score as "score NaN". `closeRows` holds the same rows as facts, for --json.
+      let close: string[] = [], closeRows: Array<ReturnType<typeof rowFacts>> = []
       try {
-        const measured = (readScoreFile(rows.find(r => r.id === leadId)?.cwd ?? process.cwd())?.rows ?? []).filter(r => String(r.row.path ?? "") !== path && typeof r.row.note === "string")
-          .map(r => ({ who: r.row.path ? `measured by path "${r.row.path}"` : "measured by the agent that leads", text: String(r.row.note), result: `score ${precise(r.score)}` }))
+        const written = (readScoreFile(rows.find(r => r.id === leadId)?.cwd ?? process.cwd())?.rows ?? []).filter(r => String(r.row.path ?? "") !== path && typeof r.row.note === "string")
+          .map(r => ({ who: `row ${precise(r.n)} by ${r.row.path ? `path "${r.row.path}"` : "the agent that leads"}`, text: String(r.row.note), result: rowSaid(r), row: rowFacts(r) }))
         const said = all.filter(i => i.from !== me).map(i => ({ who: i.path ? `said by path "${i.path}"` : "said by the agent that leads", text: i.text }))
-        close = closeTo(text, [...measured, ...said])
+        const near = closest<{ who: string; text: string; result?: string; row?: ReturnType<typeof rowFacts> }>(text, [...written, ...said])
+        close = near.map(closeLine); closeRows = near.flatMap(o => (o.row ? [o.row] : []))
       } catch { /* noted without it */ }
       // how many it has said since it last started an experiment, counting the jobs of the sub agents it brought in
       let unrun: string | undefined
@@ -264,8 +276,8 @@ export async function ideasNow(words: string, as: string | undefined, json: bool
         const last = new ComputeService().listJobs().filter(j => under(j.sessionId)).reduce<number | undefined>((most, j) => (most === undefined || j.createdAt > most ? j.createdAt : most), undefined)
         unrun = saidNotRun(all, me, last, now)
       } catch { /* noted without it */ }
-      if (json) out(JSON.stringify({ noted: { path, text }, close, ...(unrun ? { unrun } : {}), others: all.filter(i => i.from !== me) }, null, 2) + "\n")
-      else { say(`Noted${path ? ` for path "${path}"` : ""}: ${text}`); if (unrun) say(unrun); if (close.length) { say("Close to yours, already said or measured:"); for (const l of close) say("  " + l)}  if (others.length) { say("The others are on:"); for (const l of others) say("  " + l)}  else say("No other path has said an idea yet.")} 
+      if (json) out(JSON.stringify({ noted: { path, text }, close, rows: closeRows, ...(unrun ? { unrun } : {}), others: all.filter(i => i.from !== me) }, null, 2) + "\n")
+      else { say(`Noted${path ? ` for path "${path}"` : ""}: ${text}`); if (unrun) say(unrun); if (close.length) { say("Close to yours, already said or in the score file:"); for (const l of close) say("  " + l)}  if (others.length) { say("The others are on:"); for (const l of others) say("  " + l)}  else say("No other path has said an idea yet.")} 
       return 0
     }
     const all = ideasOf(store, leadId)

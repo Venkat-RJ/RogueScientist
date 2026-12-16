@@ -18,7 +18,7 @@ import { bestScore } from "../src/board/goal"
 import { paceWith } from "../src/board/plateau"
 import { addReport } from "../src/collab/reports"
 import { setShare } from "../src/compute/share"
-import { standing } from "../src/collab/directions"
+import { toldIs, type StoodTold } from "../src/board/stood"
 
 // boot reads its home from the environment: each test gets a throwaway one, with the scripted agent only and no look
 // at other applications' history, so nothing here can reach a real agent or a real home
@@ -594,6 +594,39 @@ describe("what is said of the score waits until the one that leads can take it, 
       expect(toLead()).toHaveLength(1)
     } finally { await done() }
   }, 20_000)
+  // Case C of the review of 2026-12-16: a gain begins a turn of the one that leads, and that turn began with the number
+  // alone while a path's warning of the same minutes stayed in the record until it was asked for.
+  test("with a real gain comes what the paths reported since the one that leads last replied, in the one message, and nothing where none reported since", async () => {
+    for (const repliedAfter of [false, true]) {
+      const { core, cwd, lead, id, toLead, done, file } = await lab()
+      try {
+        const since = Date.now()
+        writeFileSync(file, JSON.stringify({ score: 1000, goal: "min", time: since }) + "\n")
+        const path = core.lab.createSession({ target: { provider: "sim" }, cwd, title: "↳ weights · weight sweep", parentId: id, role: "helper" }).record.id
+        setShare(core.store, path, { path: "weights", lead: id, at: since, machines: [{ id: "local" }] } as never)
+        addReport(core.store, path, "WARNING the 300 leaked household membership. Its row is to be taken back.", since + 20)
+        addReport(core.store, path, "ROUTINE calibration changed little.", since + 30)
+        lead.items.push({ id: "reply", kind: "assistant", text: "The path is started.", ts: repliedAfter ? since + 40 : since + 10 } as never)
+        kept.set(id, { since, until: 8_640_000_000_000_000, asked: 0, still: 0 } as never)
+        await Bun.sleep(700)
+        appendFileSync(file, JSON.stringify({ score: 300, path: "weights", time: Date.now() }) + "\n")
+        await until(() => toLead().length > 0, 3000)
+        const told = toLead()[0]!
+        expect(told).toStartWith('A real gain: path "weights" wrote a score of 300')
+        if (repliedAfter) expect(told).toEndWith("roguescientist path weights gives what that path reported.")
+        else {
+          expect(told).toMatch(/gives what that path reported\.\n\nSince your last reply, at \d\d:\d\d, the paths of this goal reported:\nWhat was found, as the agents wrote it and not checked by anyone\./)
+          // the latest first, and the warning it wrote before that is there too
+          expect(told.indexOf("ROUTINE calibration changed little.")).toBeGreaterThan(0)
+          expect(told.indexOf("WARNING the 300 leaked household membership.")).toBeGreaterThan(told.indexOf("What those paths reported before that, newest first:"))
+          expect(told).not.toMatch(/[\u2013\u2014]/)
+        }
+        // one message and no more: a report begins no turn, with a gain or without
+        await Bun.sleep(600)
+        expect(toLead()).toHaveLength(1)
+      } finally { await done() }
+    }
+  }, 30_000)
   test("a real gain written after minds from outside were asked is said with their answers; one from before is not", async () => {
     // answers were said under "has hardly moved ... is 0.8100558659 now" three minutes after a real gain to 0.8212 (a live run, 2026-12-16)
     const { core, cwd, id, done, file } = await lab()
@@ -616,11 +649,11 @@ describe("what is said of the score waits until the one that leads can take it, 
       study("accuracy"); goal(now - 3 * h)
       await until(() => toLead().length === 1, 4000)
       expect(toLead()[0]).toStartWith("The best score, 0.71, has stood for 2h")
-      expect(standing(core.store, id, cwd)).toBeDefined()
+      expect(toldIs(core.store.get<StoodTold>(`stood:said:${id}`, {}), kept.get(id)!.since, "accuracy")).toBe(true)
       // that goal ends; another begins, measured another way, and its best is 0.71 as well
       kept.delete(id)
       study("precision"); goal(now - 3 * h + 1000)
-      expect(standing(core.store, id, cwd)).toBeUndefined()
+      expect(toldIs(core.store.get<StoodTold>(`stood:said:${id}`, {}), kept.get(id)!.since, "precision")).toBe(false)
       await until(() => toLead().length === 2, 4000)
       expect(toLead()[1]).toStartWith("The best score, 0.71, has stood for 2h")
       expect(core.store.get<{ goal?: number; name?: string }>(`stood:said:${id}`, {})).toMatchObject({ goal: now - 3 * h + 1000, name: "precision" })

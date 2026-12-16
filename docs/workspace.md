@@ -57,7 +57,7 @@ their agents learn the mode on their next turn.
 | Keep an agent working for a time you name | `Ctrl+P`, then "Keep this agent working" |
 | Settings, themes | `Ctrl+G` `e` |
 | Help | `F1` |
-| Quit | `Ctrl+Q` |
+| Quit | `Ctrl+Q`. Where agents work, a message is unsent or jobs still run, it asks first. With jobs at work it offers two ways to quit: stop them, or let them go on without the window |
 
 Change global keys in Settings or in the [configuration file](configuration.md#keys).
 

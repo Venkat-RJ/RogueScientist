@@ -12,7 +12,6 @@ import { gainSaid, sameStand, standStep, stoodAgain, stoodSaid, type StoodTold }
 import { goneOf, paceRound, paceWith } from "../src/board/plateau"
 import { againMs } from "../src/collab/second"
 import { PATH_MINUTES } from "../src/core/handoff"
-import { standingMissing } from "../src/board/directions"
 import { record, seenTimes } from "../src/board/provenance"
 import { SCORE_FILE } from "../src/core/name"
 import { readScore } from "../src/board/score"
@@ -212,9 +211,6 @@ describe("what follows from a slow stretch", () => {
     const lines = goalStands(k, now, score)
     expect(lines.at(-1)).toBe('The best score has been slow for 2h 35m of work: it was 250 at 10:30 and is 197 now, 53 in 15 steps, after 15 attempts. That is 20.5 an hour: at that pace the way to the best result known of others, 100, takes 4h 43m, and the goal has been worked on for 3h 05m. In the 30m 00s of work before that it gained 750 in 3 steps. 1 of the 18 steps of both stretches made half of what was gained in them: a step of 600, written at 10:10, 2h 55m ago, by path "a".')
     expect(lines.join("\n")).not.toContain("hundredth")
-    // what holds a path of the most worked line back names the pace, and what ends it
-    expect(standingMissing({ best: "197", since: "10:30", tries: 15, moved: true, slow: true }, ["more-of-c"], '"c", 13 attempts')).toBe('the pace of the best score back at what the way still to go needs (roguescientist goal says both), or a task of another line of work: the best score has been slow since 10:30 and is 197, after 15 attempts, and "more-of-c" joins the line of work with the most attempts ("c", 13 attempts). While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
-    expect(standingMissing({ best: "197", since: "10:30", tries: 15, moved: true }, ["more-of-c"], "c")).toStartWith("a real gain of the best score, or a task of another line of work: the best score has hardly moved since 10:30")
     // the time of a research path is one setting for the rounds of minds and for the pace, and time away is the home's
     expect(paceRound()).toBe(againMs(PATH_MINUTES))
     const gone = goneOf({ get: <T,>(_k: string, _f: T) => [{ from: t0, to: t0 + 20 * m }] as T })

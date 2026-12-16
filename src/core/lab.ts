@@ -385,6 +385,8 @@ export class Lab {
   }
   /** Whether a conversation's turn is being run by another Rogue Scientist process, so that it can be shown here but not driven. */
   runsElsewhere(sessionId: string): boolean { return !!this.session(sessionId)?.elsewhere }
+  /** Whether this window has the conversation open and no other Rogue Scientist runs it. Loads nothing: one never opened here is not held. */
+  openHere(sessionId: string): boolean { const s = this.live.get(sessionId); return !!s && !s.elsewhere && !this.gone.has(sessionId) }
   /** The person's messages that did not reach the agent (see LiveSession.unsent), handed over once: for putting back where they can be sent again. */
   takeUnsent(sessionId: string): string[] { return this.live.get(sessionId)?.unsent.splice(0) ?? [] }
 

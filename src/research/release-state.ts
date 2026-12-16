@@ -12,7 +12,8 @@ export interface Release {
   status: "withdrawn" | "pending" | "sending" | "sent" | "unknown"; remote?: Record<string, unknown>; error?: string
   /**
    * One request waits for a destination, the newest: a request that is prepared takes the place of those that
-   * waited for the same destination and file name. `replaces` is how many it took the place of, and `replacedBy`,
+   * waited for the same competition, or the same file of a model or a dataset (`waitsFor`). `replaces` is how many
+   * it took the place of, and `replacedBy`,
    * on one of those, the request that did. Fifteen requests stood pending in one project, each prepared when the
    * score had improved, and the person could not tell which one was asked of them (the Santa run, 2026-12-12).
    */
@@ -28,6 +29,14 @@ export interface Release {
    */
   noise?: number
 }
+/**
+ * What one waiting request stands for: a competition, or one file of a model or a dataset. A competition takes a
+ * file whatever its name, so there the name plays no part: each file an agent prepared for one competition had a
+ * name of its own, three requests waited side by side, and the agent told the person the newest had taken the place
+ * of the others (the soil run, 2026-12-16).
+ */
+export const waitsFor = (r: Pick<Release, "kind" | "destination" | "remotePath">) =>
+  (r.kind === "kaggle" ? [r.kind, r.destination] : [r.kind, r.destination, r.remotePath]).join("\0")
 export const releaseRoot = () => join(new ComputeService().root, "releases")
 export const releaseDir = (id: string) => join(releaseRoot(), stateId(id))
 export const releaseRecord = (id: string) => join(releaseDir(id), "request.json")
@@ -108,19 +117,18 @@ export function requestFacts(r: Release): RequestFacts {
 }
 /**
  * The requests of a project as the person is shown them: one that waits is shown only while it is the newest
- * request for its destination and file name. Requests prepared before one took the place of another stand side by
+ * request for what it waits for (`waitsFor`). Requests prepared before one took the place of another stand side by
  * side in the record until the next is prepared (fifteen in one run, 2026-12-12): the older of them are not what
  * is asked. That holds whatever became of the newest: the person sent the newest of sixteen, and the one before
  * it, with a worse score, then stood there as the next to send, and so would each of the others in turn.
  */
 export function standing(all: Release[], at: (r: Release) => number | undefined = r => releaseFacts(r.id).at): Release[] {
   const newest = new Map<string, { r: Release; at: number }>()
-  const key = (r: Release) => [r.kind, r.destination, r.remotePath].join("\0")
   for (const r of all) {
-    const t = at(r) ?? 0, had = newest.get(key(r))
-    if (!had || t >= had.at) newest.set(key(r), { r, at: t })
+    const t = at(r) ?? 0, had = newest.get(waitsFor(r))
+    if (!had || t >= had.at) newest.set(waitsFor(r), { r, at: t })
   }
-  return all.filter(r => r.status !== "pending" || newest.get(key(r))?.r === r)
+  return all.filter(r => r.status !== "pending" || newest.get(waitsFor(r))?.r === r)
 }
 /**
  * The requests of a project that the person is shown, each with the time it is listed by (when it was sent, or

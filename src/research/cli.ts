@@ -20,7 +20,7 @@ export const RESEARCH_HELP = `roguescientist research <provider> <action> [argum
 
   prepare kaggle|model|dataset DESTINATION JOB_ID ARTIFACT [REMOTE_PATH | --sample SAMPLE_CSV] [--note "WORDS"]
                                       --note: what the file is, in one line for the person who is asked
-                                      one request waits for a destination: it takes the place of an earlier one
+                                      one request waits for a competition, or a file of a repository: it takes the place of an earlier one
   requests                            review local requests and receipts
   withdraw RELEASE_ID                 withdraw a pending local request
   scores RELEASE_ID                   refresh provider scores for a confirmed submission

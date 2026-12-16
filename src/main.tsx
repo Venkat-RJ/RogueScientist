@@ -49,6 +49,7 @@ if (calledFrom) {
 const { createCliRenderer } = await import("@opentui/core")
 const { createRoot, extend } = await import("@opentui/react")
 const { App } = await import("./ui/app")
+const { jobsAtQuit, jobsLeftSaid, jobsStoppedSaid, ownedHere } = await import("./ui/kit/quit")
 const { themeByName } = await import("./config/theme")
 
 // Agents' commands run a copy of this code made now, so that a change to the checkout does not reach them while
@@ -78,7 +79,7 @@ try {
 let renderer: Awaited<ReturnType<typeof createCliRenderer>> | undefined
 let root: ReturnType<typeof createRoot> | undefined
 let quitting = false
-async function quit(code = 0) {
+async function quit(code = 0, jobs?: "stop" | "keep") {
   if (quitting) return
   quitting = true
   const working = core.lab.activeSessions().filter(s => (s.record.status === "working" || s.record.status === "waiting") && !s.elsewhere).length
@@ -92,11 +93,20 @@ async function quit(code = 0) {
   // screen is back would go to the screen that is being thrown away.
   let back: Promise<unknown> = Promise.resolve()
   try { renderer?.destroy(); back = renderer?.closed.catch(() => {}) ?? back } catch { /* already gone */ }
+  // The jobs still at work that a conversation here started (ui/kit/quit.ts): stopped where the person said so at the
+  // quit, and else left to go on, as they do when the window is closed from outside. Either way it is said.
+  let stopped = 0, pending = 0, left = 0
+  try {
+    const mine = jobsAtQuit(core.compute.listJobs(), ownedHere(core.lab))
+    if (jobs === "stop") { const ended = await Promise.all(mine.map(j => core.compute.stop(j.id).then(() => true, () => false))); stopped = ended.filter(Boolean).length; pending = ended.length - stopped }
+    else left = mine.length
+  } catch (err) { logError("shutdown", err) }
   try { await core.shutdown() } catch (err) { logError("shutdown", err) }
   await Promise.race([back, new Promise(resolve => setTimeout(resolve, 500))])
   // Said on the way out, because it is the one thing leaving changes: Rogue Scientist keeps no agent running behind it.
   const said = [
     working ? `Rogue Scientist closed. ${working === 1 ? "The agent that was working was stopped; its conversation is" : `The ${working} agents that were working were stopped; their conversations are`} saved up to that point.` : "",
+    jobsStoppedSaid(stopped, pending), jobsLeftSaid(left),
     unsaved ? `The layout of tabs and panes could not be saved: ${unsaved}` : "",
   ].filter(Boolean)
   if (said.length) { try { process.stderr.write(said.join("\n") + "\n") } catch { /* nobody is reading */ } }
@@ -125,6 +135,6 @@ process.on("uncaughtException", err => logError("uncaught", err))
 process.on("unhandledRejection", err => logError("unhandled", err))
 
 root = createRoot(renderer)
-root.render(<App lab={core.lab} workspace={core.workspace} discovery={core.discovery} collab={core.collab} helpers={core.helpers} compute={core.compute} configure={core.configure} onQuit={() => void quit(0)} />)
+root.render(<App lab={core.lab} workspace={core.workspace} discovery={core.discovery} collab={core.collab} helpers={core.helpers} compute={core.compute} configure={core.configure} onQuit={jobs => void quit(0, jobs)} />)
 void core.lab.refreshProviders()
 void core.discovery.refresh()

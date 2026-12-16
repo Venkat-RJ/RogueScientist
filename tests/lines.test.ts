@@ -133,6 +133,29 @@ describe("what a row says", () => {
   })
 })
 
+describe("a name used twice is one path in the lines", () => {
+  // the review of 2026-12-16: once a row is given to the path that wrote it, the two paths of a name carry different
+  // rows, and the larger of the two counts would lose the attempts of the other
+  test("each attempt of the two is counted once, whether they carry the same rows or each its own", () => {
+    const same = [{ n: 1, score: 0.99 }, { n: 2, score: 0.61 }]
+    const byName = linesOf([path("weights", ANNEAL, 0, { rows: 2, tries: same, goal: "max" }), path("weights", ANNEAL, 60, { rows: 2, tries: same, goal: "max" })])
+    expect([byName.paths.length, byName.paths[0]!.rows, byName.rows]).toEqual([1, 2, 2])
+    const byWriter = linesOf([
+      path("weights", ANNEAL, 0, { rows: 1, tries: [{ n: 1, score: 0.5 }], goal: "max" }),
+      path("weights", ANNEAL, 60, { rows: 2, improved: 1, tries: [{ n: 2, score: 0.61, up: true }, { n: 4 }], goal: "max", atWork: true }),
+    ])
+    expect([byWriter.paths.length, byWriter.paths[0]!.rows, byWriter.paths[0]!.improved, byWriter.rows]).toEqual([1, 3, 1, 3])
+    expect(byWriter.paths[0]!.tries!.map(t => t.n)).toEqual([1, 2, 4])
+    // the line read against itself has the attempts of both, in the order they were written
+    expect(byWriter.lines[0]!.own).toEqual({ first: 0.5, best: 0.61, gains: 1, since: 1 })
+    expect(byWriter.lines[0]!.atWork).toEqual(["weights"])
+  })
+  test("counts given with no attempts stay as they were: the larger of the two", () => {
+    const x = linesOf([path("weights", ANNEAL, 0, { rows: 5, improved: 2 }), path("weights", ANNEAL, 60, { rows: 3 })])
+    expect([x.paths[0]!.rows, x.paths[0]!.improved]).toEqual([5, 2])
+  })
+})
+
 describe("which paths improved the best", () => {
   const rows = (list: Array<Record<string, unknown>>) => readScore(list.map((row, i) => ({ n: i + 1, row })))
   test("a row counts when it was the best of the run as it was written", () => {

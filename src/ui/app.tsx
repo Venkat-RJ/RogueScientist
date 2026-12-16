@@ -34,17 +34,20 @@ import { CollabOverlay } from "./overlays/collab"
 import { Help, modeMenu } from "./overlays/help"
 import { Themes } from "./overlays/themes"
 import { Boundary, Crashed } from "./boundary"
+import { jobsAtQuit, jobsQuitSaid, ownedHere } from "./kit/quit"
 
 export interface AppProps {
   lab: Lab; workspace: Workspace; discovery: Discovery; collab: Collab; helpers: Helpers
   compute?: ComputeService
   configure: (edit: (raw: Record<string, any>) => void) => SaveResult
-  onQuit: () => void
+  /** `jobs`: what the person said of the jobs still at work, where the quit asked. With none said they go on, as when the window is closed from outside. */
+  onQuit: (jobs?: "stop" | "keep") => void
 }
 type Dialog =
   | { id: number; kind: "prompt"; title: string; initial?: string; placeholder?: string; allowEmpty?: boolean; onSubmit: (v: string) => void | string }
   /** `again`: a key chord that confirms as well, for a question raised by that same key. */
-  | { id: number; kind: "confirm"; title: string; body: string; confirm: string; cancel?: string; danger?: boolean; again?: string; onConfirm: () => void }
+  /** `other`: a third choice beside the two, with what it does. */
+  | { id: number; kind: "confirm"; title: string; body: string; confirm: string; cancel?: string; danger?: boolean; again?: string; onConfirm: () => void; other?: string; onOther?: () => void }
 
 const DIRS: Record<string, Dir> = { left: "left", right: "right", up: "up", down: "down", h: "left", l: "right", k: "up", j: "down" }
 
@@ -105,15 +108,21 @@ function Shell(props: AppProps) {
     // a command an agent left running in the background (a training run) ends with the agent's process
     const jobs = lab.allRunningJobs()
     const what = jobs.length === 1 ? ` (${jobs[0]!.what.length > 48 ? `${jobs[0]!.what.slice(0, 47)}…` : jobs[0]!.what})` : ""
-    return { working, text: [working ? `${working === 1 ? "1 agent is" : `${working} agents are`} still working and will be stopped` : "", jobs.length ? `${jobs.length === 1 ? "1 command" : `${jobs.length} commands`} left running in the background${what} will be stopped` : "", drafts ? `${drafts === 1 ? "1 unsent message" : `${drafts} unsent messages`} will be lost` : ""].filter(Boolean).join(", and ") }
+    // a compute job is a worker of its own and outlives the window: whether it goes on is asked (kit/quit.ts)
+    let computing: ReturnType<NonNullable<AppProps["compute"]>["listJobs"]> = []
+    try { computing = jobsAtQuit(props.compute?.listJobs() ?? [], ownedHere(lab)) } catch { /* asked without them */ }
+    return { working, computing, text: [working ? `${working === 1 ? "1 agent is" : `${working} agents are`} still working and will be stopped` : "", jobs.length ? `${jobs.length === 1 ? "1 command" : `${jobs.length} commands`} left running in the background${what} will be stopped` : "", drafts ? `${drafts === 1 ? "1 unsent message" : `${drafts} unsent messages`} will be lost` : ""].filter(Boolean).join(", and ") }
   }
   /** Quit, after asking when that would stop work in progress or lose a message being written. */
   const askQuit = () => {
     const cost = quitCost()
-    if (!cost.text) { props.onQuit(); return }
+    const jobs = jobsQuitSaid(cost.computing)
+    if (!cost.text && !jobs) { props.onQuit(); return }
     setChoice(0)
-    setDialog({ id: ++dialogs.current, kind: "confirm", title: "Quit Rogue Scientist?", danger: true, confirm: "Quit", again: lab.config.keys.quit, onConfirm: props.onQuit,
-      body: `${cost.text[0]!.toUpperCase()}${cost.text.slice(1)}.${cost.working === 1 ? " Its conversation is saved up to this point." : cost.working ? " Their conversations are saved up to this point." : ""}` })
+    const lost = cost.text ? `${cost.text[0]!.toUpperCase()}${cost.text.slice(1)}.${cost.working === 1 ? " Its conversation is saved up to this point." : cost.working ? " Their conversations are saved up to this point." : ""}` : ""
+    // with jobs at work the quit has two forms: the one Y and the same key again take stops them, the other lets them go on
+    setDialog({ id: ++dialogs.current, kind: "confirm", title: "Quit Rogue Scientist?", danger: true, again: lab.config.keys.quit, body: [lost, jobs].filter(Boolean).join(" "),
+      ...(jobs ? { confirm: "Quit and stop jobs", onConfirm: () => props.onQuit("stop"), other: "Quit, jobs go on", onOther: () => props.onQuit("keep") } : { confirm: "Quit", onConfirm: () => props.onQuit() }) })
   }
 
   const say = (text: string, tone: "info" | "good" | "error" = "info") => {
@@ -201,10 +210,10 @@ function Shell(props: AppProps) {
       if (dialog.kind === "confirm") {
         stop()
         if (matches(e, dialog.again)) { setDialog(undefined); dialog.onConfirm() }
-        else if (plain(e, "left") || plain(e, "right") || plain(e, "tab")) setChoice(1 - choice)
+        else if (plain(e, "left") || plain(e, "right") || plain(e, "tab")) { const n = dialog.other ? 3 : 2; setChoice((choice + (plain(e, "left") ? n - 1 : 1)) % n) }
         else if (plain(e, "y")) { setDialog(undefined); dialog.onConfirm() }
         else if (plain(e, "n")) setDialog(undefined)
-        else if (plain(e, "return")) { setDialog(undefined); if (choice === 1) dialog.onConfirm() }
+        else if (plain(e, "return")) { setDialog(undefined); if (choice === 1) dialog.onConfirm(); else if (choice === 2) dialog.onOther?.() }
       }
       return
     }
@@ -422,8 +431,9 @@ function DialogBox({ dialog, W, H, choice, close, isOpen }: { dialog: Dialog; W:
       <box height={1} flexShrink={0} flexDirection="row" gap={2}>
         <text bg={choice === 0 ? c.raised : undefined} fg={choice === 0 ? c.text : c.muted} attributes={choice === 0 ? BOLD : 0} selectable={false}>{` ${dialog.cancel ?? "Cancel"} `}</text>
         <text bg={choice === 1 ? (dialog.danger ? c.error : c.accent) : undefined} fg={choice === 1 ? c.bg : dialog.danger ? c.error : c.accent} attributes={BOLD} selectable={false}>{` ${dialog.confirm} `}</text>
+        {dialog.other ? <text bg={choice === 2 ? c.accent : undefined} fg={choice === 2 ? c.bg : c.accent} attributes={BOLD} selectable={false}>{` ${dialog.other} `}</text> : null}
         <box flexGrow={1} />
-        <text fg={c.faint} selectable={false}>← → choose · ⏎ · Y / N</text>
+        <text fg={c.faint} selectable={false}>{dialog.other ? "← → · ⏎ · Y / N" : "← → choose · ⏎ · Y / N"}</text>
       </box>
     </>}
   </box>

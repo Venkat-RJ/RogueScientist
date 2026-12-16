@@ -9,6 +9,9 @@ import { RESULT_LIMITS, saveResults, sizeWords } from "../src/board/save-results
 import { tildify } from "../src/store/paths"
 import { SCORE_FILE } from "../src/core/name"
 import { tempDir } from "./helpers"
+import { Store } from "../src/store/db"
+import { setShare } from "../src/compute/share"
+import { pathTimeKey } from "../src/collab/reports"
 
 const was = process.env.ROGUESCIENTIST_HOME
 let home = ""
@@ -341,4 +344,81 @@ describe("what is said", () => {
     const cut: Cut = { was: 3, now: 1, gone: [{ n: 1, text: "not json at all" }], moved: [[3, 1]], file: "/x/rewritten.jsonl", missing: false }
     for (const text of [bestNotice(b, code, "c1", 14), cutText(cut, true), cutText({ ...cut, to: "roguescientist-score-a.jsonl" }, false), cutNotice({ ...cut, to: "roguescientist-score-a.jsonl" })]) expect(text).not.toContain("—")
   })
+})
+
+/**
+ * Whose a row is, where a path name was used twice (case B of the review of 2026-12-16). The plateau message asked
+ * the ledger who was writing when a row came (rowWriters); `roguescientist paths`, `roguescientist path NAME` and
+ * `roguescientist lines` went by the name in the row, so a path that wrote 0.61 was said to have the 0.99 of an
+ * earlier path of its name.
+ */
+describe("the commands say a path's rows by who wrote them", () => {
+  const cli = async (cwd: string, ...args: string[]) => {
+    const p = Bun.spawn([join(import.meta.dir, "..", "bin", "roguescientist"), ...args], { cwd, env: { ...process.env, ROGUESCIENTIST_HOME: home, ROGUESCIENTIST_SESSION_ID: "lead" }, stdout: "pipe", stderr: "pipe" })
+    const [out, err, exit] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+    return { out, err, exit }
+  }
+  const acc = (score: number, more: Record<string, unknown> = {}) => JSON.stringify({ name: "accuracy", goal: "max", score, path: "weights", ...more }) + "\n"
+  /** A lead with an earlier path and a current one of the same name, and another lead in the folder with a path of that name too. */
+  const reused = (cwd: string, goalSince: number) => {
+    const store = new Store(join(home, "roguescientist.db"))
+    try {
+      const session = (id: string, more: Record<string, unknown> = {}) => store.saveSession({ id, title: id, provider: "sim", cwd, origin: "roguescientist", status: "idle", createdAt: t0, updatedAt: t0, ...more } as never)
+      session("lead", { space: "laboratory" }); session("other", { space: "laboratory", createdAt: t0 + 1 })
+      const path = (id: string, lead: string, at: number, status = "idle") => {
+        session(id, { parentId: lead, title: "↳ weights · a task", status, createdAt: at, updatedAt: at + 60_000 })
+        setShare(store, id, { lead, path: "weights", machines: [{ id: "local" }], at })
+        store.set(pathTimeKey(id), { started: at })
+      }
+      path("old", "lead", goalSince - 3_600_000); path("cur", "lead", goalSince + 60_000, "working"); path("theirs", "other", goalSince + 90_000)
+      store.set("kept:lead", { since: goalSince, until: goalSince + 86_400_000, asked: 1, objective: "a new study" })
+    } finally { store.close() }
+  }
+  test("a reused name: the current path has its own row, an earlier path keeps its own, and a row nobody can place is said as that", async () => {
+    const cwd = tempDir("roguescientist-prov-paths-"), file = join(cwd, SCORE_FILE), since = Date.now() - 10 * 60_000
+    reused(cwd, since)
+    writeFileSync(file, acc(0.99, { note: "the earlier study" }))
+    record(cwd, { now: since - 3_000_000, by: () => [W("lead", 1), W("old", 1)] })
+    appendFileSync(file, acc(0.61, { note: "the new one" }))
+    record(cwd, { now: since + 120_000, by: () => [W("lead", 2), W("cur", 1)] })
+    appendFileSync(file, acc(0.7, { note: "the other lead's" }))
+    record(cwd, { now: since + 130_000, by: () => [W("theirs", 1)] })
+    // a row that came while two of the name were writing is nobody's to claim
+    appendFileSync(file, acc(0.95, { note: "whose?" }))
+    record(cwd, { now: since + 140_000, by: () => [W("cur", 2), W("theirs", 2)] })
+    const json = JSON.parse((await cli(cwd, "paths", "--json")).out).paths as Array<{ sessionId: string; rows: number; best?: number; unsure?: number }>
+    expect(json.find(p => p.sessionId === "cur")).toMatchObject({ rows: 1, best: 0.61, unsure: 1 })
+    expect(json.find(p => p.sessionId === "old")).toMatchObject({ rows: 1, best: 0.99 }); expect(json.find(p => p.sessionId === "old")!.unsure).toBeUndefined()
+    const plain = (await cli(cwd, "paths", "all")).out.split("\n")
+    const now = plain.find(l => l.includes("at work for"))!, earlier = plain.find(l => l.includes("not at work since"))!
+    expect(now).toContain("1 row of its own in the score file, 1 with a score, the best of them 0.61; 1 more carries its name and cannot be told from another path's of that name.")
+    expect(now).not.toContain("0.99"); expect(now).not.toContain("before this goal began")
+    // the earlier result stays there to read, said as of before the goal that is open now
+    expect(earlier).toStartWith("- weights, started before this goal began: "); expect(earlier).toContain("the best of them 0.99")
+    // the name alone means the path at work
+    const one = (await cli(cwd, "path", "weights")).out
+    expect(one).toContain("the best of them 0.61"); expect(one).not.toContain("0.99")
+    // in the lines of work a name is one path: its attempts are those of both, each once, and never the row
+    // another lead's path of that name is known to have written
+    const lines = JSON.parse((await cli(cwd, "lines", "--json")).out) as { paths: Array<{ name: string; rows: number }>; lines: Array<{ own?: { best: number } }>; rows: number }
+    expect(lines.paths.map(p => [p.name, p.rows])).toEqual([["weights", 3]]); expect(lines.rows).toBe(3)
+    expect(lines.lines[0]!.own!.best).toBe(0.99)
+  }, 60_000)
+  test("with no ledger a reused name has no row said as its own, and a name used once keeps its rows", async () => {
+    const cwd = tempDir("roguescientist-prov-bare-"), file = join(cwd, SCORE_FILE), since = Date.now() - 10 * 60_000
+    reused(cwd, since)
+    writeFileSync(file, acc(0.99) + acc(0.61) + acc(0.5, { path: "solo" }))
+    const store = new Store(join(home, "roguescientist.db"))
+    try {
+      store.saveSession({ id: "solo", title: "↳ solo · a task", provider: "sim", cwd, origin: "roguescientist", status: "working", parentId: "lead", createdAt: since + 1, updatedAt: since + 1 } as never)
+      setShare(store, "solo", { lead: "lead", path: "solo", machines: [{ id: "local" }], at: since + 1 })
+    } finally { store.close() }
+    const json = JSON.parse((await cli(cwd, "paths", "--json")).out).paths as Array<{ sessionId: string; rows: number; best?: number; unsure?: number }>
+    const cur = json.find(p => p.sessionId === "cur")!
+    expect([cur.rows, cur.best, cur.unsure]).toEqual([0, undefined, 2])
+    expect(json.find(p => p.sessionId === "solo")).toMatchObject({ rows: 1, best: 0.5 })
+    const plain = (await cli(cwd, "paths", "all")).out
+    expect(plain).toContain("2 rows carry its name, and whether they are its own or another path's of that name cannot be told.")
+    expect(plain).not.toContain("the best of them 0.99"); expect(plain).not.toContain("No row of its own is in the score file. No report yet.\n- weights")
+  }, 60_000)
 })

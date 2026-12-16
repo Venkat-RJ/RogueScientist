@@ -23,7 +23,7 @@ import type { Store } from "../store/db"
 import type { AttentionKind } from "../core/types"
 import { stretchSince } from "../core/stretch"
 import { OWN_START, SCORE_FILE } from "../core/name"
-import { TURN_BEGINS } from "../core/handoff"
+import { BROUGHT_IN, SAID_CANNOT, SAID_FINISHED, TURN_BEGINS } from "../core/handoff"
 import { beats, noiseOf } from "./score"
 import { latestBrief } from "../core/blocks"
 import { clockAt, precise, preciseAll, span } from "../core/format"
@@ -103,10 +103,18 @@ export interface Kept {
   byAgent?: boolean
   /** On the plateau the score is on now: another model was asked for ideas, and it had a turn at the work itself. */
   opinion?: boolean; hands?: boolean
-  /** The agent said the goal cannot be reached: its reason, until another model has been asked about it; and that one was asked. */
+  /** The agent said the goal cannot be reached: its reason, until another model has been asked about it; and that the report of the one asked has begun a turn of the agent. */
   claim?: string; doubted?: boolean
-  /** What stands in `claim` is that the work is finished, and its reason; and another model was asked to look at the record for that. */
+  /** What stands in `claim` is that the work is finished, and its reason; and that the report of the model asked to look at the record has begun a turn of the agent. */
   finished?: boolean; looked?: boolean
+  /**
+   * A model was asked to check a claim of this kind (`who`), and its report has not begun a turn of the agent yet.
+   * Until 2026-12-16 `looked` and `doubted` were set when the model was asked: an agent that said "Finished:" again
+   * while it was still at work, in answer to a question about how the work stands, ended the goal "after another
+   * model had looked at the record", and the model was stopped with nothing said (a review). `said`: that the goal
+   * stays open for it was said. Not saved: after a restart no check is taken as made.
+   */
+  checking?: { finished: boolean; who: string; said?: boolean }
   /** The claim in `claim` was said to wait for the research paths at work: said once for each claim. */
   held?: boolean
   /** The last time Rogue Scientist brought in another model, in words for the Board, and when. */
@@ -360,6 +368,8 @@ export class Keeper {
   second?: (id: string, level: SecondLevel, still: number, claim?: string, tries?: number, /** `claim` is that the work is finished. */ finished?: boolean) => string | undefined
   /** Whether the model last brought in for this conversation answered anything (src/collab/helpers.ts): undefined while none has ended. */
   answered?: (id: string) => boolean | undefined
+  /** Whether the model last brought in for this conversation is still at work, or its report has not been read by the agent to the end of a turn (src/collab/helpers.ts). */
+  checkOut?: (id: string) => boolean
   /** The research paths of this conversation that went on after Rogue Scientist was closed and opened again (Helpers.resume). */
   resumed?: (id: string) => string[]
   /**
@@ -701,6 +711,12 @@ export class Keeper {
     const ours = opening?.kind === "user" && opening.source === "collab" && opening.text.startsWith(KEEP_OPENING)
     // the person wrote to it: what it waited for has come, and it is kept at its goal as before
     if (k.waiting && opening?.kind === "user" && opening.source === "user") k.waiting = undefined
+    // The report of the model asked to check a claim began this turn: only now has the agent been given it. A turn
+    // that began before it, or by anything else, leaves the check out.
+    if (k.checking && opening?.kind === "user" && opening.source === "collab" && opening.text.startsWith(BROUGHT_IN + (k.checking.finished ? SAID_FINISHED : SAID_CANNOT))) {
+      if (k.checking.finished) k.looked = true; else k.doubted = true
+      k.checking = undefined
+    }
     const now = Date.now()
     let delay = this.wait
     k.rested = end.reason === "completed" && !end.items.some(i => i.kind === "tool")
@@ -751,7 +767,7 @@ export class Keeper {
         k.best = score.best; k.goal = score.goal
         if (score.name !== undefined) k.measure = score.name
         if (better) k.idle = 0
-        if (real) { k.still = 0; k.crawl = false; k.noisy = false; k.opinion = false; k.hands = false; k.doubted = false; k.looked = false }
+        if (real) { k.still = 0; k.crawl = false; k.noisy = false; k.opinion = false; k.hands = false; k.doubted = false; k.looked = false; k.checking = undefined }
         else if (ours && added) { k.still++; if (better) { k.crawl = true; k.noisy = inNoise } }
         const met = k.target ? targetMet(s.record.cwd, k.target) : undefined
         if (met && met.judge !== false) return this.reached(id, reachedSaid(k.target!, met))
@@ -776,11 +792,25 @@ export class Keeper {
       // asked about it first, and only when the agent says it again after that is it put to the person.
       // What is said of the other model is what it did: a look that came back with nothing is said as that.
       const after = (what: string) => this.answered?.(id) === false ? `, and said so again after the model asked to ${what} gave no answer` : `, and said so again after another model had ${what === "check it" ? "looked at it" : "looked at the record"}`
+      // The same claim said again while the model asked to check it has not been heard: it ends nothing and nobody
+      // is asked a second time, and that is said once. Where that model ended with nothing sent back (the person
+      // stopped it), the check is forgotten and the claim is put to a model anew.
+      const out = (finished: boolean) => {
+        const c = k.checking
+        if (!c || c.finished !== finished) return false
+        if (this.checkOut && !this.checkOut(id)) { k.checking = undefined; return false }
+        if (!c.said) {
+          c.said = true
+          this.lab.addNotice(id, "info", `The agent says again that ${finished ? "the work is finished" : "the goal cannot be reached"}. ${c.who}, asked to ${finished ? "look at the record" : "check that"}, has not answered yet: the goal stays open, and what it says goes to the agent first.`)
+        }
+        k.idle = 0
+        return true
+      }
       const cannot = !!k.objective && !!need && /^cannot be reached:/i.test(need)
       if (cannot) {
         const claim = need!.replace(/^cannot be reached:\s*/i, "").replace(/\.$/, "").slice(0, 240)
         if (k.doubted || !this.second) return this.stop(id, `the agent says the goal cannot be reached (${claim})${k.doubted ? after("check it") : ""}`, "question")
-        k.claim = claim; k.finished = false; k.idle = 0
+        if (!out(false)) { k.claim = claim; k.finished = false; k.idle = 0 }
       }
       // The agent says the work is finished. Until 2026-12-15 it had no word for that: a goal with no target and no
       // time stayed open until the person ended it, and an agent that was done could only say "Cannot be reached:"
@@ -791,7 +821,7 @@ export class Keeper {
       else if (!k.target && need && /^finished:/i.test(need)) {
         const claim = need.replace(/^finished:\s*/i, "").replace(/\.$/, "").slice(0, 240)
         if (k.looked || !this.second) return this.stop(id, `the agent says the work is finished (${claim})${k.looked ? after("look at the record") : ""}`, "completed")
-        k.claim = claim; k.finished = true; k.idle = 0
+        if (!out(true)) { k.claim = claim; k.finished = true; k.idle = 0 }
       }
       // it said so in an earlier turn and ends this one with other words: what it no longer says is put to nobody
       else if (k.claim !== undefined) { k.claim = undefined; k.finished = false; k.held = false }
@@ -841,9 +871,9 @@ export class Keeper {
         // Counted as looked at, the next "Finished:" ended the goal with "after another model had looked at the
         // record" when none had.
         if (claim && !who) return this.stop(id, finished ? `the agent says the work is finished (${claim}), and no other model could be asked to look at the record` : `the agent says the goal cannot be reached (${claim}), and no other model could be asked to check that`, finished ? "completed" : "question")
-        if (finished) k.looked = true
-        else if (claim) k.doubted = true
+        // asked, and no more than that yet: it counts as looked at when its report has begun a turn of the agent
         if (who && claim) {
+          k.checking = { finished, who }
           k.help = { at: Date.now(), says: finished ? `${who} asked to look at the record: the agent says the work is finished` : `${who} asked to check that the goal cannot be reached, as the agent says` }
           this.lab.addNotice(id, "info", finished
             ? `The agent says the work is finished. Rogue Scientist asked ${who} to look at the record first; what it says goes to the agent, which then goes on or says so again.`

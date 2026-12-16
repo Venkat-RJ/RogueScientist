@@ -211,27 +211,3 @@ export function directionsText(rows: Direction[]): string[] {
     'A research path takes one up with from="NAME" on its request. roguescientist directions done NAME "what it showed" says you looked at one yourself. roguescientist directions aside NAME "why" sets one aside. roguescientist directions add NAME "what would be tried" adds one of your own.',
   ]
 }
-/**
- * What a request for paths is held back for, as the order of the work has it: while directions have no answer, a
- * path that joins the line of work with the most attempts is not started. `joins` are the paths of the request that
- * do, and `line` says that line of work in words. Empty when nothing holds the request back.
- */
-/**
- * The same for a best score that stands still: while it has not really moved since the plateau was said to the one
- * that leads, a path that joins the line of work with the most attempts is not started, whether or not a direction
- * waits for an answer. Until then that gate held only while directions had no answer, and one that led set seven of
- * nine aside and went on adding paths to one line: the sixth of them joined "141 attempts, 47% of all" while the
- * best moved in the seventh decimal (a live run, 2026-12-10). The person said yes to building all of the plan with
- * this in it. `stood` is what the record says of the best. Empty when nothing holds the request back.
- */
-export function standingMissing(stood: { best: string; since: string; tries: number; moved: boolean; /** It stands by its pace (src/board/pace.ts). */ slow?: boolean } | undefined, joins: string[], line: string): string {
-  if (!stood || !joins.length) return ""
-  const which = joins.length === 1 ? `"${joins[0]}" joins` : `${joins.map(j => `"${j}"`).join(", ")} join`
-  const fact = stood.moved ? `the best score has ${stood.slow ? "been slow" : "hardly moved"} since ${stood.since} and is ${stood.best}` : `the best score, ${stood.best}, has stood since ${stood.since}`
-  return `${stood.slow ? "the pace of the best score back at what the way still to go needs (roguescientist goal says both)" : "a real gain of the best score"}, or a task of another line of work: ${fact}, after ${stood.tries === 1 ? "1 attempt" : `${stood.tries.toLocaleString("en-US")} attempts`}, and ${which} the line of work with the most attempts (${line}). While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is`
-}
-export function directionsMissing(open: Direction[], joins: string[], line: string): string {
-  if (!open.length || !joins.length) return ""
-  const which = joins.length === 1 ? `"${joins[0]}" joins` : `${joins.map(j => `"${j}"`).join(", ")} join`
-  return `an answer to ${open.length === 1 ? "the direction" : `the ${open.length} directions`} minds from outside named that no path has taken up and none has set aside (${open.map(r => r.name).join("; ")}): ${which} the line of work with the most attempts (${line}). A direction is taken up by a path with from="NAME" on its request, answered with what it showed where you looked at it yourself (roguescientist directions done NAME "what it showed"), or set aside with: roguescientist directions aside NAME "why"`
-}

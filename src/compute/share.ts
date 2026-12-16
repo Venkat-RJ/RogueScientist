@@ -117,9 +117,9 @@ export function changedUnheard(store: Store, sessionId: string | undefined): Sha
   return share
 }
 
-/** Every path of a lead that has a share, with it. */
-export function sharesOf(store: Store, leadId: string): Array<{ sessionId: string; status: string; share: Share }> {
-  return store.sessions(1000).filter(r => r.parentId === leadId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).flatMap(r => {
+/** Every path of a lead that has a share, with it. `all` is the list of conversations, where the caller has read it. */
+export function sharesOf(store: Store, leadId: string, all = store.sessions(1000)): Array<{ sessionId: string; status: string; share: Share }> {
+  return all.filter(r => r.parentId === leadId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).flatMap(r => {
     const share = store.get<Share | null>(shareKey(r.id), null)
     return share && Array.isArray(share.machines) ? [{ sessionId: r.id, status: r.status, share }] : []
   })

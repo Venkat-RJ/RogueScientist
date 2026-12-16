@@ -11,7 +11,7 @@
  */
 import type { Store } from "../store/db"
 import { pathEndedKey, sharesOf, type PathEnded } from "../compute/share"
-import type { ScoreRead } from "../board/score"
+import type { ScoreRead, ScoreRow } from "../board/score"
 import { precise, span } from "../core/format"
 import type { HelperAsk } from "../core/handoff"
 import type { Brief, FindingStatus } from "../core/blocks"
@@ -59,39 +59,59 @@ export interface PathNow {
 }
 
 /**
- * Every path a conversation started, in the order they began, as the record has them.
+ * Whose the rows that carry a path's name are, for every path a conversation started: by its conversation, the rows
+ * that are its own and how many nobody can place. One reading for what is said of a path's rows wherever it is said:
+ * `roguescientist paths`, the lines of work, the account at a path's end and what was found at a plateau. Until
+ * 2026-12-16 only the last asked who wrote a row, and the other three went by the name: a path that wrote one row of
+ * 0.61 was said to have "2 rows of its own, the best 0.99", the other being a row of an earlier path of its name, and
+ * the lines of work gave every path of a name all the rows of that name (a review).
  *
- * A path's rows are those of the score file that carry its name. With `writers` (rowWriters in board/provenance.ts:
- * the conversations working when each row came) a row is its own only where it was working then and no other path of
- * that name was; a row nobody can place is counted as `unsure`. By name alone, a path that wrote one row of 0.61 was
- * said to have "2 rows of its own, the best 0.99", the other being a row of an earlier path of the same name (a
- * review of the plateau handoff, 2026-12-15).
+ * A name used once in the folder is its path's: every row of that name is its own, as before. Where a name was
+ * used again (by this conversation, or by another that leads in the same folder), `writers` say (rowWriters in
+ * board/provenance.ts: the conversations working when each row came): a row is a path's own where it was working
+ * then and no other path of that name was, another's where only another was, and else nobody can say (a job of a
+ * path writes rows while none of its turns runs, and a project may have no ledger). With no `writers` given, a row
+ * is taken by its name.
+ */
+export function rowsBy(store: Store, leadId: string, read: ScoreRead | undefined, writers?: ReadonlyMap<number, readonly string[]>, mine = sharesOf(store, leadId)): Map<string, { own: ScoreRow[]; unsure: ScoreRow[] }> {
+  // the other conversations are read only where who wrote a row is asked: the list is read once for all of them
+  const all = writers ? store.sessions(1000) : [], sessions = new Map(all.map(r => [r.id, r]))
+  const shares = new Map<string, ReturnType<typeof sharesOf>>([[leadId, mine]])
+  const sharesFor = (lead: string) => { let had = shares.get(lead); if (!had) shares.set(lead, had = sharesOf(store, lead, all)); return had }
+  // the name of the path a conversation is, for every conversation a row may have been written by
+  const pathOf = (id: string) => { const lead = sessions.get(id)?.parentId; return lead ? sharesFor(lead).find(x => x.sessionId === id)?.share.path : undefined }
+  // how many conversations were a path of each name in this folder: those of every conversation that leads there
+  const used = new Map<string, number>(), cwd = sessions.get(leadId)?.cwd
+  if (writers) for (const r of sessions.values()) if (!r.parentId && (r.id === leadId || r.cwd === cwd)) for (const x of sharesFor(r.id)) used.set(x.share.path, (used.get(x.share.path) ?? 0) + 1)
+  const out = new Map<string, { own: ScoreRow[]; unsure: ScoreRow[] }>()
+  for (const x of sharesFor(leadId)) {
+    const named = (read?.rows ?? []).filter(row => String(row.row.path ?? "").trim() === x.share.path)
+    if (!writers || (used.get(x.share.path) ?? 0) <= 1) { out.set(x.sessionId, { own: named, unsure: [] }); continue }
+    const own: ScoreRow[] = [], unsure: ScoreRow[] = []
+    for (const row of named) {
+      const by = writers.get(row.n) ?? [], mine = by.includes(x.sessionId), other = by.some(id => id !== x.sessionId && pathOf(id) === x.share.path)
+      if (mine && !other) own.push(row)
+      else if (!other || mine) unsure.push(row)
+    }
+    out.set(x.sessionId, { own, unsure })
+  }
+  return out
+}
+
+/**
+ * Every path a conversation started, in the order they began, as the record has them. A path's rows are its own as
+ * rowsBy reads them: with `writers`, by who was writing when each came where its name was used twice, and a row
+ * nobody can place is counted as `unsure`.
  */
 export function pathsNow(store: Store, leadId: string, read: ScoreRead | undefined, writers?: ReadonlyMap<number, readonly string[]>): PathNow[] {
-  const rows = new Map(store.sessions(1000).map(r => [r.id, r]))
-  // the name of the path a conversation is, for every conversation a row may have been written by
-  const names = new Map<string, string | undefined>()
-  const pathOf = (id: string) => {
-    if (!names.has(id)) { const lead = rows.get(id)?.parentId; names.set(id, lead ? sharesOf(store, lead).find(x => x.sessionId === id)?.share.path : undefined) }
-    return names.get(id)
-  }
-  return sharesOf(store, leadId).flatMap(x => {
+  const all = store.sessions(1000), rows = new Map(all.map(r => [r.id, r])), shares = sharesOf(store, leadId, all)
+  const whose = rowsBy(store, leadId, read, writers, shares)
+  return shares.flatMap(x => {
     const r = rows.get(x.sessionId)
     if (!r) return []
     const time = store.get<PathTime | null>(pathTimeKey(x.sessionId), null)
     const ended = store.get<PathEnded | null>(pathEndedKey(x.sessionId), null)
-    const named = (read?.rows ?? []).filter(row => String(row.row.path ?? "").trim() === x.share.path)
-    let own = named, unsure = 0
-    if (writers) {
-      own = []
-      // its own where it was working when the row came and no other path of its name was; another's where only
-      // another of its name was; and else nobody can say (a job of a path writes rows while none of its turns runs)
-      for (const row of named) {
-        const by = writers.get(row.n) ?? [], mine = by.includes(x.sessionId), other = by.some(id => id !== x.sessionId && pathOf(id) === x.share.path)
-        if (mine && !other) own.push(row)
-        else if (!other || mine) unsure++
-      }
-    }
+    const { own, unsure: unplaced } = whose.get(x.sessionId) ?? { own: [], unsure: [] }, unsure = unplaced.length
     const scores = own.filter(row => !row.out && !row.outside && Number.isFinite(row.score)).map(row => row.score)
     const best = scores.length && read?.goal ? (read.goal === "min" ? Math.min(...scores) : Math.max(...scores)) : undefined
     return [{
@@ -105,27 +125,36 @@ export function pathsNow(store: Store, leadId: string, read: ScoreRead | undefin
 const clock = (ms: number) => { const d = new Date(ms), two = (n: number) => String(n).padStart(2, "0"); return `${two(d.getHours())}:${two(d.getMinutes())}` }
 const head = (text: string, most: number) => { const one = text.replace(/\s+/g, " ").trim(); return one.length > most ? `${one.slice(0, most - 1).trimEnd()}…` : one }
 
-/** What a path wrote in the score file, in a few words. */
-export function rowsWords(p: Pick<PathNow, "rows" | "scored" | "best">): string {
-  if (!p.rows) return "No row of its own is in the score file."
+/**
+ * What a path wrote in the score file, in a few words. Rows of its name that nobody can place (`unsure`) are said
+ * as that, and are in no count and no best: they may be an earlier path's of the same name.
+ */
+export function rowsWords(p: Pick<PathNow, "rows" | "scored" | "best" | "unsure">): string {
+  const n = p.unsure ?? 0
+  if (!p.rows) return n ? `${precise(n)} ${n === 1 ? "row carries" : "rows carry"} its name, and whether ${n === 1 ? "it is" : "they are"} its own or another path's of that name cannot be told.` : "No row of its own is in the score file."
   const scored = !p.scored ? "none with a score" : `${precise(p.scored)} with a score${p.best !== undefined ? `, the best of them ${precise(p.best)}` : ""}`
-  return `${precise(p.rows)} ${p.rows === 1 ? "row" : "rows"} of its own in the score file, ${scored}.`
+  return `${precise(p.rows)} ${p.rows === 1 ? "row" : "rows"} of its own in the score file, ${scored}${n ? `; ${precise(n)} more ${n === 1 ? "carries" : "carry"} its name and cannot be told from another path's of that name` : ""}.`
 }
 
-/** One path in one line: whether it is at work and how much of its time is left, what it wrote, and how its last report begins. */
-export function pathLine(p: PathNow, now = Date.now()): string {
+/**
+ * One path in one line: whether it is at work and how much of its time is left, what it wrote, and how its last
+ * report begins. With `since`, when the goal that is open began: a path started before it is said as that, so that
+ * what an earlier study reached is read as what it is.
+ */
+export function pathLine(p: PathNow, now = Date.now(), since?: number): string {
   const left = p.minutes ? Math.max(0, Math.round(p.minutes - (now - p.started) / 60_000)) : undefined
   const stands = p.atWork
     ? `at work for ${span(now - p.started)}${left !== undefined ? `, ${left} of its ${p.minutes} minutes left` : ""}`
     : `not at work since ${clock(p.last)}, after ${span(Math.max(0, p.last - p.started))}${p.ended?.why ? ` (ended: ${head(p.ended.why, 80)})` : ""}`
   const last = p.reports.at(-1)
   const said = last ? `Reported ${p.reports.length === 1 ? "once" : `${precise(p.reports.length)} times`}, last at ${clock(last.at)}: ${head(last.text, 140)}` : "No report yet."
-  return `${p.path}${p.model ? ` (${p.model})` : ""}: ${stands}. ${rowsWords(p)} ${said}`
+  const earlier = since !== undefined && p.started < since ? ", started before this goal began" : ""
+  return `${p.path}${p.model ? ` (${p.model})` : ""}${earlier}: ${stands}. ${rowsWords(p)} ${said}`
 }
 
 /** What one path reported: its last report whole and those before it by how they begin, or all of them whole. */
-export function pathReports(p: PathNow, whole: boolean, now = Date.now()): string[] {
-  const lines = [pathLine({ ...p, reports: [] }, now).replace(/ No report yet\.$/, "")]
+export function pathReports(p: PathNow, whole: boolean, now = Date.now(), since?: number): string[] {
+  const lines = [pathLine({ ...p, reports: [] }, now, since).replace(/ No report yet\.$/, "")]
   if (!p.reports.length) return [...lines, "It has reported nothing yet. What it does is in its files and in its rows of the score file."]
   p.reports.forEach((r, i) => {
     const lastOne = i === p.reports.length - 1
@@ -141,8 +170,12 @@ export function pathReports(p: PathNow, whole: boolean, now = Date.now()): strin
 export type Found =
   | { kind: "finding"; at: number; text: string; status: FindingStatus; evidence?: string }
   | { kind: "aside"; at: number; text: string; why?: string }
-  /** `rows` and the rest are left out where its rows cannot be told from those of another path of its name (PathNow.unsure). */
-  | { kind: "report"; at: number; text: string; path: string; model?: string; rows?: number; scored?: number; best?: number }
+  /**
+   * `rows` and the rest are left out where its rows cannot be told from those of another path of its name
+   * (PathNow.unsure). `earlier`: the path reported again after this one. `elsewhere`, on a path's latest: how many
+   * reports earlier paths of its name wrote in this study, which are not taken here.
+   */
+  | { kind: "report"; at: number; text: string; path: string; model?: string; rows?: number; scored?: number; best?: number; earlier?: true; elsewhere?: number }
 
 /**
  * What was found, from the record, for the moment the best score has hardly moved (src/boot.ts). The one that leads
@@ -152,10 +185,14 @@ export type Found =
  * the moment it is asked to reconsider, and the minds from outside asked with it the same, attributed.
  *
  * The brief's findings with their status and evidence and what it set aside with why, as its author wrote them; and
- * the latest report of each path that was written since the study began (`since`). Of paths of one name only the one
+ * the reports of each path that were written since the study began (`since`): the latest of each first, then what
+ * each said before, where it says something else. Until 2026-12-16 only the latest of a path was taken, and a
+ * path that wrote "the 0.96 comparison leaked household membership, row 2 was withdrawn" and then "calibration
+ * barely changed the baseline" was said by the second alone (a review). Of paths of one name only the one
  * roguescientist path NAME reads is taken (pathNamed in src/compute/share.ts: the one at work, else the last), so that
- * what is said of a path is what that command gives. Read once, when a plateau is said. Which brief and paths belong
- * to the study is the caller's (foundFor in collab/second.ts).
+ * what is said of a path is what that command gives; what earlier paths of that name reported is counted
+ * (`elsewhere`). Read when a plateau or a real gain is said. Which brief and paths belong to the study is the
+ * caller's (foundFor in collab/second.ts).
  *
  * Each is kept as its author wrote it: only the same record twice (the same words, status and evidence) is said once.
  * Until 2026-12-15 one set of words was shared by the reports and the brief, and a path that said "averaging improves
@@ -169,10 +206,16 @@ export function foundOf(o: { brief?: { brief: Brief; ts: number }; paths: readon
   for (const p of o.paths) named.set(p.path, [...(named.get(p.path) ?? []), p])
   const reports = [...named.values()].flatMap(all => {
     const p = all.findLast(x => x.atWork) ?? all.at(-1)!
-    const last = p.reports.filter(r => r.at >= o.since).at(-1)
-    const text = last ? opening(last.text) : ""
-    return last && text ? [{ kind: "report" as const, at: last.at, text, path: p.path, ...(p.model ? { model: p.model } : {}), ...(p.unsure ? {} : { rows: p.rows, scored: p.scored, ...(p.best !== undefined ? { best: p.best } : {}) }) }] : []
-  }).sort((a, b) => b.at - a.at)
+    const said = p.reports.filter(r => r.at >= o.since).map(r => ({ at: r.at, text: opening(r.text) })).filter(r => r.text), last = said.at(-1)
+    if (!last) return []
+    once("report", p.path, last.text)
+    const who = { kind: "report" as const, path: p.path, ...(p.model ? { model: p.model } : {}) }
+    const elsewhere = all.reduce((n, x) => n + (x === p ? 0 : x.reports.filter(r => r.at >= o.since).length), 0)
+    return [
+      { ...who, at: last.at, text: last.text, ...(p.unsure ? {} : { rows: p.rows, scored: p.scored, ...(p.best !== undefined ? { best: p.best } : {}) }), ...(elsewhere ? { elsewhere } : {}) },
+      ...said.slice(0, -1).reverse().filter(r => once("report", p.path, r.text)).map(r => ({ ...who, at: r.at, text: r.text, earlier: true as const })),
+    ]
+  }).sort((a, b) => Number("earlier" in a) - Number("earlier" in b) || b.at - a.at)
   out.push(...reports)
   const b = o.brief
   if (b) {
@@ -203,10 +246,15 @@ const cut = (text: string, most: number) => {
 
 /**
  * What was found, in words, within `room` characters: said to the one that leads ("lead"), or to a mind from outside
- * ("outside"). The paths' reports first, newest first, then the brief: half of the room each, and what one leaves
- * unused is the other's. What does not fit is counted and said, and nothing is said where nothing was found. Each is
- * marked as its author's own account: a report verifies no score, gives no permission and changes nothing the person
- * asked.
+ * ("outside"). The paths' reports first, the latest of each and then what they said before, newest first, then the
+ * brief: half of the room each, and what one leaves unused is the other's. Nothing is said where nothing was found.
+ * Each is marked as its author's own account: a report verifies no score, gives no permission and changes nothing
+ * the person asked.
+ *
+ * What does not fit is counted and said. The one that leads is told where it is: roguescientist path NAME all gives
+ * every report of the path a name means now, and roguescientist paths --json every report of every path, which is
+ * where those of an earlier path of a name used again are. A mind from outside runs no command and is told that its
+ * notes are partial.
  */
 export function foundText(found: readonly Found[], room: number, to: "lead" | "outside"): string {
   if (!found.length) return ""
@@ -215,12 +263,14 @@ export function foundText(found: readonly Found[], room: number, to: "lead" | "o
   const reports = found.filter((f): f is Extract<Found, { kind: "report" }> => f.kind === "report")
   const brief = found.filter(f => f.kind !== "report")
   // where its rows cannot be told from another's of its name, nothing is said of them
-  const rows = (r: Extract<Found, { kind: "report" }>) => r.rows === undefined ? "" : !r.rows ? ", no row of its own" : `, ${precise(r.rows)} ${r.rows === 1 ? "row" : "rows"} of its own${r.scored ? `, the best ${r.best !== undefined ? precise(r.best) : "unread"}` : ", none with a score"}`
-  const reportLines = reports.map(r => `- Path "${r.path}"${r.model ? ` (${r.model})` : ""}, at ${clock(r.at)}${rows(r)}: ${cut(r.text, most)}`)
+  const rows = (r: Extract<Found, { kind: "report" }>) => r.earlier || r.rows === undefined ? "" : !r.rows ? ", no row of its own" : `, ${precise(r.rows)} ${r.rows === 1 ? "row" : "rows"} of its own${r.scored ? `, the best ${r.best !== undefined ? precise(r.best) : "unread"}` : ", none with a score"}`
+  const line = (r: Extract<Found, { kind: "report" }>) => `- Path "${r.path}"${r.model ? ` (${r.model})` : ""}, at ${clock(r.at)}${rows(r)}: ${cut(r.text, most)}`
+  const reportLines = reports.filter(r => !r.earlier).map(line), earlierLines = reports.filter(r => r.earlier).map(line)
   const briefLines = brief.map(f => f.kind === "finding"
     ? `- ${f.status}: ${cut(f.text, most)}${f.evidence ? ` (evidence: ${cut(f.evidence, 120)})` : ""}`
     : `- set aside: ${cut(f.text, most)}${f.kind === "aside" && f.why ? ` (why: ${cut(f.why, 160)})` : ""}`)
   const reportsHead = to === "lead" ? "From the latest report of each path, newest first:" : "From the latest report of each research path, newest first:"
+  const earlierHead = "What those paths reported before that, newest first:"
   const briefAt = brief[0]?.at
   const briefHead = to === "lead" ? `From your brief of ${clock(briefAt ?? 0)}:` : `From the brief of the agent that leads, as of ${clock(briefAt ?? 0)}:`
   // what each part takes: its own lines in order, within what it is given
@@ -232,17 +282,26 @@ export function foundText(found: readonly Found[], room: number, to: "lead" | "o
     for (const pass of [true, false]) lines.forEach((l, i) => { if (first(i) !== pass || keep.has(i) || left < l.length + 1) return; left -= l.length + 1; keep.add(i) })
     return keep.size ? [head, ...lines.filter((_, i) => keep.has(i))] : []
   }
+  const used = (lines: string[]) => lines.reduce((n, l) => n + l.length + 1, 0), shown = (lines: string[]) => Math.max(0, lines.length - 1)
+  // reports of earlier paths of a name that was used again: not taken here, and said to be elsewhere
+  const elsewhere = reports.reduce((n, r) => n + (r.elsewhere ?? 0), 0)
+  const elsewhereSaid = !elsewhere || to !== "lead" ? "" : `${precise(elsewhere)} ${elsewhere === 1 ? "report" : "reports"} of an earlier path of a name that was used again ${elsewhere === 1 ? "is" : "are"} not here: roguescientist paths --json has every report of every path.`
   // what is left out is said in a line of its own, which needs this much
-  const budget = Math.max(0, room - head.length - (to === "lead" ? 130 : 50))
+  const budget = Math.max(0, room - head.length - (to === "lead" ? 150 + (elsewhereSaid ? elsewhereSaid.length + 1 : 0) : 80))
   const half = Math.floor(budget / 2)
   const forReports = Math.max(half, budget - need(briefHead, briefLines))
   const r = take(reportsHead, reportLines, forReports)
-  const usedR = r.reduce((n, l) => n + l.length + 1, 0)
+  // what a path said before its latest report has the room the latest ones left
+  const e = take(earlierHead, earlierLines, forReports - used(r))
   // what was refuted or set aside, and why, is kept before the rest of the brief: it is what keeps a way that failed
   // from being taken again, and a path may still say that way works
-  const b = take(briefHead, briefLines, budget - usedR, i => brief[i]!.kind === "aside" || (brief[i]!.kind === "finding" && (brief[i] as Extract<Found, { kind: "finding" }>).status === "refuted"))
-  const left = (reportLines.length - Math.max(0, r.length - 1)) + (briefLines.length - Math.max(0, b.length - 1))
-  if (!r.length && !b.length) return ""
-  const out = left ? (to === "lead" ? `${precise(left)} more ${left === 1 ? "is" : "are"} left out here for room: roguescientist paths and roguescientist path NAME all give every report whole.` : `${precise(left)} more ${left === 1 ? "was" : "were"} left out here for room.`) : ""
-  return [head, ...r, ...b, ...(out ? [out] : [])].join("\n")
+  const b = take(briefHead, briefLines, budget - used(r) - used(e), i => brief[i]!.kind === "aside" || (brief[i]!.kind === "finding" && (brief[i] as Extract<Found, { kind: "finding" }>).status === "refuted"))
+  if (!r.length && !e.length && !b.length) return ""
+  const leftR = reportLines.length - shown(r) + earlierLines.length - shown(e), leftB = briefLines.length - shown(b)
+  const and = [leftR ? `${precise(leftR)} more ${leftR === 1 ? "report" : "reports"}` : "", leftB ? `${precise(leftB)} more ${leftB === 1 ? "entry" : "entries"} of ${to === "lead" ? "your" : "the"} brief` : ""].filter(Boolean).join(" and ")
+  const one = leftR + leftB === 1
+  const out = to === "lead"
+    ? [and ? `${and} ${one ? "is" : "are"} left out here for room${leftR ? ": roguescientist path NAME all gives every report of a path whole" : ""}.` : "", elsewhereSaid].filter(Boolean)
+    : and || elsewhere ? [`${and ? `${and} ${one ? "was" : "were"} left out here for room` : "Reports of earlier paths of a name that was used again are not here"}: these notes are partial.`] : []
+  return [head, ...r, ...e, ...b, ...out].join("\n")
 }

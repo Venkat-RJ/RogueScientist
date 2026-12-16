@@ -18,6 +18,7 @@ import { SCORE_FILE } from "../core/name"
 import { briefsOf, latestBrief, type Brief } from "../core/blocks"
 import { clockAt, precise } from "../core/format"
 import { readScoreFile } from "../board/judge"
+import { rowSaid } from "../board/score"
 import { rowWriters } from "../board/provenance"
 import { kept } from "../board/keep"
 import { ENDED, goalOfBrief, targetText } from "../board/goal"
@@ -83,30 +84,40 @@ export const HANDS_MS = Number(process.env.ROGUESCIENTIST_HANDS_MS) || 15 * 60_0
 
 const few = (text: unknown, max: number) => { const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : ""; return t.length > max ? t.slice(0, max - 1) + "…" : t }
 
-/** What the other model is told: the problem as the brief has it, what was tried and what each attempt reached, and what is wanted of it. */
-export function secondTask(level: SecondLevel, lead: LiveSession, leadName: string, still: number, minutes = 10, claim?: string, tries?: number, finished?: boolean): string {
+/**
+ * What the other model is told: the study as a mind from outside is told it at a plateau (studyFacts), what was found
+ * (`found`, foundFor), what was tried in this study and how each row stands, and what is wanted of it.
+ *
+ * Until 2026-12-16 this read the whole conversation and the last 12 rows of the file by itself: the model asked
+ * whether "Finished:" holds was given the latest brief of any study, rows of a study before, an agent's goal as "the
+ * goal the person set" and a note with no score as "failed, no score", and nothing of what the brief rules out, what
+ * it set aside or what the paths reported (a review). The question, the target, the time left and the noise of the
+ * measure are its own.
+ */
+export function secondTask(level: SecondLevel, lead: LiveSession, leadName: string, still: number, minutes = 10, claim?: string, tries?: number, finished?: boolean, found: readonly Found[] = []): string {
   const cwd = lead.record.cwd
-  const brief = latestBrief([...lead.history, ...lead.items])?.brief
+  const facts = studyFacts(lead, true)
   const read = readScoreFile(cwd)
   const lower = read?.goal === "min"
-  const rows = (read?.rows ?? []).slice(-12).reverse().map(r => {
-    const what = r.out ? "does not count" : !Number.isFinite(r.score) ? "failed, no score" : precise(r.score) + (read?.best?.n === r.n ? " (the best)" : "") + (r.outside ? " (a result from outside)" : "")
-    return `- row ${r.n}: ${few(r.row.note, 160) || "no note"}: ${what}`
-  })
+  // the rows of this study: those written since its goal began, where the file still has the rows from before it
+  const rows0 = kept.get(lead.record.id)?.rows0 ?? 0, all = read?.rows ?? []
+  const before = (n: number) => rows0 > 0 && (all.at(-1)?.n ?? 0) >= rows0 && n <= rows0
+  const rows = all.filter(r => !before(r.n)).slice(-12).reverse().map(r =>
+    `- row ${r.n}${typeof r.row.path === "string" && r.row.path.trim() ? ` by path "${r.row.path.trim()}"` : ""}: ${few(r.row.note, 160) || "no note"}: ${rowSaid(r)}${read?.best?.n === r.n ? " (the best)" : ""}`)
   const stuck = `${leadName} is working in this directory on the problem below and has stopped making progress: its last ${tries ? `${tries} attempts` : still === 1 ? "turn" : `${still} turns`} brought ${kept.get(lead.record.id)?.crawl ? "next to no gain (each under a hundredth of the way still to go)" : "no real gain"}.`
   const meanwhile = tries ? "the other agent goes on working meanwhile and reads your answer when its turn ends, so be quick" : "the other agent waits for you meanwhile"
   // what the person asked for now, which may be newer than the brief: a brief written for "shorter than 812" was
   // read as the goal by the second model, which then said the goal was met while the person had asked for 805
   const aim = kept.get(lead.record.id)
-  const goal = aim?.objective ? `The goal the person set, which is what counts: ${aim.objective}${/[.!?]$/.test(aim.objective) ? "" : "."}${aim.target ? ` It is reached when the best score is ${targetText(aim.target, read?.goal)}.` : ""}` : ""
+  const goal = facts.goal ? `${facts.goal}${aim?.target ? ` It is reached when the best score is ${targetText(aim.target, read?.goal)}.` : ""}` : ""
   const about = [
-    goal,
-    brief?.problem ? `Problem: ${few(brief.problem, 600)}` : "",
-    brief?.measure ? `Measured: ${few(brief.measure, 400)}` : "",
-    brief?.budget ? `Budget: ${few(brief.budget, 200)}` : "",
-    read?.best ? `Best so far: ${precise(read.best.score)} (${lower ? "lower" : "higher"} is better), after ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}.` : "",
-    rows.length ? `What was tried, newest first (every attempt is a row of ${SCORE_FILE}):\n${rows.join("\n")}` : "",
-  ].filter(Boolean).join("\n")
+    [goal, facts.task].filter(Boolean).join("\n"),
+    facts.stale,
+    // the best of the file may be a row of a study before this one: it is the best all the same, and said as from then
+    read?.best ? `Best so far: ${precise(read.best.score)} (${lower ? "lower" : "higher"} is better)${before(read.best.n) ? `, in row ${read.best.n}, which was written before this goal began` : ""}, after ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}.` : "",
+    foundText(found, 900, "outside"),
+    rows.length ? `What was tried in this study, newest first (every attempt is a row of ${SCORE_FILE}):\n${rows.join("\n")}` : "",
+  ].filter(Boolean).join("\n\n")
   // The agent said the work is finished: whether the record shows that is what is asked, with the noise of the
   // measure and the time the person gave that is left. Until 2026-12-15 this question named gains shrunk inside the
   // noise as a reason the work was finished. In three races on Kaggle Titanic the agent said "Finished:" 3 and 10
@@ -121,7 +132,7 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
       read?.noise !== undefined ? `The noise of the measure, as ${SCORE_FILE} says it: ${precise(read.noise)}.` : `${SCORE_FILE} says no noise of its measure.`,
       left !== undefined ? `Of the time the person gave, ${left} ${left === 1 ? "minute is" : "minutes are"} left: it runs until ${clockAt(aim!.until)}.` : "",
       `You have about two minutes, and the other agent waits for you meanwhile. Open a file only when your answer depends on what is in it, and two files at most. Do not change any file and run no command.`,
-      `Reply first with one sentence: does the record show that the result is at what the problem allows, yes or no, and why. That a few attempts found nothing better is not such a reason, and neither are gains that have shrunk inside the noise of the measure: the noise is the limit of the measure, not of the problem. If the record does not show it, name at most three methods, known or new, that were not used and could still bring a gain, the most promising first, each with the cheapest way to find out.`,
+      `Reply first with one sentence: does the record show that the result is at what the problem allows, yes or no, and why. That a few attempts found nothing better is not such a reason, and neither are gains that have shrunk inside the noise of the measure: the noise is the limit of the measure, not of the problem. If the record does not show it, name at most three methods, known or new, that were not used and could still bring a gain, the most promising first, each with the cheapest way to find out. Where the record is incomplete, say what remains unknown.`,
     ].filter(Boolean).join("\n\n")
   }
   // the agent said the goal cannot be reached: that claim is what is to be judged, from the record and not from its telling
@@ -129,7 +140,7 @@ export function secondTask(level: SecondLevel, lead: LiveSession, leadName: stri
     `A check is wanted. ${leadName} is working in this directory on the problem below and now says that the goal cannot be reached. Its reason: ${claim}${/[.!?]$/.test(claim) ? "" : "."}`,
     about,
     `You have about two minutes, and the other agent waits for you meanwhile. Open a file only when your answer depends on what is in it, and two files at most. Do not change any file and run no command.`,
-    `Reply first with one sentence: does that reason show that the goal cannot be reached, yes or no, and why. A search that found nothing is not such a reason; a bound that follows from the problem is. If it does not show it, name at most three ways of a different kind from what was tried that could still get there, the most promising first, each with the cheapest way to find out.`,
+    `Reply first with one sentence: does that reason show that the goal cannot be reached, yes or no, and why. A search that found nothing is not such a reason; a bound that follows from the problem is. If it does not show it, name at most three ways of a different kind from what was tried that could still get there, the most promising first, each with the cheapest way to find out. Where the record is incomplete, say what remains unknown.`,
   ].filter(Boolean).join("\n\n")
   if (level === "opinion") return [
     `A second opinion is wanted. ${stuck}`,
@@ -153,7 +164,9 @@ export function secondAsk(lab: Lab, lead: LiveSession, level: SecondLevel, still
   // ideas are wanted quickly; a turn at the work itself gets the agent's usual model
   const model = chosen.model ?? (level === "opinion" ? quickModel(lab, chosen.provider) : undefined)
   const who = chosen.provider.name + (model ? ` (${model})` : chosen.same ? ", in a conversation of its own" : "")
-  return { ask: { agent: chosen.provider.id, ...(model ? { model } : {}), task: secondTask(level, lead, leadName, still, undefined, claim, tries, finished) }, who }
+  let found: Found[] = []
+  try { found = foundFor(lab, lead) } catch { /* asked without it */ }
+  return { ask: { agent: chosen.provider.id, ...(model ? { model } : {}), task: secondTask(level, lead, leadName, still, undefined, claim, tries, finished, found) }, who }
 }
 
 /**
@@ -318,13 +331,17 @@ export function studyOf(lead: LiveSession): { from: number; brief?: { brief: Bri
  * What was found, from the brief of the one that leads and the latest reports of its paths in this study (studyOf,
  * foundOf in collab/reports.ts). Read once when a plateau is said, for the one that leads and for every mind asked
  * with it. A path's rows are its own by who was writing when they came (rowWriters), not by its name alone.
+ *
+ * With `after`: only what the paths of this study reported since then, and nothing of the brief. It is what is said
+ * with a real gain, from the last reply of the one that leads (src/boot.ts).
  */
-export function foundFor(lab: Lab, lead: LiveSession): Found[] {
+export function foundFor(lab: Lab, lead: LiveSession, after?: number): Found[] {
   const study = studyOf(lead)
   let read: ReturnType<typeof readScoreFile> | undefined, writers: ReturnType<typeof rowWriters> | undefined
   try { read = readScoreFile(lead.record.cwd) } catch { /* the paths are read without their rows */ }
   try { writers = rowWriters(lead.record.cwd) } catch { writers = new Map() }
   const paths = pathsNow(lab.store, lead.record.id, read ?? undefined, writers).filter(p => p.atWork || p.started >= study.from)
+  if (after !== undefined) return foundOf({ paths, since: Math.max(study.from, after) })
   return foundOf({ ...(study.brief ? { brief: study.brief } : {}), paths, since: study.from })
 }
 
@@ -353,6 +370,31 @@ function within(lines: readonly string[], room: number, newest = false): string[
 }
 
 /**
+ * The study as a model outside it is told it, whoever asks and why: the goal and who set it, the task (the person's
+ * words that began the study, the problem and the measure as the brief has them, what the work may use and must
+ * keep), and that the person has written since, where they have. One reading for the minds asked at a plateau
+ * (freshTask) and for the model asked to check a claim or to take a turn (secondTask): until 2026-12-16 the second
+ * had its own, of the whole conversation.
+ */
+function studyFacts(lead: LiveSession, short: boolean): { study: ReturnType<typeof studyOf>; goal: string; task: string; stale: string } {
+  const study = studyOf(lead), brief = study.brief?.brief, all = [...lead.history, ...lead.items]
+  const k = kept.get(lead.record.id), aim = k?.objective
+  const goal = aim ? `${k?.byAgent ? "The current goal, as the agent that leads set it in its brief from what the person asked" : "The goal the person set, which is what counts"}: ${few(aim, 300)}${/[.!?]$/.test(aim) ? "" : "."}` : ""
+  // a word of the person since the account was written: the brief of this study, or where there is none yet, the study's beginning
+  const said = all.filter(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as Array<{ ts?: number }>
+  const last = said.at(-1)?.ts, of = study.brief?.ts ?? study.words?.ts ?? study.from
+  const stale = last !== undefined && last > of ? `The person has written to the agent that leads since ${study.brief ? "that brief" : study.words ? "those words" : "this goal began"} (last at ${clockAt(last)}). What they asked then is not given here, so this account may be out of date.` : ""
+  const task = [
+    short
+      ? (brief?.problem ? `Problem: ${few(brief.problem, 900)}` : study.words ? `What the person first asked for, in their words: ${few(study.words.text, 600)}` : "")
+      : [study.words ? `What the person first asked for, in their words: ${few(study.words.text, 600)}` : "", brief?.problem ? `Problem: ${few(brief.problem, 900)}` : ""].filter(Boolean).join("\n"),
+    brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
+    restrictionsOf(brief, short),
+  ].filter(Boolean).join("\n")
+  return { study, goal, task, stale }
+}
+
+/**
  * What the fresh mind is told: the goal and who set it, the problem as the brief has it (and, where the agent set the
  * goal, the person's words that began the study), what the work may use and must keep (restrictionsOf), how long the
  * work has stood, what was found (`found`, foundFor), the paths that were taken, what they said they would try, and
@@ -366,14 +408,7 @@ function within(lines: readonly string[], room: number, newest = false): string[
  * and is not given: what the person asks is the one that leads' to weigh.
  */
 export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = false, found: readonly Found[] = foundFor(lab, lead)): string {
-  const study = studyOf(lead), brief = study.brief?.brief, all = [...lead.history, ...lead.items]
-  const k = kept.get(lead.record.id), aim = k?.objective
-  const goal = aim ? `${k?.byAgent ? "The current goal, as the agent that leads set it in its brief from what the person asked" : "The goal the person set, which is what counts"}: ${few(aim, 300)}${/[.!?]$/.test(aim) ? "" : "."}` : ""
-  // a word of the person since the account was written: the brief of this study, or where there is none yet, the study's beginning
-  const said = all.filter(i => i.kind === "user" && (i.source === undefined || i.source === "user")) as Array<{ ts?: number }>
-  const last = said.at(-1)?.ts, of = study.brief?.ts ?? study.words?.ts ?? study.from
-  const stale = last !== undefined && last > of ? `The person has written to the agent that leads since ${study.brief ? "that brief" : study.words ? "those words" : "this goal began"} (last at ${clockAt(last)}). What they asked then is not given here, so this account may be out of date.` : ""
-  const limits = restrictionsOf(brief, short)
+  const facts = studyFacts(lead, short), { study, stale } = facts
   const foundSaid = foundText(found, short ? 900 : 3000, "outside")
   // what is left for the history: the answers of minds before, then the paths and what they would try
   let room = Math.max(0, (short ? 2500 : 9000) - foundSaid.length)
@@ -387,14 +422,7 @@ export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = fa
   const ideas = within(ideaLines, room - need(paths))
   const pathsLeft = pathLines.length - paths.length, ideasLeft = ideaLines.length - ideas.length
   const leftWords = (n: number, what: string) => (n ? ` (${precise(n)} ${what} left out here for room)` : "")
-  const task = [
-    goal,
-    short
-      ? (brief?.problem ? `Problem: ${few(brief.problem, 900)}` : study.words ? `What the person first asked for, in their words: ${few(study.words.text, 600)}` : "")
-      : [study.words ? `What the person first asked for, in their words: ${few(study.words.text, 600)}` : "", brief?.problem ? `Problem: ${few(brief.problem, 900)}` : ""].filter(Boolean).join("\n"),
-    brief?.measure ? `Measured: ${few(brief.measure, 500)}` : "",
-    limits,
-  ].filter(Boolean).join("\n")
+  const task = [facts.goal, facts.task].filter(Boolean).join("\n")
   const history = [
     paths.length ? (short
       ? `The paths that were taken, by name (${precise(pathLines.length)}${pathsLeft ? `, the ${precise(pathsLeft)} earliest left out here for room` : ""}): ${paths.join(", ")}`

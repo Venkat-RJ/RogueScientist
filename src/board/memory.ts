@@ -12,7 +12,7 @@
 import { readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { SCORE_FILE } from "../core/name"
-import { outWords, outsideWords, type ScoreRow } from "./score"
+import { outWords, outsideWords, rowLabels, type ScoreRow } from "./score"
 import { precise, preciseAll } from "../core/format"
 import { readScoreFile } from "./judge"
 import { provenanceOf } from "./provenance"
@@ -93,9 +93,11 @@ export function addedByOthers(cwd: string, after: number, mine: string): { upTo:
   const lower = read.goal === "min", better = (a: number, b: number) => (lower ? a < b : a > b)
   const bestOf = new Map<string, ScoreRow>()
   for (const r of added) { const had = bestOf.get(by(r)); if (!r.out && Number.isFinite(r.score) && (!had || better(r.score, had.score))) bestOf.set(by(r), r) }
-  const said = [...bestOf].slice(0, 6).map(([who, r]) => `${who ? `path "${who}"` : "the agent that leads"}: ${precise(r.score)}${typeof r.row.note === "string" && r.row.note.trim() ? ` (${cut(r.row.note)})` : ""}`)
-  // a row of another measure neither failed nor was taken back: it is a number of something else
-  const failed = added.filter(r => (r.out && r.out.by !== "measure") || !Number.isFinite(r.score)).length
+  // with where it is from and what it breaks, as every place says a row that counts (rowLabels)
+  const said = [...bestOf].slice(0, 6).map(([who, r]) => `${who ? `path "${who}"` : "the agent that leads"}: ${precise(r.score)}${rowLabels(r)}${typeof r.row.note === "string" && r.row.note.trim() ? ` (${cut(r.row.note)})` : ""}`)
+  // a row of another measure neither failed nor was taken back: it is a number of something else. Nor did a note
+  // with no score fail: counted here as failed, a path's note of what it observed read as a failed attempt
+  const failed = added.filter(r => (r.out && r.out.by !== "measure") || (!r.out && !r.none && !Number.isFinite(r.score))).length
   return { upTo, line: `Since your last compute command, ${precise(added.length)} ${added.length === 1 ? "attempt was" : "attempts were"} added to ${SCORE_FILE} by others${failed ? ` (${precise(failed)} failed or ${failed === 1 ? "does" : "do"} not count)` : ""}.${said.length ? ` The best new one of each: ${said.join("; ")}.` : ""}${read.best ? ` The best of all attempts is ${precise(read.best.score)}.` : ""}` }
 }
 

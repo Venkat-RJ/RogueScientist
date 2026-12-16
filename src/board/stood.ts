@@ -201,9 +201,12 @@ export function gainSaid(score: ReturnType<typeof bestScore>, seen: { n?: number
   // A file that is measured another way now has no gain to say: its first score is where it stands, as at the
   // first look. So is a score with none before it. "A real gain: path ... wrote a score of 0.0000330716618" was said
   // of the one row of a measure a path had named, beside a best of 0.8416 (a live run of ShareChat, 2026-12-11).
-  const first = seen.n === undefined || seen.name !== score.name || g.from === undefined, same = seen.n === g.n
+  // Nor is an earlier row than the one seen: the best was taken back, and the last gain is the one before it again.
+  // That is a fall. "A real gain: path "hgb-agg" wrote a score of 0.7629 (row 7 ...)" was said of it half a minute
+  // after the gain of row 13, which had been taken back (a live run, 2026-12-16).
+  const first = seen.n === undefined || seen.name !== score.name || g.from === undefined, same = seen.n === g.n, back = seen.n !== undefined && g.n < seen.n
   seen.n = g.n; seen.name = score.name
-  if (first || same || !g.path) return undefined
+  if (first || same || back || !g.path) return undefined
   // Inside a slow stretch, what is a gain worth beginning a turn for is the run's own measure as well: a step as big
   // as the steps that made half of what was gained (Pace.big). In a live run (2026-12-12) the one that led was told
   // of "a real gain" once or twice an hour for fourteen hours, each a hundredth of the way, while the pace fell to a

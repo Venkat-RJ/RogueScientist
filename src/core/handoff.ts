@@ -93,6 +93,14 @@ function askShown(task: string): string {
   return `${kept} … (${more} more words, the whole task is in that agent's conversation)`
 }
 export const BRIEF_OPENING = "You are helping another agent inside Rogue Scientist."
+/**
+ * How the report of a model that Rogue Scientist brought in by itself begins (Helpers.report), and why it was brought
+ * in where the agent's claim was put to it (src/boot.ts). The keeper of a goal tells by them that the answer to a
+ * check of a claim has begun a turn of the agent, which is when the agent has been given it (board/keep.ts).
+ */
+export const BROUGHT_IN = "Rogue Scientist brought in another model because "
+export const SAID_FINISHED = "the agent said the work is finished"
+export const SAID_CANNOT = "the agent said the goal cannot be reached"
 const REPORT_OPENING = /^(?:The (?:agents? you asked for ha(?:s|ve)|helper selected by the user has) finished\.|Rogue Scientist brought in another model because )/
 /**
  * How the messages Rogue Scientist itself carries between agents read in the transcript. A helper's pane shows its task

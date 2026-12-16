@@ -26,7 +26,7 @@ import { directionsFor } from "../collab/directions"
 import { breadthOf } from "./kit/breadth"
 import { asksCompute } from "../board/order"
 import { rowHash } from "../board/row-identity"
-import { ledgerStands, provenanceOf } from "../board/provenance"
+import { ledgerStands, provenanceOf, rowWriters } from "../board/provenance"
 import { provenanceLine } from "../board/provenance-text"
 import type { Theme } from "../config/theme"
 import type { Item } from "../core/types"
@@ -562,7 +562,7 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
   const scoreRead = (() => { try { return cwd ? readScoreFile(cwd) : undefined } catch { return undefined } })()
   const lineTasks = useRef(new Map<string, string>()).current
   const breadth = useMemo(() => {
-    try { return breadthOf(linesOf(linePaths(app.lab.store, sessionId, scoreRead, lineTasks)), directionsFor(app.lab.store, sessionId), scoreRead) }
+    try { return breadthOf(linesOf(linePaths(app.lab.store, sessionId, scoreRead, lineTasks, cwd ? rowWriters(cwd) : undefined)), directionsFor(app.lab.store, sessionId), scoreRead) }
     catch { return breadthOf(undefined, [], scoreRead) }
   }, [sessionId, scoreRead, Math.floor(Date.now() / 5000)])
   currentItems.current = items

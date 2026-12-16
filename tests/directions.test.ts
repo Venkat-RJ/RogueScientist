@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsMissing, directionsOf, directionsText, findDirection, openDirections, sameDirection, standingMissing, type Named } from "../src/board/directions"
+import { BY_LEAD, DIRECTION_FORM, directionBy, directionRow, directionsHead, directionsIn, directionsOf, directionsText, findDirection, openDirections, sameDirection, type Named } from "../src/board/directions"
 import { landedSaid, lineOwn, linesOf, linesText, ownOf, spreadOf, spreadSaid, type LinePath } from "../src/board/lines"
 import { parseDelegates } from "../src/core/handoff"
-import { foundFor, freshTask, lastThought } from "../src/collab/second"
-import { addReport, foundOf, foundText, pathTimeKey, pathsNow, type PathNow } from "../src/collab/reports"
+import { foundFor, freshTask, lastThought, secondAsk, secondTask } from "../src/collab/second"
+import { addReport, foundOf, foundText, pathReports, pathTimeKey, pathsNow, type PathNow } from "../src/collab/reports"
 import { ENDED } from "../src/board/goal"
 import { readScoreFile } from "../src/board/judge"
 import { addIdea } from "../src/collab/ideas"
@@ -131,12 +131,20 @@ describe("what a mind from outside is given of the work", () => {
       for (const [text, room] of [[long, 3000], [short, 900]] as const) {
         const found = part(text, "What was found")
         expect(found.length).toBeLessThanOrEqual(room)
-        expect(found).toMatch(/\n\d+ more were left out here for room\.$/)
+        // a mind from outside runs no command: it is told what is missing, and that its notes are partial
+        expect(found).toMatch(/\n\d+ more reports were left out here for room: these notes are partial\.$/)
+        expect(found).not.toContain("roguescientist")
         for (const has of ["BRIEF_PROBLEM", "MEASURE_TEXT", "REJECTED_OPTION", DIRECTION_FORM]) expect(text).toContain(has)
       }
       // the short question is the short one, and its room for the ideas is what is left
       expect(short.length).toBeLessThan(long.length)
-      expect(foundText(foundFor(lab, lead), 1600, "lead")).toMatch(/more are left out here for room: roguescientist paths and roguescientist path NAME all give every report whole\.$/)
+      // the one that leads is told where each kind is: the reports of a path by its name, and those of the earlier
+      // path of a name that was used again (SAME_NAME_EARLIER), which that command does not give, in the JSON
+      const toLead = foundText(foundFor(lab, lead), 1600, "lead")
+      expect(toLead.length).toBeLessThanOrEqual(1600)
+      expect(toLead).toMatch(/\n\d+ more reports are left out here for room: roguescientist path NAME all gives every report of a path whole\.\n1 report of an earlier path of a name that was used again is not here: roguescientist paths --json has every report of every path\.$/)
+      const json = pathsNow(store, lead.record.id, undefined)
+      expect(json.filter(p => p.path === "weights").flatMap(p => p.reports.map(r => r.text)).join(" ")).toContain("SAME_NAME_EARLIER")
     } finally { kept.delete(id); store.close() }
   })
 })
@@ -159,13 +167,51 @@ describe("what is found is kept as each wrote it, and only of the study asked ab
     const tight = foundText(foundOf({ since: 0, paths: [path("a", claim)], brief: briefWith([...plain, { text: claim, status: "refuted", evidence: "grouped.csv" }], [{ option: claim, why: "Fails on new groups" }]) }), 900, "outside")
     expect(tight).toContain("refuted: Averaging improves accuracy. (evidence: grouped.csv)")
     expect(tight).toContain("(why: Fails on new groups)")
-    expect(tight).toMatch(/\n\d+ more were left out here for room\.$/)
+    expect(tight).toMatch(/\n10 more entries of the brief were left out here for room: these notes are partial\.$/)
     // only the same record twice is said once: the same words with another status are two
     expect(foundOf({ since: 0, paths: [], brief: briefWith([{ text: claim, status: "refuted", evidence: "g" }, { text: claim, status: "refuted", evidence: "g" }, { text: claim, status: "observed", evidence: "g" }], []) })).toHaveLength(2)
   })
   test("a heading on a line of its own is no report: what follows it is", () => {
     const found = foundOf({ since: 0, paths: [path("a", "## Findings\n\nA improves."), path("b", "**Report from path b (seventh round, final)**\n\nB fails."), path("c", "# Findings")] })
     expect(found.map(f => f.text)).toEqual(["A improves.", "B fails."])
+  })
+  // Case C of the review of 2026-12-16: a path warned that its 0.96 leaked and took the row back, then reported an
+  // ordinary calibration. Only the latest report of a path was taken, so the warning was gone from what the one that
+  // leads and every mind from outside were told at the next plateau.
+  const WARNING = "The 0.96 comparison leaked household membership. Row 2 was withdrawn. See split.csv."
+  const ROUTINE = "Calibration barely changed the baseline. See calibration.csv."
+  const twice = (name: string, more: Partial<PathNow> = {}): PathNow => ({ ...path(name, ""), reports: [{ at: 1_000, text: WARNING }, { at: 2_000, text: ROUTINE }], ...more })
+  test("a later report does not take the place of an earlier one: the latest of each path comes first, then what it said before", () => {
+    const found = foundOf({ since: 0, paths: [twice("one"), path("two", "Two is still fitting.", 1_500)] })
+    expect(found.map(f => [f.kind === "report" && f.path, f.kind === "report" && !!f.earlier])).toEqual([["one", false], ["two", false], ["one", true]])
+    for (const to of ["lead", "outside"] as const) {
+      const text = foundText(found, 1600, to)
+      expect(text.indexOf(ROUTINE)).toBeGreaterThan(0)
+      expect(text.indexOf("Two is still fitting.")).toBeGreaterThan(text.indexOf(ROUTINE))
+      expect(text.indexOf("What those paths reported before that, newest first:")).toBeGreaterThan(text.indexOf("Two is still fitting."))
+      expect(text.indexOf(WARNING)).toBeGreaterThan(text.indexOf("What those paths reported before that"))
+      expect(text).not.toContain("left out")
+    }
+    // its rows are said with its latest report only, and the same words twice are said once
+    expect(foundText(found, 1600, "lead").split("1 row of its own").length).toBe(3)
+    const same = foundOf({ since: 0, paths: [{ ...path("one", ""), reports: [{ at: 1, text: ROUTINE }, { at: 2, text: WARNING }, { at: 3, text: ROUTINE }] }] })
+    expect(same.map(f => f.text)).toEqual([ROUTINE, WARNING])
+    // only what was written in the study: a report from before it is no earlier report of it
+    expect(foundOf({ since: 1_500, paths: [twice("one")] }).map(f => f.text)).toEqual([ROUTINE])
+  })
+  test("where room is short the latest of every path is kept before any earlier one, what is left out is counted, and the command named gives it", () => {
+    const long = (tag: string) => `${tag} ${"a long account of what was tried and what it showed ".repeat(6)}`
+    const paths = [twice("one"), ...Array.from({ length: 4 }, (_, i) => path(`p${i}`, long(`LATEST_${i}`), 3_000 + i))]
+    const text = foundText(foundOf({ since: 0, paths }), 900, "lead")
+    expect(text.length).toBeLessThanOrEqual(900)
+    // every latest report that fits is there before the earlier warning, which is counted and not dropped in silence
+    expect(text).toContain("LATEST_3"); expect(text).not.toContain(WARNING)
+    expect(text).toMatch(/\n\d+ more reports are left out here for room: roguescientist path NAME all gives every report of a path whole\.$/)
+    // and that command gives the warning whole
+    expect(pathReports(paths[0]!, true).join("\n")).toContain(WARNING)
+    // a mind from outside is given no command
+    const outside = foundText(foundOf({ since: 0, paths }), 900, "outside")
+    expect(outside).toMatch(/more reports were left out here for room: these notes are partial\.$/); expect(outside).not.toContain("roguescientist")
   })
   test("a path's rows are its own by who was writing when they came: never those of an earlier path of its name, or of another conversation's", async () => {
     const { lab, store, dir } = await makeLab()
@@ -254,6 +300,71 @@ describe("what is found is kept as each wrote it, and only of the study asked ab
       expect(markers(long).filter(m => m.startsWith("OLD_"))).toEqual([])
     } finally { kept.delete(id); store.close() }
   })
+  // Case D of the review of 2026-12-16: the model asked whether "Finished:" or "Cannot be reached:" holds read the
+  // whole conversation and the last rows of the file by itself. It was given none of what the brief rules out, sets
+  // aside or found, none of the paths' reports, rows of the study before, an agent's goal as the person's, and a note
+  // with no score as "failed, no score".
+  test("the model that checks a claim is told the study as a mind from outside is: its goal and whose, its limits, what was found, and its own rows as they stand", async () => {
+    const { lab, store, lead, id, since, brief } = await twoStudies()
+    try {
+      lead.items.push(brief("NEW", since + 1, "NEW_GOAL"))
+      // the study before left one row; this one wrote a row that was taken back, a note with no score and a valid row
+      const row = (o: Record<string, unknown>) => JSON.stringify({ name: "accuracy", goal: "max", path: "weights", ...o })
+      writeFileSync(join(lead.record.cwd, "roguescientist-score.jsonl"), [
+        row({ score: 0.99, note: "OLD_ROW of the study before" }), row({ score: 0.96, note: "NEW_LEAK smoothing by household" }), JSON.stringify({ retracts: 2, note: "the same households crossed the split" }),
+        row({ note: "NEW_NOTE the split is rebuilt, nothing measured yet" }), row({ score: 0.61, note: "NEW_VALID grouped by household" }),
+      ].join("\n") + "\n")
+      kept.set(id, { since: since + 10, until: since + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "NEW_GOAL", byAgent: true, rows0: 1 })
+      const found = foundFor(lab, lead)
+      for (const finished of [true, false]) {
+        const task = secondTask("opinion", lead, "Sim", 0, 10, "nothing more can be gained", undefined, finished, found)
+        expect(task).toContain(finished ? "now says that the work is finished" : "now says that the goal cannot be reached")
+        // whose goal it is, the limits of this study, what its brief found and what its path reported
+        expect(task).toContain("The current goal, as the agent that leads set it in its brief from what the person asked: NEW_GOAL.")
+        expect(task).not.toContain("The goal the person set")
+        for (const has of ["Problem: NEW_PROBLEM", "Measured: NEW_MEASURE", "What the work may use, as the brief says: NEW_LOCAL_ONLY", "as the brief says: NEW_GROUPS_STAY_TOGETHER", "observed: NEW_FINDING (evidence: validation.csv)", 'Path "weights"', "NEW_REPORT row 2 is 0.61", "not checked by anyone"]) expect(task).toContain(has)
+        // nothing of the study before: its words, brief, path, report, idea or row
+        expect(markers(task).filter(m => m.startsWith("OLD_"))).toEqual([])
+        // the best of the file is a row of the study before: it is the best, and said as from before this goal
+        expect(task).toContain("Best so far: 0.99 (higher is better), in row 1, which was written before this goal began, after 4 attempts.")
+        expect(task.split("0.99").length).toBe(2)
+        // each row of this study as it stands: taken back with its reason, a note as a note, a score as a score
+        expect(task).toContain('- row 2 by path "weights": NEW_LEAK smoothing by household: taken back: the same households crossed the split; its 0.96 does not count')
+        expect(task).toContain('- row 4 by path "weights": NEW_NOTE the split is rebuilt, nothing measured yet: a note with no score')
+        expect(task).toContain('- row 5 by path "weights": NEW_VALID grouped by household: accuracy 0.61')
+        expect(task).not.toContain("failed")
+        // the question itself is as it was
+        expect(task).toContain(finished ? "does the record show that the result is at what the problem allows, yes or no, and why" : "does that reason show that the goal cannot be reached, yes or no, and why")
+      }
+      // and the request Rogue Scientist makes of a model carries it: what was found is read for it there (secondAsk)
+      await lab.refreshProviders()
+      const asked = secondAsk(lab, lead, "opinion", 0, "nothing more can be gained", undefined, true)
+      expect(asked?.ask.task).toContain("NEW_REPORT row 2 is 0.61"); expect(asked?.ask.task).toContain("observed: NEW_FINDING (evidence: validation.csv)")
+      // a word of the person after the brief is said to be there and is not given, as at a plateau
+      lead.items.push({ id: "w3", kind: "user", source: "user", text: "NEW_LATER_RULE use only the CPU", ts: since + 20 } as never)
+      const later = secondTask("opinion", lead, "Sim", 0, 10, "done", undefined, true, found)
+      expect(later).toContain("The person has written to the agent that leads since that brief"); expect(later).not.toContain("NEW_LATER_RULE")
+      // a goal the person set is said as theirs, with what it is reached at
+      kept.set(id, { since, until: since + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "NEW_GOAL", target: { op: ">=", value: 0.9 } as never, rows0: 1 })
+      expect(secondTask("opinion", lead, "Sim", 0, 10, "done", undefined, true, found)).toMatch(/The goal the person set, which is what counts: NEW_GOAL\. It is reached when the best score is /)
+    } finally { kept.delete(id); store.close() }
+  })
+  test("what is said with a real gain: only what the paths of the study reported since the one that leads last replied", async () => {
+    const { lab, store, lead, id, since } = await twoStudies()
+    try {
+      kept.set(id, { since, until: since + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "NEW_GOAL" })
+      const now = lab.store.sessions(100).filter(r => r.parentId === id).sort((a, b) => b.createdAt - a.createdAt)[0]!.id
+      addReport(store, now, "NEW_WARNING the 0.96 leaked. Row 2 was withdrawn.", since + 50)
+      addReport(store, now, "NEW_ROUTINE calibration changed little.", since + 60)
+      // both since a reply at since+40, the latest first; after a reply at since+55 only the one written since
+      expect(foundFor(lab, lead, since + 40).map(f => f.text)).toEqual(["NEW_ROUTINE calibration changed little.", "NEW_WARNING the 0.96 leaked. Row 2 was withdrawn."])
+      expect(foundFor(lab, lead, since + 55).map(f => f.text)).toEqual(["NEW_ROUTINE calibration changed little."])
+      expect(foundFor(lab, lead, since + 70)).toEqual([])
+      // never a report of the study before, however early the reply was, and nothing of the brief
+      expect(foundFor(lab, lead, 0).map(f => f.text).join(" ")).not.toContain("OLD_")
+      expect(foundFor(lab, lead, 0).every(f => f.kind === "report")).toBe(true)
+    } finally { kept.delete(id); store.close() }
+  })
   test("the paths' names are history, and share its room: the task, what may be used, what was found and the form of the answer stay whole", async () => {
     const { lab, store, lead, id, since, brief } = await twoStudies()
     try {
@@ -324,19 +435,6 @@ describe("the rows", () => {
 })
 
 describe("the order of the work", () => {
-  const open = directionsOf([named("Jamming under slow compression", "a", 1), named("Exact window encoding", "b", 2)], [])
-  test("nothing is held back when every row has an answer, or no path joins the most worked line", () => {
-    expect(directionsMissing([], ["tile-d"], "tile-c and 2 before it: 100 attempts")).toBe("")
-    expect(directionsMissing(open, [], "tile-c and 2 before it: 100 attempts")).toBe("")
-  })
-  test("what is missing names the rows, the path and the line, and how a row is answered", () => {
-    const said = directionsMissing(open, ["tile-d"], "tile-c and 2 before it: 100 attempts, 91% of all")
-    expect(said).toContain("the 2 directions minds from outside named")
-    expect(said).toContain("Jamming under slow compression; Exact window encoding")
-    expect(said).toContain('"tile-d" joins the line of work with the most attempts (tile-c and 2 before it: 100 attempts, 91% of all)')
-    expect(said).toContain('from="NAME"')
-    expect(said).toContain('roguescientist directions aside NAME "why"')
-  })
   test("a request says the direction its path takes up", () => {
     const [ask] = parseDelegates('<roguescientist-delegate agent="codex" path="shake" minutes="60" compute="local:2" from="Jamming under slow compression">Shake it down.</roguescientist-delegate>')
     expect(ask).toMatchObject({ path: "shake", from: "Jamming under slow compression" })
@@ -403,7 +501,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Store } from "../src/store/db"
 import { setShare } from "../src/compute/share"
-import { addOwn, directionsFor, directionsSaid, heldForDirections, namedFor, setAside, standing } from "../src/collab/directions"
+import { addOwn, directionsFor, directionsSaid, heldForDirections, namedFor, setAside } from "../src/collab/directions"
+import { linePaths } from "../src/collab/lines"
+import { alikeSaid } from "../src/board/lines"
 import { kept, type Kept } from "../src/board/keep"
 
 describe("the rows of a conversation, from its record", () => {
@@ -458,101 +558,41 @@ describe("the rows of a conversation, from its record", () => {
     const again = new Store(join(home, "roguescientist.db"))
     try { expect(directionsFor(again, "lead").find(r => r.name === "Anneal the merged program")?.by).toEqual([BY_LEAD]) } finally { again.close() }
   })
-  test("while the best stands still, a path that joins the most worked line is not started, whatever the directions say", () => {
+  // The person's choice of 2026-12-16, after a review: from 2026-12-10 a path whose task shared more than half of what
+  // its words weigh with the line of work with the most attempts was not started, while directions had no answer
+  // or the best stood still. Words in common do not say that two experiments are the same.
+  test("no path is held for what its task says: one that reads like the most worked line starts, while directions wait and while the best stands still", () => {
     const { store, path } = record()
     try {
-      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest", compute: "local:1" }
-      // every direction has its answer: nothing of them holds the request back
-      path("p3", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
-      setAside(store, "lead", "window encoding", "no exact solver is installed here", 9)
-      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
-      // a goal is kept, and the best of the file (21.97, row 3) has attempts after it that were no better
+      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest" }
+      // two directions have no answer, and "kick-b" reads like the line that has every attempt: it was held, and starts
+      expect(openDirections(directionsFor(store, "lead"))).toHaveLength(2)
+      expect(heldForDirections(store, "lead", [more])).toEqual([])
+      // an experiment and its opposite read alike: an ablation and its control both start
+      const ablation = { path: "kick-no-squeeze", task: KICK.replace("and squeeze every square again", "and squeeze no square again") }
+      const control = { path: "kick-squeeze", task: KICK }
+      expect(ablation.task).not.toBe(control.task)
+      expect(heldForDirections(store, "lead", [ablation, control, more])).toEqual([])
+      // the same while the best stands still as the one that leads was told (the plateau was said of this best)
       kept.set("lead", { since: 0, until: Infinity, asked: 0, still: 0 } as unknown as Kept)
       appendFileSync(join(project, "roguescientist-score.jsonl"), [4, 5].map(i => JSON.stringify({ time: 1_800_000_000 + i * 60, score: 21.99, path: "kick-a", note: `kick ${i}: tried` })).join("\n") + "\n")
-      // nothing was said of a plateau yet: nothing is held
-      expect(standing(store, "lead", project)).toBeUndefined()
-      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
-      // the plateau was said of this best: the request is not started, and what comes back says the record
       store.set("stood:said:lead", { best: 21.97, ms: 3_600_000, at: 1 })
-      expect(standing(store, "lead", project)).toMatchObject({ best: "21.97", tries: 2, moved: false })
-      const held = heldForDirections(store, "lead", project, [more])
-      expect(held).toHaveLength(1)
-      expect(held[0]).toStartWith("a real gain of the best score, or a task of another line of work: the best score, 21.97, has stood since ")
-      expect(held[0]).toContain(', after 2 attempts, and "kick-b" joins the line of work with the most attempts (kick-a, alone so far: 5 attempts, 100% of all')
-      expect(held[0]).toEndWith('While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
-      expect(held[0]).not.toContain("—")
-      // a path of another line starts, and so does one that takes a direction up
-      expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
-      expect(heldForDirections(store, "lead", project, [{ path: "shake-2", task: KICK + " from a loose random packing", from: "jamming under slow compression" }])).toEqual([])
-      // a real gain ends it: the mark that was said is no longer where the best stands
-      appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: 1_800_000_900, score: 21.5, path: "kick-a", note: "kick 6: found one" }) + "\n")
-      expect(standing(store, "lead", project)).toBeUndefined()
-      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
-    } finally { kept.delete("lead"); store.close() }
-  })
-  test("the same while the best is slow by its pace: held from when that was said until the pace is back", () => {
-    // A live run (a competition, 2026-12-12): the best gained 4,244 in 180 steps over ten hours and forty minutes,
-    // each step a "new best", and every hundredth of the way began the count of a standstill anew. Nothing was held.
-    const { store, path } = record()
-    try {
-      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest", compute: "local:1" }
-      // every direction has its answer: nothing of them holds the request back
-      path("p3", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
-      setAside(store, "lead", "window encoding", "no exact solver is installed here", 9)
-      const m = 60_000, since = Date.now() - 185 * m
-      // the file of that record is put aside: a first hour from 1,000 to 210, then one point every ten minutes, with 100 known of others
-      const rows: Array<[number, number]> = [[0, 1000], [10, 400], [20, 300], [30, 250], [40, 220], [50, 210], ...Array.from({ length: 13 }, (_, i): [number, number] => [60 + i * 10, 209 - i])]
-      writeFileSync(join(project, "roguescientist-score.jsonl"), rows.map(([min, score], i) => JSON.stringify({ time: new Date(since + min * m).toISOString(), score, path: "kick-a", ...(i ? {} : { goal: "min" }) })).join("\n") + "\n")
-      kept.set("lead", { since, until: Infinity, asked: 0, still: 0, known: 100 } as unknown as Kept)
-      // the slow stretch stands, and nothing was said of it yet: nothing is held
-      expect(standing(store, "lead", project)).toBeUndefined()
-      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
-      // said: a path that joins the most worked line is not started, and what comes back names the pace
-      store.set("stood:said:lead", { best: 197, slow: Date.now(), ms: 2 * 155 * m, at: Date.now() })
-      expect(standing(store, "lead", project)).toMatchObject({ best: "197", tries: 15, moved: true, slow: true })
-      const held = heldForDirections(store, "lead", project, [more])
-      expect(held).toHaveLength(1)
-      expect(held[0]).toStartWith("the pace of the best score back at what the way still to go needs (roguescientist goal says both), or a task of another line of work: the best score has been slow since ")
-      expect(held[0]).toContain(' and is 197, after 15 attempts, and "kick-b" joins the line of work with the most attempts (kick-a')
-      expect(held[0]).not.toMatch(/[\u2013\u2014]/)
-      expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
-      // A direction the one that leads adds itself is no way past it (a live run, 2026-12-12: four of its own, each
-      // taken up the same minute, all four in the most worked line). One a mind from outside named still is.
+      expect(heldForDirections(store, "lead", [ablation, control, more])).toEqual([])
+      // also for a direction the one that leads added itself and takes up at once
       expect(addOwn(store, "lead", "Kick carried on", "the same kick, for the counts whose gap is widest")?.row.by).toEqual(["the one that leads"])
-      const own = heldForDirections(store, "lead", project, [{ ...more, from: "Kick carried on" }])
-      expect(own).toHaveLength(1)
-      expect(own[0]).toContain('"kick-b" joins the line of work with the most attempts (kick-a')
-      expect(own[0]).toEndWith('a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
-      expect(own[0]).not.toMatch(/[\u2013\u2014]/)
-      expect(heldForDirections(store, "lead", project, [{ ...more, from: "Exact window encoding" }])).toEqual([])
-      // of its own and of another line of work: started
-      expect(addOwn(store, "lead", "Published records read", "list which counts have a known optimal construction")).toBeDefined()
-      expect(heldForDirections(store, "lead", project, [{ path: "read", from: "Published records read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
-      // both have their answer again, so that what follows is held by the best alone
-      setAside(store, "lead", "Kick carried on", "held while the best is slow", 10); setAside(store, "lead", "Published records read", "not started here", 11)
-      // one more point does not end it, and a step that brings the stretch back to the pace does
-      appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: new Date().toISOString(), score: 196, path: "kick-a" }) + "\n")
-      expect(standing(store, "lead", project)).toMatchObject({ best: "196", slow: true })
-      appendFileSync(join(project, "roguescientist-score.jsonl"), JSON.stringify({ time: new Date().toISOString(), score: 150, path: "kick-a" }) + "\n")
-      expect(standing(store, "lead", project)).toBeUndefined()
-      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
-      // a standstill said by the measure of before is not one of the pace, and the other way round
-      store.set("stood:said:lead", { best: 150, ms: 3_600_000, at: 1 })
-      expect(standing(store, "lead", project)).toBeUndefined()
+      expect(heldForDirections(store, "lead", [{ ...more, from: "Kick carried on" }])).toEqual([])
+      // What its paths join is still said to the one that leads with the result of its request, as a fact: the line,
+      // what it took and what it brought. Whether that is more of the same is its to judge.
+      path("p4", "kick-b", more.task)
+      const said = alikeSaid(linesOf(linePaths(store, "lead", readScoreFile(project) ?? undefined)), ["kick-b"])
+      expect(said).toBe("By what their tasks say (roguescientist lines): kick-b joins the line of work of kick-a: 5 attempts, 100% of all by paths so far, and it improved the best.")
     } finally { kept.delete("lead"); store.close() }
   })
-  test("how alike two tasks are, with every word of each counted", () => {
+  test("how alike two tasks are for the picture of the lines: a word only one task has is left out", () => {
     const { distances } = require("../src/board/lines") as typeof import("../src/board/lines")
     const tasks = [KICK + " for the counts near a square number", "Prove a lower bound for the side of the box by a counting argument on the perimeter", "Shake a loose packing down while the box shrinks", "Read the published records and list which counts have a known optimal construction"]
-    // for the picture a word only one task has is left out, and two tasks that share one word no third has are one text
+    // two tasks that share one word no third has are one text there: it is a picture of groups, and holds no work back
     expect(distances(tasks)[0]![3]).toBe(0)
-    // for holding work back every word counts: one word in common of a dozen is far apart
-    expect(distances(tasks, true)[0]![3]).toBeGreaterThan(0.9)
-    expect(distances([...tasks, KICK + " for the counts whose gap is widest"], true)[0]![4]).toBeLessThan(0.5)
-  })
-  test("what a request is told of a best that stands, in each of its two forms", () => {
-    expect(standingMissing(undefined, ["a"], "x")).toBe(""); expect(standingMissing({ best: "1", since: "10:00", tries: 3, moved: false }, [], "x")).toBe("")
-    expect(standingMissing({ best: "0.8427095", since: "21:14", tries: 1089, moved: true }, ["astra-independent", "sol-next"], "boosted trees: 141 attempts, 47% of all")).toBe('a real gain of the best score, or a task of another line of work: the best score has hardly moved since 21:14 and is 0.8427095, after 1,089 attempts, and "astra-independent", "sol-next" join the line of work with the most attempts (boosted trees: 141 attempts, 47% of all). While the best stands there, a path that joins that line is not started, also where it takes up a direction you added yourself; a path that takes up a direction a mind from outside named, with from="NAME", is')
   })
   test("only an answer that was given whole names anything, and one direction of two minds is one row", () => {
     const { store } = record()
@@ -562,29 +602,43 @@ describe("the rows of a conversation, from its record", () => {
       expect(directionsSaid(store, "lead")).toBe('What they named is kept as rows (roguescientist directions), each under the name of the direction and not of who named it. 2 directions named by minds from outside: 0 taken by a path, 0 set aside, 2 with no answer yet. With no answer: "Jamming under slow compression"; "Exact window encoding".')
     } finally { store.close() }
   })
-  test("a path that joins the most worked line is held back until every row has an answer, and another kind of path is not", () => {
+  test("a request that names a direction no row has is not started, and that is all the directions hold", () => {
     const { store, path } = record()
     try {
-      const more = { path: "kick-b", task: KICK + " for the counts whose gap is widest", compute: "local:1" }
-      const held = heldForDirections(store, "lead", project, [more])
-      expect(held).toHaveLength(1)
-      expect(held[0]).toContain('"kick-b" joins the line of work with the most attempts (kick-a, alone so far: 3 attempts, 100% of all')
-      expect(held[0]).toContain("Jamming under slow compression; Exact window encoding")
-      // work of another kind is not held back, and neither is a path that takes a direction up
-      expect(heldForDirections(store, "lead", project, [{ path: "read", task: "Read the published records and list which counts have a known optimal construction" }])).toEqual([])
-      expect(heldForDirections(store, "lead", project, [{ path: "shake", task: KICK + " from a loose random packing", from: "jamming under slow compression" }])).toEqual([])
-      // a request answers a row itself, and what it leaves open still holds its other path back
-      expect(heldForDirections(store, "lead", project, [more, { path: "shake", task: "Shake a loose packing down", from: "Jamming under slow compression" }])[0]).toContain("the direction minds from outside named that no path has taken up and none has set aside (Exact window encoding)")
-      // a direction nobody named is said
-      expect(heldForDirections(store, "lead", project, [{ path: "x", task: "anything", from: "quantum annealing" }])[0]).toBe('the name of a direction in from="...": "quantum annealing" names no row. A row has the name of the direction, not of who named it: "Jamming under slow compression"; "Exact window encoding" (roguescientist directions)')
+      // a direction nobody named is said, with the rows there are
+      expect(heldForDirections(store, "lead", [{ from: "quantum annealing" }])).toEqual(['the name of a direction in from="...": "quantum annealing" names no row. A row has the name of the direction, not of who named it: "Jamming under slow compression"; "Exact window encoding" (roguescientist directions)'])
       // the name of who named it is no name of a row: what a lead wrote in a live run
-      expect(heldForDirections(store, "lead", project, [{ path: "x", task: "anything", from: "fresh-mind-claude" }, { path: "y", task: "another", from: "Grok" }])[0]).toStartWith('the name of a direction in from="...": "fresh-mind-claude", "Grok" name no row.')
-      // once one is taken up by a path that started and the other set aside, nothing is held
+      expect(heldForDirections(store, "lead", [{ from: "fresh-mind-claude" }, { from: "Grok" }])[0]).toStartWith('the name of a direction in from="...": "fresh-mind-claude", "Grok" name no row.')
+      // one of several that names none holds the request, and it is the only thing said
+      expect(heldForDirections(store, "lead", [{ from: "jamming under slow compression" }, { from: "nothing like it" }, {}])).toHaveLength(1)
+      // a row is named in any of the words it is known by, and a request that names none at all is held for nothing
+      expect(heldForDirections(store, "lead", [{ from: "jamming under slow compression" }, { from: "window encoding" }, {}])).toEqual([])
+      // one is taken up by a path that started and the other set aside: each row says what became of it
       path("p3", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
       expect(setAside(store, "lead", "window encoding", "no exact solver is installed here", 9)?.aside).toEqual({ why: "no exact solver is installed here", at: 9 })
       expect(setAside(store, "lead", "nothing like it", "x")).toBeUndefined()
       expect(directionsFor(store, "lead").map(r => [r.name, r.taken, r.aside?.why])).toEqual([["Jamming under slow compression", ["shake"], undefined], ["Exact window encoding", [], "no exact solver is installed here"]])
-      expect(heldForDirections(store, "lead", project, [more])).toEqual([])
+    } finally { store.close() }
+  })
+  // The review's probe: a direction a mind named for a goal that had ended ("Wavelet decomposition") was counted as
+  // open for the next goal of the conversation, and held its first path.
+  test("what minds named for a goal that has ended is no open question of the next: the study has its own rows", () => {
+    const { store, path } = record()
+    try {
+      // the record's minds answered at 2000 and its paths began at 1500: a goal that began at 5000 has none of them
+      expect(directionsFor(store, "lead", 5000)).toEqual([])
+      expect(directionsSaid(store, "lead", 5000)).toBe("")
+      // a mind asked for the new goal names one, and a path of the new goal takes it up
+      store.saveSession(session("m9", { parentId: "lead", title: "↳ fresh-mind-claude · What has not been looked at", createdAt: 6000, updatedAt: 7000 }))
+      store.saveItems("m9", [{ seq: 1, item: { kind: "assistant", id: "m9-a", ts: 6500, text: "Direction: Wavelet decomposition (signal processing): split the layout by scale." } as any }])
+      store.logEvent({ sessionId: "m9", type: "turn.completed", source: "agent", summary: "done" })
+      expect(directionsSaid(store, "lead", 5000)).toBe('What they named is kept as rows (roguescientist directions), each under the name of the direction and not of who named it. 1 direction named by minds from outside: 0 taken by a path, 0 set aside, 1 with no answer yet. With no answer: "Wavelet decomposition".')
+      // a path of the goal before that took a direction up is no answer within the new one
+      path("p5", "shake", "Shake a loose packing down while the box shrinks", "Jamming under slow compression")
+      expect(directionsFor(store, "lead", 5000).map(r => [r.name, r.taken])).toEqual([["Wavelet decomposition", []]])
+      // the whole record stays what the command and the pages read, and a path may still take up a direction of before
+      expect(directionsFor(store, "lead").map(r => r.name)).toEqual(["Jamming under slow compression", "Exact window encoding", "Wavelet decomposition"])
+      expect(heldForDirections(store, "lead", [{ from: "Jamming under slow compression" }, { from: "Wavelet decomposition" }])).toEqual([])
     } finally { store.close() }
   })
   test("roguescientist directions lists the rows for the one that leads, and only it sets one aside", async () => {

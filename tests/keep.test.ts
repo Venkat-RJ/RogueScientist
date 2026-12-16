@@ -14,6 +14,7 @@ import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere,
 import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
 import { FEED_LIMITS } from "../src/board/feed"
 import { SCORE_FILE } from "../src/core/name"
+import { BROUGHT_IN, SAID_CANNOT, SAID_FINISHED } from "../src/core/handoff"
 import { secondTask } from "../src/collab/second"
 import { tempDir, until } from "./helpers"
 import { Store } from "../src/store/db"
@@ -123,6 +124,15 @@ describe("keeping an agent working", () => {
     // one that the conversation that leads wrote itself is not said back to it, and is not said later either
     expect(gainSaid(score(16_050, 22.06, 22.0712), seen)).toBeUndefined()
     expect(gainSaid(score(16_050, 22.06, 22.0712), seen)).toBeUndefined()
+    // The best row was taken back, so the last gain is an earlier row again: that is a fall, and no gain to say. In a
+    // live run (2026-12-16) row 13 (0.7731) was taken back and the one that led was told 'A real gain: path "hgb-agg"
+    // wrote a score of 0.7629 (row 7, at 11:44), and the last real gain before it was 0.7482'.
+    const fell: { n?: number } = {}
+    expect(gainSaid(score(7, 0.7629, 0.7482, "hgb-agg"), fell)).toBeUndefined()
+    expect(gainSaid(score(13, 0.7731, 0.7629, "hh-d"), fell)).toContain('A real gain: path "hh-d" wrote a score of 0.7731 (row 13')
+    expect(gainSaid(score(7, 0.7629, 0.7482, "hgb-agg"), fell)).toBeUndefined()
+    // and the next gain after it is said, against the best that stands
+    expect(gainSaid(score(20, 0.79, 0.7629, "hh-c"), fell)).toContain('wrote a score of 0.79 (row 20, at 09:41), and the last real gain before it was 0.7629')
     expect(gainSaid(undefined, seen)).toBeUndefined(); expect(gainSaid({ best: 3, goal: "max", tried: 2 }, seen)).toBeUndefined()
     // A file that is measured another way now has no gain to say, and a score with none before it is none: "A real
     // gain: path ... wrote a score of 0.0000330716618" was said of the one row of a measure a path had named (a live
@@ -655,6 +665,105 @@ describe("keeping an agent working", () => {
     expect(b.notices().at(-1)).toContain("and said so again after the model asked to look at the record gave no answer.")
     expect(b.notices().at(-1)).not.toContain("had looked at the record")
   }, 30_000)
+  // Cases E and F of the review of 2026-12-16. That a model had looked was noted when it was asked. An agent asked by
+  // the person how the work stands, while that model was still at work, said "Finished:" again: the goal ended "after
+  // another model had looked at the record", and the model was stopped with nothing said.
+  describe("a check of a claim counts when its report has begun a turn of the agent", () => {
+    const FIN = "The last attempts moved the score by less than its noise.\nFinished: nothing more can be gained"
+    const report = (why: string, said = "No: boosting was not tried.") => ({ source: "collab" as const, text: `${BROUGHT_IN}${why}. It has finished.\n## Sim Claude (sim): finished\n\n${said}` })
+    const person = (text: string) => ({ source: "user" as const, text })
+    /** A keeper with a model that can be asked: `at.work` is whether that model is at work, `at.out` whether it or its report is still out. */
+    const checked = () => {
+      const a = start(), at = { asked: 0, work: false, out: false, claims: [] as Array<string | undefined> }
+      a.keeper.second = (_id, _level, _still, claim, _tries, finished) => { at.asked++; at.work = at.out = true; at.claims.push(`${finished ? "finished" : "cannot"}: ${claim}`); return "Sim Claude" }
+      a.keeper.answered = () => true; a.keeper.helping = () => at.work; a.keeper.checkOut = () => at.out
+      let n = 0
+      // the end of a turn of the agent, as the keeper is given it: what began it, and what the agent replied
+      const ends = (opening: { source: "user" | "collab"; text: string }, reply: string) => (a.keeper as unknown as { turnEnded(s: unknown, end: unknown): void }).turnEnded(a.core.lab.session(a.id)!, { reason: "completed", items: [{ id: `u${++n}`, kind: "user", ts: Date.now(), ...opening }, { id: `a${n}`, kind: "assistant", ts: Date.now(), text: reply }] })
+      const again = () => a.notices().filter(x => x.startsWith("The agent says again that"))
+      // quiet: the agent is not asked at once, so that every turn here is one the test gives the keeper
+      a.keeper.start(a.id, { turns: 50 }, Date.now(), { objective: "Lower the loss", quiet: true } as never)
+      return { ...a, at, ends, again }
+    }
+    test("the line said again before that report ends nothing and asks nobody twice; said in the turn the report began, it ends the goal", async () => {
+      const { core, id, notices, at, ends, again } = checked()
+      ends(person("go"), FIN)
+      await until(() => at.asked === 1, 2000)
+      expect(kept.get(id)?.checking).toMatchObject({ finished: true, who: "Sim Claude" }); expect(kept.get(id)?.looked).toBeFalsy()
+      // the person asks how the work stands while that model is at work, and the agent says the line again
+      ends(person("how does it stand?"), FIN)
+      await Bun.sleep(80)
+      expect(kept.has(id)).toBe(true); expect(at.asked).toBe(1)
+      expect(notices().at(-1)).toBe("The agent says again that the work is finished. Sim Claude, asked to look at the record, has not answered yet: the goal stays open, and what it says goes to the agent first.")
+      // and once more: it is said once, and nothing ends
+      ends(person("and now?"), FIN)
+      await Bun.sleep(80)
+      expect(kept.has(id)).toBe(true); expect(at.asked).toBe(1); expect(again()).toHaveLength(1)
+      // a report that is not the answer to this check does not make it one: of a plateau, or of the other kind of claim
+      ends(report("the best score has not improved in 3 turns, and ideas of another kind were asked of it"), FIN)
+      ends(report(`${SAID_CANNOT}, and that was put to it to check`), FIN)
+      await Bun.sleep(80)
+      expect(kept.has(id)).toBe(true); expect(at.asked).toBe(1); expect(kept.get(id)?.looked).toBeFalsy()
+      // nothing of a check that is out is written down: after a restart it is not taken as made
+      const saved = core.lab.store.get<Record<string, unknown> | null>(`kept:${id}`, null)!
+      expect(saved.objective).toBe("Lower the loss")
+      for (const key of ["checking", "looked", "doubted"]) expect(key in saved).toBe(false)
+      // its report begins a turn of the agent: now the agent has been given it, and the line said in that turn ends the goal
+      at.work = false
+      ends(report(`${SAID_FINISHED}, and the record was put to it to look at`), FIN)
+      expect(kept.has(id)).toBe(false); expect(at.asked).toBe(1)
+      expect(notices().at(-1)).toStartWith("Rogue Scientist no longer keeps this agent working: the agent says the work is finished (nothing more can be gained), and said so again after another model had looked at the record.")
+    })
+    test("where the agent goes on after the report, the look stands, and the line said later ends the goal", async () => {
+      const { id, notices, at, ends } = checked()
+      ends(person("go"), FIN)
+      await until(() => at.asked === 1, 2000)
+      at.work = at.out = false
+      ends(report(`${SAID_FINISHED}, and the record was put to it to look at`), "Boosting is worth a try: I go on.")
+      expect(kept.get(id)).toMatchObject({ looked: true }); expect(kept.get(id)?.checking).toBeUndefined()
+      ends({ source: "collab", text: `${KEEP_OPENING} go on` }, FIN)
+      expect(kept.has(id)).toBe(false); expect(at.asked).toBe(1)
+      expect(notices().at(-1)).toContain("and said so again after another model had looked at the record")
+    })
+    test("a model that was stopped with nothing sent back made no check: the claim is put to a model anew", async () => {
+      const { id, at, ends, again } = checked()
+      ends(person("go"), FIN)
+      await until(() => at.asked === 1, 2000)
+      // the person stopped it: it is at work no longer, and no report of it is on its way
+      at.work = at.out = false
+      ends(person("how does it stand?"), FIN)
+      await until(() => at.asked === 2, 2000)
+      expect(kept.has(id)).toBe(true); expect(again()).toHaveLength(0)
+      expect(kept.get(id)?.checking).toMatchObject({ finished: true })
+    })
+    test("the other kind of claim is not answered by this check, and a real gain or a new goal forgets it", async () => {
+      const { keeper, id, cwd, notices, at, ends } = checked()
+      ends(person("go"), FIN)
+      await until(() => at.asked === 1, 2000)
+      // "cannot be reached" while the look at "finished" is out: it waits for that model to end, and is its own claim
+      ends(person("can it be reached at all?"), "No bound allows it.\nCannot be reached: a bound follows from the problem")
+      await until(() => notices().some(x => x.startsWith("The agent says the goal cannot be reached. Its sub agents are still at work")), 2000)
+      expect(kept.has(id)).toBe(true); expect(at.asked).toBe(1)
+      // the report of the look begins a turn, in which the agent says "cannot be reached" again: that was never checked
+      at.work = at.out = false
+      ends(report(`${SAID_FINISHED}, and the record was put to it to look at`), "No bound allows it.\nCannot be reached: a bound follows from the problem")
+      await until(() => at.asked === 2, 2000)
+      expect(kept.has(id)).toBe(true); expect(at.claims).toEqual(["finished: nothing more can be gained", "cannot: a bound follows from the problem"])
+      expect(kept.get(id)).toMatchObject({ looked: true, checking: { finished: false } })
+      // a real gain: what was claimed before it is of a record that has changed
+      writeFileSync(join(cwd, SCORE_FILE), [10, 4].map(score => JSON.stringify({ score, goal: "min" })).join("\n") + "\n")
+      keeper.start(id, { turns: 50 }, Date.now(), { objective: "Lower the loss further", quiet: true } as never)
+      // a new goal knows nothing of a check asked for the one before, and that check's report is no look at it
+      expect(kept.get(id)?.checking).toBeUndefined(); expect(kept.get(id)?.looked).toBeFalsy()
+      ends(report(`${SAID_CANNOT}, and that was put to it to check`), "I go on.")
+      expect(kept.get(id)?.doubted).toBeFalsy()
+      kept.get(id)!.checking = { finished: true, who: "Sim Claude" }
+      appendFileSync(join(cwd, SCORE_FILE), JSON.stringify({ score: 1 }) + "\n")
+      ends(person("go on"), "A new best.")
+      expect(kept.get(id)?.checking).toBeUndefined()
+      keeper.stop(id, "the test is over")
+    })
+  })
   // The person, 2026-12-15, after "Finished:" 3 and 10 minutes into an hour on Kaggle Titanic: the question put to the
   // model that looks named gains shrunk inside the noise as a reason the work was finished, and it agreed in seconds
   test("the model that looks at a claim of finished is told the noise is no reason, and how much of the time is left", () => {
