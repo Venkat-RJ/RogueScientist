@@ -84,6 +84,10 @@ export function actsOf(command: string, output?: string): { acts: Act[]; other: 
     const name = verb[1]!.replace(/\s+/g, " "), rest = command.slice(from + verb[0].length, from + verb[0].length + 900)
     const here = rest.split(/\n|;|&&|\|\|/)[0]!
     const did = (d: Omit<Did, "times"> & { times?: number }) => acts.push({ times: 1, ...d })
+    // A command asked how it is used did nothing to the run: `research verify --help` was said to have checked a
+    // result (a live run, 2026-12-16). What stands in quotes, after a pipe, or after the "--" that begins a job's
+    // own command is not the command's own argument.
+    if (/(?:^|\s)(?:--help|-h)(?=\s|$)/.test(here.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "Q").split("|")[0]!.split(/\s--(?:\s|$)/)[0]!)) { acts.push({ look: `help for ${name}` }); continue }
     if (name === "compute submit" || name === "compute batch") {
       const min = /--minutes\s+(\d+)/.exec(rest)?.[1], named = /\bjob-[0-9a-f]{6,}\b/.test(output ?? ""), hidden = output === undefined || />\s*[^&\s]/.test(command.replace(/2>&1/g, ""))
       did({ kind: name === "compute batch" ? "batch" : "job", times: name === "compute batch" ? 1 : loopTimes(command.slice(0, m.index!)), place: placeOf(/--runtime\s+"?([\w-]+)/.exec(rest)?.[1]), minutes: min ? Number(min) : undefined, about: quoted(rest, "--name").replace(/^lead:\s*/, "") || undefined, unseen: !named && !hidden ? true : undefined })

@@ -1411,10 +1411,6 @@ export class Lab {
   }
 
   /**
-   * Release the live connection (and, when not visible on screen, the in-memory transcript) of a settled session such
-   * as a finished sub-agent, view from outside, or survey. The transcript stays in SQLite and reloads on demand if opened.
-   */
-  /**
    * Release the live provider connection (ModelSession, ClaudeRoute cache snapshots, CodexThread, or ACP child
    * process) of a settled session. Also trims in-memory transcripts of older idle non-visible sub-agents once more
    * than 32 accumulate, reloading them from SQLite on demand if opened later.

@@ -1071,11 +1071,25 @@ by GPT via Codex.
     signed in or is at its limit, no agent can search, and no survey is
     started. Which other services have a search of their own has not been
     checked.
-  - The survey runs only when the lead asks (since 2026-12-15). No real run
-    has shown a lead asking for one yet. On 2026-12-12 a lead with the
-    search tools started five paths before its first search, which is why
-    the survey had been made a step of the order: whether a lead asks when
-    it would help is the thing to look for.
+  - The survey runs only when the lead asks (since 2026-12-15). On
+    2026-12-12 a lead with the search tools started five paths before its
+    first search, which is why the survey had been made a step of the
+    order. Seen on 2026-12-16, in a Titanic run led by Opus: the lead asked
+    for a survey three minutes in, in the same command in which it read
+    its paths and ideas, right after it had started four paths and before
+    any of them had scored.
+  - **Why the lead asked for a survey is not kept.** To come back to, at
+    the person's word (2026-12-16: they asked why it was called, and then
+    to have it noted and not built yet). `roguescientist survey` takes what
+    to look for and no reason, the record keeps none, and the note in the
+    conversation and the survey's card say that the agent asked and not
+    why. A model that does not give the text of its reasoning leaves only
+    what it wrote afterwards, which in that run said what the survey looks
+    for and not why then. One way to close it, not decided: a second part
+    of the command for the reason in the lead's own words, refused where
+    it is left out, kept in the record and shown on the card and on the
+    Prior work page. The same is missing for research paths (why this
+    model, why this many) and for a question to another model.
   - Nothing reads a source again later to see what is new.
   - The lead cannot end a survey early, and a person can only stop it from
     its own conversation.

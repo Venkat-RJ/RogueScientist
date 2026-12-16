@@ -128,6 +128,20 @@ describe("headless commands", () => {
     expect(stored(fx).sessions).toEqual([expect.objectContaining({ provider: "codex", cwd: dir, title: "where am I" })])
   }, T)
 
+  // In a live run (2026-12-16) an agent asked how `research verify` is used and was told "Invalid compute ID.":
+  // "--help" was taken for the id of a job.
+  test("help asked of one of the research actions is help, wherever it stands, and the words of a note are not read for it", async () => {
+    const fx = fixture()
+    for (const args of [["research", "verify", "--help"], ["research", "verify", "-h"], ["research", "evidence", "job-0123456789abcdef", "--help"], ["research", "experiments", "-h"], ["research", "prepare", "--help"], ["research", "--help"]]) {
+      const r = await roguescientist(fx, args)
+      expect([args, r.code, r.stderr]).toEqual([args, 0, ""])
+      expect(r.stdout).toContain("verify JOB_ID VERIFICATION_JOB_ID"); expect(r.stdout).not.toContain("Invalid compute ID")
+    }
+    // a note that is the word itself is a note: the action is carried out, and says what it lacks
+    const noted = await roguescientist(fx, ["research", "prepare", "kaggle", "titanic", "job-0123456789abcdef", "submission.csv", "--note", "--help"])
+    expect(noted.code).not.toBe(0); expect(noted.stdout).not.toContain("verify JOB_ID VERIFICATION_JOB_ID")
+  })
+
   test("an unknown option, an option of another command or a stray word ends the command with status 2 before anything starts", async () => {
     const fx = fixture()
     const cases: string[][] = [

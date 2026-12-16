@@ -1087,6 +1087,48 @@ eight fail. The full suite then found a ninth place that expected the
 hour after "You", in `tests/e2e.test.ts`: its expectation was changed and
 was not run against the code before.
 
+A further Titanic run the same afternoon, on the code with that change,
+showed two faults in its first minute. The agent that leads asked how
+`roguescientist research verify` is used, with `--help`, and was told
+"Invalid compute ID.": the word was taken for the id of a job. Its row in
+the conversation then said "Checked a result with a separate job", though
+nothing was checked. Help asked of one of the research actions is now
+help, and a command asked for its help reads in the conversation as
+"Read help for research verify" and counts as nothing done.
+`tests/cli.test.ts` and `tests/acts.test.ts` hold one test each, both
+failing on the code before. Seen in the next run (tt12, below): the lead
+at its first minute and a Sonnet path six minutes later asked
+`research verify --help` and were given the help.
+
+Run tt12, the same evening, was a fresh Titanic run on the code of a
+review's fixes (e92425b: memory and teardown, providers and parsers,
+sandbox boundaries, compute workers), with the same lead (Opus, high
+reasoning), the same sentence and no judge as the two before. In its
+first 25 minutes, nothing those fixes touch went wrong. Claude
+conversations now show how full their context is. The pages the survey
+opened passed the new check of where an address leads. Local jobs ran
+under the wider removal of keys from agents' commands; on this computer
+the keys of Kaggle and Hugging Face are in files, not in variables, so
+no job lost them. A Kaggle job of a path ran on the rewritten worker and
+brought back its scores and predictions into its own folder in two
+minutes. At the plateau nine models from outside were asked: eight
+answered through the changed tool loop (OpenRouter, NVIDIA, Google, Z.ai,
+Groq, two on Hugging Face, Gemini through Antigravity), and Grok's account
+was at its limit, which was said as a limit. Six jobs failed in the first
+minutes because a path named its own script `grp.py`, which hid Python's
+module of that name; the path renamed it.
+
+Two parts of the fixes were taken out before their commit, as against
+the rule that no count ends an agent's work: a turn ended after six
+waits that a service named, or three minutes of them, and a Colab machine
+could be asked for 720 minutes at most. A wait a service names is kept as
+often as it names one again; a reset time already past still counts as
+no time named, so it cannot ask again at once without end.
+`tests/review-fixes.test.ts` holds twelve named waits all kept, and fails
+with the cap put back. Not seen in a run yet: a research path freed at
+the end of its hour (`Lab.closeIdle`), and a turn of a free model that
+waits out a service's limit.
+
 The review's script, run again: its three controls and the three checks
 of the judge pass. Its last check asks for a draft after a second
 verification of two staged files; that verification is now refused, so

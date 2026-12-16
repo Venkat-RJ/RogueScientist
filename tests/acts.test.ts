@@ -110,6 +110,21 @@ describe("what a command did to the run, in words", () => {
     for (const command of ["$R compute submit -- x", "$R compute batch -- x", "$R compute allot a local:1", "$R compute ask", "$R compute stop j", "$R path end a", "$R directions add 'abc'", "$R directions aside 'abc'", "$R directions done 'abc'", '$R ideas "abc"', "$R research prepare kaggle", "$R research verify", "$R think zai", "$R goal"])
       expect(Bun.stringWidth(commandSaid(command, undefined, name)!.mark)).toBe(1)
   })
+  // In a live run (2026-12-16) the agent asked how `research verify` is used, and its row said "Checked a result
+  // with a separate job". Nothing was checked: a command asked for its help did nothing to the run.
+  test("a command asked how it is used did nothing, and its row says that it read the help", () => {
+    const tool = (o: Partial<Tool>): Tool => ({ kind: "tool", id: "t1", ts: 1, tool: "run_command", toolKind: "exec", title: "", status: "ok", ...o })
+    for (const [command, name] of [["$R research verify --help 2>&1 | head -40", "research verify"], ["$R compute submit -h", "compute submit"], ["roguescientist compute stop --help", "compute stop"], ["$R path end --help", "path end"], ["$R directions add --help", "directions add"], ["$R think --help", "think"], ["$R ideas -h", "ideas"]] as const) {
+      expect([command, said(command)?.title, said(command)?.did]).toEqual([command, `Read help for ${name}`, false])
+      expect(toolsChanged([tool({ title: command })])).toBe("")
+    }
+    // beside a look it is one more thing read
+    expect(toolLooks(tool({ title: "$R research experiments 2>&1 | head -30; $R research verify --help 2>&1 | head -40" }))).toEqual(["help for research verify"])
+    // the words of a job's own command, of a quoted note, and of what the output is piped to are not the command's own
+    expect(said(`$R compute submit --runtime local --minutes 5 --name 'fit' -- python3 fit.py --help`, "job-0123456789abcdef queued")?.title).toBe("Started a job on this Mac · 5 min")
+    expect(said(`$R directions add 'What -h means' 'the flag --help of the trainer'`)).toMatchObject({ title: "Named a direction", did: true })
+    expect(said(`$R research verify $J $V 2>&1 | grep -h score`)?.title).toBe("Checked a result with a separate job")
+  })
   test("looks are named once each with how often", () => {
     expect(looksSaid(["jobs", "shares", "jobs", "the goal", "jobs"])).toBe("jobs ×3 · shares · the goal")
     expect(looksSaid([])).toBe("")
