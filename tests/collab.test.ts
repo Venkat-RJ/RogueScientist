@@ -6,6 +6,7 @@ import type { Lab } from "../src/core/lab"
 import type { AgentSession, OpenOptions, Provider } from "../src/core/types"
 import { Emitter } from "../src/providers/emitter"
 import { simProvider } from "../src/providers/sim"
+import type { Store } from "../src/store/db"
 import { tildify } from "../src/store/paths"
 import { makeLab, tempDir, until } from "./helpers"
 
@@ -386,21 +387,26 @@ describe("collaboration", () => {
   })
   test("a run stopped by its time limit reaches the inbox; one the person stopped does not", async () => {
     const def: WorkflowDef = { name: "one", workflow: { steps: [{ id: "a", agent: "implementer", task: "slow work" }] }, agents: roles() }
-    const { lab } = await makeLab({ limits: { max_run_minutes: 0.001 } as any }) // 60 ms
+    const { lab, store } = await makeLab({ limits: { max_run_minutes: 0.001 } as any }) // 60 ms
     const collab = new Collab(lab)
     const run = collab.start(def, "x", tempDir())
     await finished(collab, run.id)
     expect(run.status).toBe("cancelled")
+    // the activity log says who stopped the turn: here Rogue Scientist did, at the limit, and not the person
+    // (a path ended at its hour was logged as stopped by the person, in a run on soil photos, 2026-12-16)
+    const stoppedBy = (s: Store, id: string) => s.events({ sessionId: id, type: "cancel.requested" }).map(e => [e.source, e.summary])
+    expect(stoppedBy(store, run.sessions.implementer!)).toEqual([["roguescientist", "Rogue Scientist stopped the turn"]])
     const told = lab.openAttention().filter(a => a.title.startsWith("Workflow"))
     expect(told).toHaveLength(1) // nobody chose this stop, so it is reported like a failure, once
     expect(told[0]).toMatchObject({ kind: "failed", title: "Workflow one stopped at its time limit", detail: "Stopped at the 0.001 minute run limit.", sessionId: run.sessions.implementer! })
     // stopped by the person long before the limit: they know, and nothing is added
-    const other = (await makeLab({ limits: { max_run_minutes: 5 } as any })).lab, theirs = new Collab(other)
+    const made = await makeLab({ limits: { max_run_minutes: 5 } as any }), other = made.lab, theirs = new Collab(other)
     const stopped = theirs.start(def, "x", tempDir())
     await until(() => other.session(stopped.sessions.implementer ?? "")?.record.status === "working")
     await theirs.cancel(stopped.id)
     await until(() => other.session(stopped.sessions.implementer!)!.record.status === "idle")
     expect(stopped.status).toBe("cancelled"); expect(other.openAttention()).toEqual([])
+    expect(stoppedBy(made.store, stopped.sessions.implementer!)).toEqual([["user", "Cancel requested"]])
   })
   test("a run time limit longer than one timer can hold does not stop the run at once", async () => {
     const { lab } = await makeLab({ limits: { max_run_minutes: 99_999 } as any }) // more milliseconds than a timer takes

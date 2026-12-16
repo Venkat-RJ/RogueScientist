@@ -594,6 +594,18 @@ describe("what is said of the score waits until the one that leads can take it, 
       expect(toLead()).toHaveLength(1)
     } finally { await done() }
   }, 20_000)
+  test("a real gain written after minds from outside were asked is said with their answers; one from before is not", async () => {
+    // answers were said under "has hardly moved ... is 0.8100558659 now" three minutes after a real gain to 0.8212 (a live run, 2026-12-16)
+    const { core, cwd, id, done, file } = await lab()
+    try {
+      const now = Date.now(), m = 60_000
+      writeFileSync(file, [[0.7877, now - 20 * m, undefined], [0.8101, now - 19 * m, undefined], [0.8212, now - 5 * m, "explore-sonnet-a"]].map(([score, time, path]) => JSON.stringify({ score, goal: "max", noise: 0.025, time, ...(path ? { path } : {}) })).join("\n") + "\n")
+      kept.set(id, { since: now - 21 * m, until: 8_640_000_000_000_000, asked: 0, still: 0 } as never)
+      const at = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+      expect(core.helpers.since!(id, now - 10 * m)).toBe(`Since then a real gain ended that standstill: path "explore-sonnet-a" wrote 0.8212 at ${at(now - 5 * m)} (row 3).`)
+      expect(core.helpers.since!(id, now - 4 * m)).toBeUndefined()
+    } finally { await done() }
+  }, 20_000)
   test("a new goal whose best is by chance the number of the last one's has its own plateau: not standing at its start, and said when it is due", async () => {
     const { core, cwd, id, toLead, done, file } = await lab()
     try {

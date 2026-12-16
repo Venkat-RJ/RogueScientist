@@ -5,7 +5,7 @@ import { Collab } from "./collab/runner"
 import { Helpers } from "./collab/helpers"
 import { ORCHESTRATE } from "./collab/prompts"
 import { PATH_MINUTES } from "./core/handoff"
-import { clock, clockAt, span } from "./core/format"
+import { clock, clockAt, precise, span } from "./core/format"
 import { ALIVE_MS, Away, closedFor, keepAwake, look, sleptSaid, watchSleep, type Slept } from "./core/awake"
 import { experimentSkill } from "./research/score-goal"
 import { gapSaid, scoreStep } from "./research/release-state"
@@ -684,6 +684,14 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       }
       h.hears = id => hearsOf(id)
       const paceOf = (k: Kept) => paceWith(k, againMs(PATH_MINUTES), (from, to) => { look(); return away.between(from, to) })
+      // a real gain written after minds from outside were asked: said with their answers, which come under the sentence
+      // of a plateau that gain ended (Helpers.askFresh)
+      h.since = (id, at) => {
+        const k = kept.get(id), s = lab.session(id)
+        const g = k && s ? bestScore(s.record.cwd, paceOf(k))?.gained : undefined
+        if (!g || g.at === undefined || g.at <= at) return undefined
+        return `Since then a real gain ended that standstill: ${g.path ? `path "${g.path}" wrote` : "a row with no path named holds"} ${precise(g.score)} at ${clockAt(g.at)} (row ${precise(g.n)}).`
+      }
       const idleLook = setInterval(() => {
         const stoodLook = ++looks % 10 === 0
         for (const id of kept.keys()) {

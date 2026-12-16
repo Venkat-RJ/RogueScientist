@@ -6,14 +6,15 @@
  * Anthropic and OpenAI, 2026-12-15; both pin the version an agent runs).
  *
  * The copy holds `bin/`, `src/` (with its scripts and skill files), `package.json` and `tsconfig.json`, in
- * `ROGUESCIENTIST_HOME/code/<hash>/`, with `node_modules` a link to the checkout's. The hash is of those files,
- * of the lock file of the packages and of the version of Bun: the packages are the checkout's own, so a copy is
- * one code with one set of packages on one Bun, and packages installed anew or another Bun make another copy. A
+ * `ROGUESCIENTIST_HOME/code/<hash>/`, with a copy of the checkout's `node_modules` (NODE_MODULES). The hash is of
+ * those files, of the lock file of the packages and of the version of Bun: the packages are the checkout's, so a
+ * copy is one code with one set of packages on one Bun, and packages installed anew or another Bun make another copy. A
  * start whose code is the same takes the copy there is. A copy is removed when no start has taken it and no open
- * window has run on it for a week (`touchPin`): a job's worker started from it has ended long before.
+ * window has run on it for a week (`touchPin`): a job's worker started from it has ended long before. The copy a
+ * start takes is named in `code/.current`, and a command run through another copy runs that one (CURRENT).
  */
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, cpSync } from "node:fs"
+import { constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync, cpSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
 
@@ -25,6 +26,20 @@ const LOCKS = ["bun.lock", "bun.lockb"]
 /** How long a copy no start has taken is kept. */
 const KEPT_MS = 7 * 24 * 3_600_000
 const DONE = ".complete"
+/**
+ * Which copy the window of this home runs now, by its name. The launcher of any other copy hands a command to it
+ * (bin/roguescientist): after a restart on new code, a lead ran the launcher of the copy before by the path it had in
+ * its own history, and so the code of before (a live run, 2026-12-16).
+ */
+export const CURRENT = ".current"
+/**
+ * Why a copy holds its packages and does not link to the checkout's: with a link every command of an agent read the
+ * checkout's folder, which may be under ~/Documents, a folder macOS guards. In a run on soil photos (2026-12-16),
+ * with the checkout there and the screen locked, every command of every agent waited from 04:25 until the person
+ * unlocked the screen at 09:02, while the agents' other commands ran: nothing of the copy is read from there now.
+ * A copy takes under a second to make, at a start whose code changed.
+ */
+const NODE_MODULES = "node_modules"
 
 /** Every file of the parts, in a fixed order, as paths from the checkout. */
 function filesOf(root: string): string[] {
@@ -64,7 +79,9 @@ export function pinCode(home = process.env.ROGUESCIENTIST_HOME || join(homedir()
     const making = join(all, `.making-${hash}-${process.pid}`)
     rmSync(making, { recursive: true, force: true })
     for (const part of PARTS) if (existsSync(join(root, part))) cpSync(join(root, part), join(making, part), { recursive: true })
-    if (existsSync(join(root, "node_modules"))) symlinkSync(join(root, "node_modules"), join(making, "node_modules"))
+    // NODE_MODULES: the packages are copied too, each file a clone where the disk can make one (APFS shares its
+    // blocks with the checkout's until one of them changes), and a package's own links as they are
+    if (existsSync(join(root, NODE_MODULES))) cpSync(join(root, NODE_MODULES), join(making, NODE_MODULES), { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
     writeFileSync(join(making, DONE), `${root}\n`)
     // That another start put it there first is known only where the whole copy is there. A move that failed for
     // another reason was taken for that, and agents were given a folder with no program in it (an outside review,
@@ -80,8 +97,9 @@ export function pinCode(home = process.env.ROGUESCIENTIST_HOME || join(homedir()
     if (!whole()) throw new Error(`the copy at ${dir} is not whole${moved instanceof Error ? ` (${moved.message})` : ""}`)
   }
   touchPin(join(dir, "bin"), now)
+  writeFileSync(join(all, CURRENT), `${hash}\n`)
   for (const name of readdirSync(all)) {
-    if (name === hash) continue
+    if (name === hash || name === CURRENT) continue
     const at = join(all, name)
     try {
       const made = name.startsWith(".making-") ? statSync(at).mtimeMs : statSync(join(at, DONE)).mtimeMs

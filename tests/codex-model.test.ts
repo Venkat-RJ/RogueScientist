@@ -201,6 +201,13 @@ test("what Claude's command could not read as JSON and hands over as text is tak
   const cut = `{"answer": "${"The tour is shorter. ".repeat(12)}and the next`
   try { handedOver({ __unparsedToolInput: { raw: cut } }) } catch (err) { refused = err }
   expect((refused as Error).message.endsWith(`It ended: ${JSON.stringify(cut.slice(-160))}`)).toBe(true)
+  // what the command kept of one it could not read is its first 2,048 characters: the cut is not said to be the fault
+  // (each "Unterminated string, 2,048 characters" of three live runs was a file being written, 2026-12-16)
+  const kept = `{"calls": [{"tool":"write_file","arguments":{"path":"a.py","content":"${"x = 1\\n".repeat(400)}`.slice(0, 2048)
+  try { handedOver({ __unparsedToolInput: { raw: kept } }) } catch (err) { refused = err }
+  expect((refused as Error).message).toStartWith("Claude handed over a reply that the Claude command could not read, and kept only its first 2,048 characters: why it could not be read is not in them. It began: ")
+  expect((refused as Error).message).not.toContain("Unterminated")
+  expect((refused as InstanceType<typeof InvalidReplyFormat>).why).toStartWith("What you handed over through the structured output could not be read, and only its first 2,048 characters came through, so why is not known.")
 })
 test("a model runs at the effort asked for, or the nearest one below it that it offers", () => {
   const all = ["low", "medium", "high", "xhigh", "max", "ultra"]

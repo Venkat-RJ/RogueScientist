@@ -1387,12 +1387,17 @@ export class Lab {
     return true
   }
 
-  async cancel(sessionId: string) {
+  /**
+   * Stop the turn that runs. `by` is who stops it, as the activity log says it: the person (a key, a command), or
+   * Rogue Scientist itself (a path's hour, an answer that did not come in time, a run's limit, a goal that ended).
+   * Every stop was said to be the person's, and a path ended at its hour read as stopped by them (a run, 2026-12-16).
+   */
+  async cancel(sessionId: string, by: "user" | "roguescientist" = "user") {
     const s = this.session(sessionId)
     if (!s || !busy(s.record)) return
     // ending it here would only write "cancelled" over a turn that goes on in the other process
     if (s.elsewhere) { this.addNotice(sessionId, "warn", `Not stopped. ${ELSEWHERE} It can only be stopped there.`); return }
-    this.log(s, "cancel.requested", "user", "Cancel requested")
+    this.log(s, "cancel.requested", by, by === "user" ? "Cancel requested" : "Rogue Scientist stopped the turn")
     // at once, not when the turn ends: a turn that completes before the stop reaches it must not send what was queued
     this.dropBacklog(s, s.limitHit?.unsent ?? "the turn was stopped")
     if (s.queued || !s.conn) { this.endTurn(s, { type: "turn-end", reason: "cancelled" }); return }

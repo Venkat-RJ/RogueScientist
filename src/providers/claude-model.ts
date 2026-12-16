@@ -110,12 +110,20 @@ export function handedOver(input: unknown): { calls?: unknown; answer?: unknown 
   let read: unknown
   try { read = JSON.parse(raw) } catch (err) {
     const how = err instanceof Error ? err.message.replace(/^JSON Parse error: /, "") : "it could not be read"
+    // The command keeps no more than the first 2,048 characters of what it could not read: every reply said to be
+    // "not JSON (Unterminated string), 2,048 characters" in three live runs (2026-12-15 and 16) was a file being
+    // written, cut there. Read so, the cut was taken for the fault, and Claude was told its quotes were wrong.
+    if (raw.length === COMMAND_KEPT) throw new InvalidReplyFormat(
+      `Claude handed over a reply that the Claude command could not read, and kept only its first ${COMMAND_KEPT.toLocaleString("en-US")} characters: why it could not be read is not in them.${began(raw)}`,
+      `What you handed over through the structured output could not be read, and only its first ${COMMAND_KEPT.toLocaleString("en-US")} characters came through, so why is not known. Inside a text of JSON a double quote is written \\" and the end of a line \\n.`)
     throw new InvalidReplyFormat(
       `Claude handed over a reply that is not JSON (${how}), ${raw.length.toLocaleString("en-US")} characters.${began(raw)}${raw.trim().length > 160 ? ` It ended: ${JSON.stringify(raw.trim().slice(-160))}` : ""}`,
       `What you handed over through the structured output was not JSON, so nothing in it could be read: ${how}. Inside a text of JSON a double quote is written \\" and the end of a line \\n.`)
   }
   return read !== null && typeof read === "object" && !Array.isArray(read) ? read as { calls?: unknown; answer?: unknown } : null
 }
+/** How much of a reply it could not read the Claude command hands over as text (`__unparsedToolInput.raw`). */
+const COMMAND_KEPT = 2048
 /** How long the command's closing line, with the count of what came back, is waited for after the reply itself. */
 const CLOSING_MS = 2000
 /** The one tool of its own the command has when a schema is set: the reply itself is handed over through it. */

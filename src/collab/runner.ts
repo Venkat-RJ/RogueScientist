@@ -294,7 +294,7 @@ export class Collab {
       const arm = () => this.timers.set(run.id, setTimeout(() => {
         if (run.status !== "running") return
         if (Date.now() < due) { arm(); return }
-        this.timedOut.add(run.id); run.note = `Stopped at the ${minutes} minute run limit.`; void this.cancel(run.id)
+        this.timedOut.add(run.id); run.note = `Stopped at the ${minutes} minute run limit.`; void this.cancel(run.id, "roguescientist")
       }, Math.min(due - Date.now(), 2 ** 31 - 1)))
       arm()
     }
@@ -620,12 +620,13 @@ export class Collab {
     }
   }
 
-  async cancel(runId: string) {
+  /** Stop a run and every turn of it. `by`: the person (the default) or Rogue Scientist, at the run's limit, as the activity log says. */
+  async cancel(runId: string, by: "user" | "roguescientist" = "user") {
     const run = this.get(runId)
     // a run another process is carrying out is stopped there: ending it here would only change what this window shows
     if (!run || run.status !== "running" || this.elsewhere.has(runId)) return
     this.cancelled.add(runId)
-    await Promise.all(Object.values(run.sessions).map(id => this.lab.cancel(id)))
+    await Promise.all(Object.values(run.sessions).map(id => this.lab.cancel(id, by)))
     for (const s of run.steps) if (s.status === "running") s.status = "cancelled"
     this.finish(run, "cancelled", run.note)
   }

@@ -187,7 +187,7 @@ describe("what follows from a slow stretch", () => {
     const small = { ...score, gained: { n: 19, score: 197, from: 205, at: t0 + 180 * m, path: "c" } }
     expect(gainSaid(small, { n: 12 })).toBeUndefined()
     // the same gain where no slow stretch stands is said, as before
-    expect(gainSaid({ ...small, pace: { ...score.pace!, stands: false } }, { n: 12 })).toStartWith('A real gain: path "c" wrote a score of 197, and the last real gain before it was 205 (row 19, at 13:00).')
+    expect(gainSaid({ ...small, pace: { ...score.pace!, stands: false } }, { n: 12 })).toStartWith('A real gain: path "c" wrote a score of 197 (row 19, at 13:00), and the last real gain before it was 205.')
     expect(gainSaid({ ...small, pace: undefined }, { n: 12 })).toBeDefined()
     // and a step as big as the ones that made half of the gain is said inside one too
     expect(gainSaid({ ...score, gained: { n: 19, score: 197, from: 800, at: t0 + 180 * m, path: "c" } }, { n: 12 })).toStartWith('A real gain: path "c" wrote a score of 197')

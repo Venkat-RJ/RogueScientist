@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { Store } from "../src/store/db"
 import { idleSaid, leftNow, modelsLeft, standFacts, waitsNow, exploringSaid } from "../src/collab/left"
 import { pathTimeKey } from "../src/collab/reports"
-import { pathEndedKey, asksOf, parseShare, refusal, setShare, shareOf, sharesNow, sharesNowLines, shareText, shareWritten, standing, unusedLine, type Share } from "../src/compute/share"
+import { pathEndedKey, pathOverKey, asksOf, parseShare, refusal, setShare, shareOf, sharesNow, sharesNowLines, shareText, shareWritten, standing, unusedLine, type PathOver, type Share } from "../src/compute/share"
 
 let dir: string, project: string, home: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "roguescientist-share-")); project = join(dir, "project"); home = join(dir, "home"); mkdirSync(project); mkdirSync(home) })
@@ -91,6 +91,31 @@ test("the lead allots, a path's job runs only inside its share, a path's own sub
   expect((await command("lead", "allot", "strips", "moon")).err).toContain('"moon" names no machine')
   const after = new Store(join(home, "roguescientist.db"))
   try { expect(asksOf(after, "lead")).toMatchObject([{ path: "strips", from: "path", answeredAt: expect.any(Number) }]) } finally { after.close() }
+}, 60_000)
+
+test("no job is started for a path after its end, by a command it left running; set going again, it starts jobs as before", async () => {
+  // In a run on soil photos (2026-12-16) commands a path had left running went on four hours after its hour, and
+  // started twelve jobs on this computer for a path that had ended.
+  const ended = new Date(2026, 11, 16, 5, 14).getTime()
+  const store = new Store(join(home, "roguescientist.db"))
+  try {
+    store.saveSession(session("lead", { space: "laboratory", status: "idle" }))
+    store.saveSession(session("path", { parentId: "lead", title: "↳ strips · try strips", status: "idle" }))
+    setShare(store, "path", { lead: "lead", path: "strips", machines: [{ id: "local", cores: 4 }], at: ended - 3_600_000 })
+    store.set(pathOverKey("path"), { at: ended, why: "Rogue Scientist ended it after the 60 minutes its task gave it" } satisfies PathOver)
+  } finally { store.close() }
+  const late = await command("path", "submit", "--json", "--", process.execPath, "-e", "console.log(1)")
+  expect(late.exit).not.toBe(0)
+  // the hour as the command reads it: the test and the command it starts may read the clock in other zones
+  expect(late.err).toMatch(/^This path \("strips"\) ended at \d\d:\d\d: Rogue Scientist ended it after the 60 minutes its task gave it\. Rogue Scientist starts no job for a path after its end\. Nothing was started\.$/m)
+  const many = await command("path", "batch", "--name", "late", "--vary", "K=a,b", "--", process.execPath, "-e", "console.log(1)")
+  expect(many.exit).not.toBe(0); expect(many.err).toMatch(/This path \("strips"\) ended at \d\d:\d\d: /)
+  expect(JSON.parse((await command("lead", "jobs", "--json")).out)).toEqual([])
+  // the person wrote to it in its own conversation, and it is at work again: its jobs start inside its share as before
+  const again = new Store(join(home, "roguescientist.db"))
+  try { again.saveSession(session("path", { parentId: "lead", title: "↳ strips · try strips", status: "working" })) } finally { again.close() }
+  const going = await command("path", "submit", "--json", "--", process.execPath, "-e", "console.log(1)")
+  expect(going.exit).toBe(0); expect(JSON.parse(going.out).provider).toBe("local")
 }, 60_000)
 
 test("a path says the idea it takes up and is shown what the others are on, so that no two run the same experiment", async () => {

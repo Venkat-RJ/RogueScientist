@@ -747,6 +747,78 @@ Not measured: whether the findings make the lead choose better than it
 would without them. That needs matched runs of the same tasks with and
 without them.
 
+### Titanic to Kaggle, and soil grain size from photos, the night of December 16
+
+Three real runs with an Opus lead at high reasoning, Codex turned off, in
+Laboratory mode with default timings. The screen was locked after 03:00, so
+from then on the runs went without a window: the relay ran in a
+pseudo-terminal of its own (`headless.py`), with `TERM_PROGRAM=ghostty`.
+
+- **tt7, Titanic, on `988742d`.** The first reply was a plan with no brief and
+  no goal ("Next turn I'll measure two baselines"), and nothing ran for five
+  minutes until the person wrote again. Asked to go on, the lead started five
+  paths, "the lighter Claude models (two haiku, two sonnet, one fable). They're
+  fast and cheap": the list it was given said "sonnet, opus, haiku, fable" and
+  nothing of any. The list now says each model's list price (`c71956a`).
+- **tt8, Titanic, on `c71956a`, fresh.** The lead started two haiku and two
+  sonnet paths and named opus and fable as the stronger models for later,
+  which it brought in at 00:49 on the first results. The first plateau came 11
+  minutes in, nine outside minds were asked, and the answers reached the lead
+  at 00:50 with the brief's findings and set-aside reasons. A path checked the
+  five leading models for leakage by reversing every held-out answer in a copy
+  of train.csv. Holdout best 0.8659; the lead recommended a model chosen by
+  cross-validation (holdout 0.849, CV 0.877) and prepared it with
+  `roguescientist research prepare kaggle titanic`; the person's approval in
+  the Inbox sent it. Kaggle's public score: **0.77751** (submission 59937246),
+  seven points under the holdout, as the lead had said it would be. A second
+  version, refitted on all 891 passengers, waits unsent in the Inbox.
+  Seen and repaired the same night, each with a test that fails without it:
+  - outside questions said "Several agents have worked on the problem below
+    for a long time" of a plateau 11 minutes in: they now say "How its best
+    score stands" and the record says how long;
+  - a real gain was said as "the last real gain before it was 0.7877094972
+    (row 5, at 00:47)": the row and time were the new score's, and now stand
+    beside it;
+  - answers that came three minutes after a real gain were said under "has
+    hardly moved ... is 0.8100558659 now": they now give the sentence as it
+    stood when they were asked, with its time, and the gain that ended it;
+  - Claude's command keeps only the first 2,048 characters of a reply it
+    cannot read; the log called the cut the fault ("Unterminated string") and
+    Claude was told its quotes were wrong. Both now say only the start came
+    through (see [known issues](known-issues.md));
+  - restored on new code, the lead ran `research prepare` through the launcher
+    of the copy before, by the path in its history. A copy's launcher now hands
+    a command to the copy the window runs (`code/.current`).
+- **sg1, Kaggle soil-grain-size-from-photos, on those repairs.** 24 training
+  soils with photographs; the competition closed on 2026-11-30, leaderboard of
+  20, first 5.35954. The lead downloaded the data with `research kaggle
+  download`, measured by leaving out one soil at a time (average curve 89.9),
+  started two haiku and two sonnet paths, and asked for a literature survey.
+  The first plateau came 18 minutes in; every outside question used the new
+  words, the gain sentences the new order, and the two unreadable replies the
+  new words. The lead then showed its own check to mislead on this task (the
+  one clean sand of training scores 52 where the mean is 37.8) and that the
+  paths disagree seven-fold on how coarse the clean test sands are.
+  From 04:25:45 to 09:02:03 every `roguescientist` command of every agent
+  waited with the screen locked (see [known issues](known-issues.md)); the
+  lead prepared one Kaggle file before it, which waits in the Inbox, and
+  stopped at 05:16 to wait for the person. Seen and repaired, each with a
+  test that fails without it:
+  - the activity log said every stopped turn was the person's ("user: Cancel
+    requested"), a path ended at its hour too: it now says Rogue Scientist
+    stopped it where it did (`tests/collab.test.ts`,
+    `tests/agent-helpers.test.ts`);
+  - the commands that waited went on at 09:02 and started twelve jobs for a
+    path that had ended at 05:14: no job is started for a path after its end
+    now (`tests/share.test.ts`, `tests/agent-helpers.test.ts`).
+  - every command of a copy of the code read the checkout's folder, under
+    `~/Documents`, through the link to its packages: under a fence that ends
+    a command at its first touch of that folder, `--help`, `paths` and
+    `compute jobs` all ended at once. A copy holds a clone of the packages
+    now and touches nothing there (`tests/pin.test.ts`).
+  Restored at 09:26 on the repairs, the old copy's launcher handed the lead's
+  commands to the new copy.
+
 ### A score to stop at and a judge, on Titanic, December 15
 
 A fresh project folder with `train.csv`, `test.csv`, `gender_submission.csv`

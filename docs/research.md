@@ -355,7 +355,9 @@ A path ends:
 
 Its end is said to the lead with one account: how long it worked, what it
 wrote in the score file, how many reports are in the record, and its last
-report. A path asked only for words ends with its answer.
+report. A path asked only for words ends with its answer. No job is started
+for it after its end (see [A path's share](#a-paths-share)), and the activity
+log says who stopped its turn: the person, or Rogue Scientist at its time.
 
 A path that fails while others are at work is said to the lead at once, with
 the compute it leaves unused.
@@ -428,6 +430,10 @@ The lead writes each path's share on the request that starts it.
   goes to which of them is the path's choice when it starts the job.
 - The sub agents a path brings in itself (for ideas that can run side by side)
   work inside that path's share.
+- After a path has ended, no job is started for it: a command it left running
+  that asks for one later is refused ("This path ("NAME") ended at HH:MM ...
+  Nothing was started."). A path the person writes to in its own conversation
+  is at work again, and starts jobs inside its share as before.
 
 ### Asking for more, and changing a share
 
@@ -703,7 +709,11 @@ each mind's own conversation and begin no turn. Answers that come while the
 lead waits for the person or a judge, or out a usage limit, are held: the
 next look after it can take them says them, once, where the best still
 stands as it did, and else keeps them as well. While they are held no other
-round is asked.
+round is asked. Answers said at once after a real gain came, in the minutes
+the minds thought, give the sentence about the score as it stood when they
+were asked, with its time, and the gain that ended it: one run's lead was
+told the best "is 0.8100558659 now" three minutes after it had been told of
+a real gain to 0.8212.
 
 **Each hour while the plateau lasts.** While the best score still hardly moves
 after a plateau was said, the same agents are asked again each time an hour

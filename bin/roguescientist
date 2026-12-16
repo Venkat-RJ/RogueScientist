@@ -8,6 +8,16 @@ while [ -L "$SELF" ]; do
   case "$TARGET" in /*) SELF="$TARGET" ;; *) SELF="$(dirname "$SELF")/$TARGET" ;; esac
 done
 ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+# A copy of the code (src/core/pin.ts) whose window was started again on other code hands the command to the copy that
+# window runs now, named in .current beside it: after a restart on new code, a lead ran this launcher of the copy
+# before by the path it had in its own history, and so the code of before (a live run, 2026-12-16).
+if [ -z "$ROGUESCIENTIST_FORWARDED" ] && [ -f "$ROOT/.complete" ] && [ -f "$ROOT/../.current" ]; then
+  NOW_CODE="$(cat "$ROOT/../.current" 2>/dev/null)"
+  if [ -n "$NOW_CODE" ] && [ "$NOW_CODE" != "$(basename "$ROOT")" ] && [ -f "$ROOT/../$NOW_CODE/.complete" ] && [ -x "$ROOT/../$NOW_CODE/bin/roguescientist" ]; then
+    ROGUESCIENTIST_FORWARDED=1; export ROGUESCIENTIST_FORWARDED
+    exec "$ROOT/../$NOW_CODE/bin/roguescientist" "$@"
+  fi
+fi
 # Bun just installed is not on the PATH of a terminal opened before: it is looked for where its installer puts it
 if ! command -v bun >/dev/null 2>&1; then
   BUN_DIR="${BUN_INSTALL:-$HOME/.bun}/bin"

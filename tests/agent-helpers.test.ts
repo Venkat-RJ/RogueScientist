@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test"
 import { DIRECTION_FORM } from "../src/board/directions"
-import { pathEndedKey, shareOf } from "../src/compute/share"
+import { pathEndedKey, pathOverKey, shareOf, type PathOver } from "../src/compute/share"
 import { Database } from "bun:sqlite"
 import { join } from "node:path"
 import { pathAskKey, pathLine, pathPausedKey, pathReports, pathTimeKey, pathsNow, reportsOf, type PathAsk } from "../src/collab/reports"
@@ -318,6 +318,19 @@ describe("helpers on request", () => {
     // it hears its task and nothing after it: its reply is its report, and Rogue Scientist does not ask whether it meant it
     const told = t.lab.session(kid!.id)!.items.filter(i => i.kind === "user").map(i => (i as { text: string }).text)
     expect(told).toHaveLength(1)
+  })
+  test("a path ended at the end of its time is said in the activity log to be stopped by Rogue Scientist, not by the person", async () => {
+    // in a run on soil photos (2026-12-16) a path's hour ended it, and the log said the person had asked for the stop
+    const t = await setup()
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead" })
+    await t.helpers.askSelected(lead.record.id, { agent: "codex", task: "slow work", path: "brief", minutes: 0.001 })
+    const kid = () => t.children(lead)[0]
+    await until(() => !!kid() && t.store.events({ sessionId: kid()!.id, type: "cancel.requested" }).length > 0, 6000)
+    expect(t.store.events({ sessionId: kid()!.id, type: "cancel.requested" }).map(e => [e.source, e.summary])).toEqual([["roguescientist", "Rogue Scientist stopped the turn"]])
+    expect(t.store.events({ type: "cancel.requested" }).filter(e => e.source === "user")).toEqual([])
+    // and its end is written where a compute command reads it, so that one it left running starts no job for it
+    await until(() => t.store.get<PathOver | null>(pathOverKey(kid()!.id), null) !== null, 6000)
+    expect(t.store.get<PathOver | null>(pathOverKey(kid()!.id), null)).toEqual({ at: expect.any(Number), why: "Rogue Scientist ended it after the 0.001 minutes its task gave it" })
   })
 
   test("Rogue Scientist says nothing to the one that leads or to its paths beyond the task and the report, and holds the order at the request", async () => {
@@ -744,7 +757,12 @@ describe("helpers on request", () => {
     expect(fresh.ask.agent).toBe("claude"); expect(fresh.ask.effort).toBe("max"); expect(fresh.who).toBe("Sim Claude")
     expect(chooseFresh(t.lab, t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "other lead" }))!.provider.id).toBe("codex")
     expect(fresh.ask.task).toStartWith("A view from outside is wanted, and only that. You are asked to think: run no command, open no file, change nothing.")
-    expect(fresh.ask.task).toContain("have come to a stand: The best score has hardly moved for 8h 50m: it was 22.07733488 at 00:00 and is 22.07728985 now, after 14,262 attempts.")
+    // how long is the record's to say, and the sentence before it says no length of its own: "for a long time" was
+    // said of a plateau 11 minutes into a run (2026-12-16)
+    expect(fresh.ask.task).toContain("Several agents work on the problem below. How its best score stands: The best score has hardly moved for 8h 50m: it was 22.07733488 at 00:00 and is 22.07728985 now, after 14,262 attempts.")
+    expect(fresh.ask.task).not.toContain("for a long time")
+    expect(freshTask(t.lab, lead, fact, true)).toContain("Several agents work on the problem below. How its best score stands: The best score has hardly moved for 8h 50m")
+    expect(freshTask(t.lab, lead, fact, true)).not.toContain("for a long time")
     expect(fresh.ask.task).toContain("What the person first asked for, in their words: say hello to the squares")
     // it is given no score to beat, and is asked for an explanation that can be told apart: no count of approaches
     expect(fresh.ask.task).toContain("You were given selected notes of this work, not the work itself, and cannot run anything. Do not aim at a score. Which assumption or unanswered question could explain these results?")
@@ -938,6 +956,30 @@ describe("helpers on request", () => {
     } finally { kept.delete(id) }
   }, 60_000)
 
+  test("answers said after a real gain ended the standstill they were asked about give the sentence as it stood when they were asked, and the gain", async () => {
+    // answers were said under "has hardly moved ... is 0.8100558659 now" three minutes after a real gain to 0.8212 (a live run, 2026-12-16)
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" }), id = lead.record.id
+    kept.set(id, { since: 1, until: Date.now() + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "the lowest score" })
+    const asked: number[] = []
+    const gain = 'Since then a real gain ended that standstill: path "w" wrote 0.8212 at 00:47 (row 5).'
+    try {
+      t.helpers.since = (_, at) => { asked.push(at); return gain }
+      const before = Date.now()
+      expect(t.helpers.askFresh(id, [{ ask: { agent: "claude", task: "think" }, who: "Sim Claude" }], "FACT_GAIN", 60_000)).toBeUndefined()
+      await until(() => t.reports(lead).some(r => r.includes("FACT_GAIN")), 15_000)
+      const told = t.reports(lead).find(r => r.includes("FACT_GAIN"))!
+      expect(asked[0]).toBeGreaterThanOrEqual(before)
+      const hhmm = new Date(asked[0]!).toTimeString().slice(0, 5)
+      expect(told).toStartWith(`As it stood at ${hhmm}, when they were asked: FACT_GAIN ${gain}\n\nRogue Scientist asked Sim Claude what could explain the results.`)
+      // with no gain since, the sentence is said as it was
+      t.helpers.since = () => undefined
+      await until(() => !t.helpers.thinks(id), 6000)
+      expect(t.helpers.askFresh(id, [{ ask: { agent: "claude", task: "think" }, who: "Sim Claude" }], "FACT_STILL", 60_000)).toBeUndefined()
+      await until(() => t.reports(lead).some(r => r.includes("FACT_STILL")), 15_000)
+      expect(t.reports(lead).find(r => r.includes("FACT_STILL"))!).toStartWith("FACT_STILL\n\nRogue Scientist asked Sim Claude")
+    } finally { kept.delete(id) }
+  }, 40_000)
   test("answers that come while the one that leads cannot take them are held: said once it can, kept where a gain ended the standstill or the time is up, and no other round is asked meanwhile", async () => {
     const t = await setup({ permission_mode: "allow-all" })
     const lead = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "lead", space: "laboratory" }), id = lead.record.id

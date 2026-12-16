@@ -12,7 +12,7 @@ import { addedByOthers } from "../board/memory"
 import { readScoreFile } from "../board/judge"
 import { lastLocalScore } from "../compute/metrics"
 import { lookedKey } from "../board/order"
-import { asksOf, changeAsks, changedUnheard, pathEndedKey, type PathEnded, machineOf, parseShare, pathNamed, refusal, setShare, shareJob, shareOf, sharesNow, sharesNowLines, sharesOf, shareText, shareWritten, standing, SHARE_FORM, type ShareAsk } from "../compute/share"
+import { asksOf, changeAsks, changedUnheard, pathEndedKey, type PathEnded, machineOf, overRefusal, parseShare, pathNamed, refusal, setShare, shareJob, shareOf, sharesNow, sharesNowLines, sharesOf, shareText, shareWritten, standing, SHARE_FORM, type ShareAsk } from "../compute/share"
 
 export const COMPUTE_HELP = `roguescientist compute <command> [options]
 
@@ -330,10 +330,12 @@ export async function runComputeCli(args: string[]): Promise<number> {
         const asked = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID
         const stands = (() => {
           let store: Store | undefined
-          try { store = new Store(); return standing(store, asked) }
+          try { store = new Store(); return { ...standing(store, asked), over: overRefusal(store, asked) } }
           catch (err) { if (asked) throw new Error(`Rogue Scientist could not read which share of compute this conversation works in (${(err as Error)?.message?.replace(/[.\s]+$/, "") || "no reason was given"}). Nothing was started. Send the job again.`); return {} }
           finally { store?.close() }
-        })() as ReturnType<typeof standing>
+        })() as ReturnType<typeof standing> & { over?: string }
+        // a path that has ended starts nothing: a command it left running went on after its end (share.ts)
+        if (stands.over) throw new Error(stands.over)
         if (stands.held) {
           const { share } = stands.held
           if (!share.machines.length) throw new Error(`This path ("${share.path}") was given no compute. roguescientist compute ask "what you need and why" asks the agent that leads. Nothing was started.`)
@@ -512,6 +514,8 @@ export async function runComputeCli(args: string[]): Promise<number> {
         const minutes = numberOption(opt("minutes"), "minutes")
         if (!minutes || !Number.isSafeInteger(minutes)) throw new InvalidCommand("Say how long the machine is wanted with --minutes, as a whole number.")
         const accelerator = (opt("accelerator") ?? "cpu").toLowerCase()
+        // a path that has ended takes no machine either (share.ts)
+        { const self = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID; if (self) { const store = new Store(); try { const over = overRefusal(store, self); if (over) throw new Error(over) } finally { store.close() } } }
         const [colab] = await service.discover(project, "colab")
         try {
           if (!colab || colab.status !== "available") throw new Error("Google Colab is not signed in here. The person connects it in Laboratory → Compute.")

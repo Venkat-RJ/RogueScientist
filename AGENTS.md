@@ -77,11 +77,18 @@ A command an agent runs inside a live run (`roguescientist ideas`,
 `roguescientist compute ...`) runs a copy of the code that the window made at
 its start, in `$ROGUESCIENTIST_HOME/code/` (`src/core/pin.ts`). A change to the
 checkout reaches running agents only when the window is started again. A
-command you type yourself runs the checkout as it is. A copy is named by a
-hash of the code, of `bun.lock` and of the version of Bun, since its packages
-are the checkout's own: `bun install` or another Bun makes the next start
-take a new copy. Where no whole copy can be made, the window runs the
-checkout and says so in the activity log (`code.unpinned`).
+command you type yourself runs the checkout as it is. A copy holds its own
+copy of `node_modules` (cloned, so it takes almost no room on APFS) and reads
+nothing of the checkout: with a link, every agent command read the checkout's
+folder, and under `~/Documents` with the screen locked they all waited for
+hours. A copy is named by a hash of the code, of `bun.lock` and of the version
+of Bun, since its packages are copied from the checkout's: `bun install` or
+another Bun makes the next start take a new copy. The copy a window started on is named in
+`$ROGUESCIENTIST_HOME/code/.current`, and the launcher of any other copy hands
+its command to that one: an agent that runs the launcher of the copy from
+before a restart, by the path in its history, runs the window's code. Where
+no whole copy can be made, the window runs the checkout and says so in the
+activity log (`code.unpinned`).
 
 Agents' commands, searches and jobs on this computer run inside a fence on
 macOS: they write only in their project, Rogue Scientist's home, the temporary

@@ -1382,6 +1382,50 @@ by GPT via Codex.
 
 ## Known bugs
 
+- **Every command of Rogue Scientist that agents ran waited for four and a
+  half hours while the screen was locked, and why is not known.** In sg1
+  (2026-12-16) from 04:25:45 every new `roguescientist` command of every agent
+  printed nothing until a timeout, `--help` too, while shell and Python
+  commands ran as usual and the window went on. The screen had been locked
+  since before 03:10, and commands had worked until 04:25. The ones not
+  stopped all went on at 09:02:03, six seconds after the person unlocked the
+  screen: twelve jobs started then and a share was changed. The lead waited
+  for the person from 05:16 ("please restart the Rogue Scientist service").
+  The system log could not be read and no report of the system names it. What
+  the commands share and the others do not: each starts Bun on the copy of the
+  code, whose packages were a link into the checkout under `~/Documents`, a
+  folder macOS guards. Run where the first touch of the checkout's folder ends
+  a command, every command of such a copy ended at once, `--help` too. A copy
+  now holds its own packages and touches nothing there (`tests/pin.test.ts`),
+  so a prompt of macOS waiting behind the lock, if that was it, no longer
+  holds agents' commands. Not yet seen with the screen locked: a watcher
+  started at 09:14 takes the stack of any such command that waits. Since then
+  no job is started for a path after its end either, so a command it left
+  running cannot start one hours later (see
+  [research](research.md#a-paths-share)).
+- **A plateau is said in the first minutes of a run, while every path is in
+  its first quarter hour.** Not changed: how a plateau is timed is the
+  person's to decide. In tt8 (Titanic, 2026-12-16) the first plateau came 11
+  minutes after the goal began, with the four paths 9 minutes into their
+  hour, and a second 14 minutes later, after a real gain had ended the first:
+  each brought a round of seven to nine minds from outside. In sg1 (soil
+  grain size) the first came at 18 minutes. The least time a standstill must
+  last is 10 minutes (`STOOD_LEAST`), and the time the best took to be
+  reached, which is short at the start of a run. The answers were read and
+  used, and one direction they named was taken up by a path in each run;
+  whether the same answers later, when the first paths had reported, would
+  serve better is not known.
+- **Claude's command cannot read some long replies, and why is not known.**
+  In three Titanic runs (2026-12-15 and 16) a reply of a path that wrote a
+  script through the structured output came back as text the Claude command
+  could not read, of which it keeps the first 2,048 characters: six times in
+  all, each a file being written. Rogue Scientist asks once more and the
+  second reply has been read each time, at the cost of a whole call. Until
+  2026-12-16 the log read the cut as the fault ("not JSON, Unterminated
+  string") and Claude was told its quotes were wrong; now both say that only
+  the start came through and why is not known. Whether the cause is the
+  length of what is written, characters in it, or the command itself is not
+  known.
 - **An outside review of the code, 2026-12-15: what of it stays.** Another
   agent read the code at `89b05f9` with the working tree of that day and
   listed twenty findings, with two scripts that show them. Sixteen were plain

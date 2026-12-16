@@ -118,7 +118,7 @@ describe("keeping an agent working", () => {
     // the first look only notes where the score stands: what was gained before Rogue Scientist started is no news
     expect(gainSaid(score(533, 22.0773, 22.0787, "onyx"), seen)).toBeUndefined()
     expect(gainSaid(score(533, 22.0773, 22.0787, "onyx"), seen)).toBeUndefined()
-    expect(gainSaid(score(16_001, 22.0712, 22.0773, "tilt"), seen)).toBe('A real gain: path "tilt" wrote a score of 22.0712, and the last real gain before it was 22.0773 (row 16,001, at 09:41). It is not checked by anyone. roguescientist path tilt gives what that path reported.')
+    expect(gainSaid(score(16_001, 22.0712, 22.0773, "tilt"), seen)).toBe('A real gain: path "tilt" wrote a score of 22.0712 (row 16,001, at 09:41), and the last real gain before it was 22.0773. It is not checked by anyone. roguescientist path tilt gives what that path reported.')
     expect(gainSaid(score(16_001, 22.0712, 22.0773, "tilt"), seen)).toBeUndefined()
     // one that the conversation that leads wrote itself is not said back to it, and is not said later either
     expect(gainSaid(score(16_050, 22.06, 22.0712), seen)).toBeUndefined()
@@ -131,7 +131,7 @@ describe("keeping an agent working", () => {
     const told: { n?: number; name?: string } = {}
     expect(gainSaid(dev, told)).toBeUndefined()
     expect(gainSaid({ best: 0.000033, goal: "max", tried: 929, name: "Delta", gained: { n: 929, score: 0.000033, path: "shared-residual" } }, told)).toBeUndefined()
-    expect(gainSaid({ best: 0.00009, goal: "max", tried: 936, name: "Delta", gained: { n: 936, score: 0.00009, from: 0.000033, path: "shared-residual" } }, told)).toStartWith('A real gain: path "shared-residual" wrote a score of 0.00009, and the last real gain before it was 0.000033 (row 936)')
+    expect(gainSaid({ best: 0.00009, goal: "max", tried: 936, name: "Delta", gained: { n: 936, score: 0.00009, from: 0.000033, path: "shared-residual" } }, told)).toStartWith('A real gain: path "shared-residual" wrote a score of 0.00009 (row 936), and the last real gain before it was 0.000033')
     expect(gainSaid(dev, told)).toBeUndefined()
     expect(gainSaid({ ...dev, gained: { n: 940, score: 0.8431, from: 0.8416, path: "vectors" } }, told)).toStartWith('A real gain: path "vectors" wrote a score of 0.8431')
     // the first score of all, written by a path: where the score stands, and no gain

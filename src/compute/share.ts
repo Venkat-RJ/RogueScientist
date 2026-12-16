@@ -19,6 +19,7 @@
  * the numbers when asked.
  */
 import type { Store } from "../store/db"
+import { clockAt } from "../core/format"
 import { pathName } from "../core/handoff"
 
 export interface ShareMachine {
@@ -156,6 +157,28 @@ export function standing(store: Store, sessionId: string | undefined): { held?: 
  *  and said to the path with its next compute command. */
 export const pathEndedKey = (sessionId: string) => `path:ended:${sessionId}`
 export interface PathEnded { at: number; why?: string }
+
+/**
+ * A path that has ended, whatever ended it (its time, its own last report, the one that leads, a goal that ended):
+ * written by Rogue Scientist at its end (collab/helpers.ts) and read by a compute command, which starts no job for it
+ * after that. Every path has its time and Rogue Scientist ends it then, jobs and all: in a run on soil photos
+ * (2026-12-16) commands a path had left running went on four hours after its end, and started twelve jobs for it.
+ */
+export const pathOverKey = (sessionId: string) => `path:over:${sessionId}`
+export interface PathOver { at: number; why?: string }
+/**
+ * Why no job is started for this conversation: it is a path that has ended and is not at work again. One the person
+ * wrote to in its own conversation is at work again, and starts jobs inside its share as before.
+ */
+export function overRefusal(store: Store, sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined
+  const over = store.get<PathOver | null>(pathOverKey(sessionId), null)
+  if (!over || typeof over.at !== "number") return undefined
+  const me = store.session(sessionId)
+  if (me && (me.status === "working" || me.status === "waiting")) return undefined
+  const name = shareOf(store, sessionId)?.share.path
+  return `This path${name ? ` ("${name}")` : ""} ended at ${clockAt(over.at)}${over.why ? `: ${over.why.replace(/[.\s]+$/, "")}` : ""}. Rogue Scientist starts no job for a path after its end. Nothing was started.`
+}
 
 /** The path of a lead by the name it was given: the one at work now, or the latest. */
 export function pathNamed(store: Store, leadId: string, name: string): { sessionId: string; share: Share } | undefined {

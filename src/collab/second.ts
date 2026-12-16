@@ -402,15 +402,19 @@ export function freshTask(lab: Lab, lead: LiveSession, stood: string, short = fa
     ideas.length ? `What the paths said they were about to try, newest first${leftWords(ideasLeft, ideasLeft === 1 ? "older one is" : "older ones are")}:\n${ideas.join("\n")}` : "",
     before.length ? `${BEFORE}\n${before.join("\n")}` : "",
   ]
+  // "Several agents have worked on the problem below for a long time and have come to a stand" was said of a plateau
+  // 11 minutes into a run whose paths were 9 minutes into their hour (a live run, 2026-12-16). How long the best has
+  // stood is in the sentence that follows, from the record; this one says no length of its own.
+  const where = `Several agents work on the problem below. How its best score stands: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`
   if (short) return [
     "A view from outside is wanted, and only that. You are asked to think: you have no tools here and need none. Your one answer is all that is wanted of you.",
-    `Several agents have worked on the problem below for a long time and have come to a stand: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`,
+    where,
     task, stale, foundSaid, ...history,
     `${GIVEN} Name the assumption or unanswered question that could most explain these results, and the evidence that would tell it apart from the current explanation; if these notes cannot tell, say what is missing. ${CROSS} A few lines and no more: several models are asked this at the same time, and their answers are read together. ${DIRECTION_FORM}`,
   ].filter(Boolean).join("\n\n")
   return [
     "A view from outside is wanted, and only that. You are asked to think: run no command, open no file, change nothing. Your one answer is all that is wanted of you, so take the time it needs.",
-    `Several agents have worked on the problem below for a long time and have come to a stand: ${stood.replace(/ roguescientist goal says how the goal stands\.$/, "")}`,
+    where,
     task, stale, foundSaid, ...history,
     `${GIVEN} Which assumption or unanswered question could explain these results? What evidence would tell your explanation apart from the one the work rests on now, and what is the first thing someone would do to find out? If these notes are not enough to tell, say what is missing. Then name what in this problem has not been looked at that your explanation points to: for each, the question it would answer and why the answer could matter. ${ENDS}`,
   ].filter(Boolean).join("\n\n")

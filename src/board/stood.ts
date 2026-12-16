@@ -214,7 +214,9 @@ export function gainSaid(score: ReturnType<typeof bestScore>, seen: { n?: number
   // "the last real gain before it", not "the best before it": between the two lie the bests that were no gain, and
   // a lead told "the best before it was 0.840383" beside a best of 0.841214 answered "the 0.840383 in the alert is an
   // older checkpoint" (a live run of ShareChat, 2026-12-11)
-  return `A real gain: path "${g.path}" wrote ${g.outside ? "a result from outside with a score" : "a score"} of ${to}${g.from !== undefined ? `, and the last real gain before it was ${from}` : ""} (row ${precise(g.n)}${g.at !== undefined ? `, at ${clockAt(g.at)}` : ""}). It is not checked by anyone. roguescientist path ${g.path} gives what that path reported.`
+  // the row and its time are the new score's, so they stand beside it: after the score before, "the last real gain
+  // before it was 0.7877094972 (row 5, at 00:47)" gave that score the new one's row and time (a live run, 2026-12-16)
+  return `A real gain: path "${g.path}" wrote ${g.outside ? "a result from outside with a score" : "a score"} of ${to} (row ${precise(g.n)}${g.at !== undefined ? `, at ${clockAt(g.at)}` : ""})${g.from !== undefined ? `, and the last real gain before it was ${from}` : ""}. It is not checked by anyone. roguescientist path ${g.path} gives what that path reported.`
 }
 /** What "hardly moved" means, said with it: the measure is realGain's. */
 export const hardly = (m: { toGo: boolean; others?: number; within?: number }) => m.within !== undefined ? `All the gains since then lie inside the noise, ${precise(m.within)}` : `All the gains since then add up to less than a hundredth of ${m.others !== undefined ? `the way to the best result known of others, ${precise(m.others)}` : m.toGo ? "the way still to go" : "what was gained before them"}`

@@ -24,7 +24,7 @@ import type { LiveSession } from "../core/session-types"
 import type { Store } from "../store/db"
 import { titleFrom } from "../core/lab"
 import { uid, type PermissionRequest, type Provider } from "../core/types"
-import { distinct, precise, span } from "../core/format"
+import { clockAt, distinct, precise, span } from "../core/format"
 import { KEEP_OPENING, KEEP_TOGETHER, keeping, kept, savedOpen, type KeptSaved } from "../board/keep"
 import { KNOWN_OF_A_PATH } from "./drawbacks"
 import { readScoreFile } from "../board/judge"
@@ -32,7 +32,7 @@ import { stillReached } from "../core/limits"
 import { providerForRuntime } from "./runner"
 import { addReport, pathAskKey, pathPausedKey, pathTimeKey, reportsOf, rowsWords, type PathAsk, type PathPaused } from "./reports"
 import { agentMark } from "../core/marks"
-import { parseShare, pathEndedKey, setShare, shareOf, shareText, shareWritten, SHARE_FORM, type PathEnded, type Share } from "../compute/share"
+import { parseShare, pathEndedKey, pathOverKey, setShare, shareOf, shareText, shareWritten, SHARE_FORM, type PathEnded, type PathOver, type Share } from "../compute/share"
 import { directionsSaid, heldForDirections } from "./directions"
 import { NAME } from "../core/name"
 import { awakeTimeout, sleptBetween } from "../core/awake"
@@ -128,7 +128,7 @@ export class Helpers {
     if (this.thinking.has(leadId)) return "a fresh mind is thinking already"
     if (this.heldAnswers.has(leadId)) return "what minds from outside said waits until the agent can take it"
     this.thinking.add(leadId)
-    const stopsThen = this.stopsOf(leadId), minds = new Set<string>()
+    const stopsThen = this.stopsOf(leadId), minds = new Set<string>(), askedAt = Date.now()
     // the goal they are asked for: an answer is said to the one that leads only while it is still this goal
     const goalThen = this.goalOf(leadId)
     this.thinkers.set(leadId, minds)
@@ -147,7 +147,7 @@ export class Helpers {
       minds.add(session.record.id)
       let late = false
       // its minutes are minutes awake, as a path's are: three views were ended as late in a night the computer slept
-      const timer = awakeTimeout(() => { late = true; void this.lab.cancel(session.record.id) }, limitMs)
+      const timer = awakeTimeout(() => { late = true; void this.lab.cancel(session.record.id, "roguescientist") }, limitMs)
       timer.unref()
       try {
         const end = await this.lab.ask(session.record.id, a.ask.task, { source: "collab", from: "Rogue Scientist" })
@@ -162,7 +162,13 @@ export class Helpers {
     const names = can.map(a => can.length === 1 ? "fresh-mind" : `fresh-mind-${slug(agentMark(a.provider.name).short)}${a.ask.model && can.filter(b => b.provider.id === a.provider.id).length > 1 ? `-${slug(a.ask.model.split("/").at(-1)!)}` : ""}`)
     // what came is said when the one that leads can take it, and while it is still the goal it was asked for (deliver)
     const say = (text: () => string) => this.deliver(leadId, { text, goal: goalThen, stops: stopsThen })
-    void Promise.all(can.map((a, i) => one(a, names[i]!))).then(got => {
+    void Promise.all(can.map((a, i) => one(a, names[i]!))).then(answers => {
+      // The sentence of the plateau is as it was when they were asked. A real gain that came before their answers is
+      // said with it: answers were said under "has hardly moved ... is 0.8100558659 now" three minutes after the one that
+      // leads was told of a real gain to 0.8212 (a live run, 2026-12-16).
+      const ended = (() => { try { return this.since?.(leadId, askedAt) } catch { return undefined } })()
+      return { got: answers, fact: ended ? `As it stood at ${clockAt(askedAt)}, when they were asked: ${fact} ${ended}` : fact }
+    }).then(({ got, fact }) => {
       // with the answers: that what they named is kept as rows, and how the rows stand when they are said
       const withRows = (text: string) => say(() => { let rows = ""; try { rows = directionsSaid(this.lab.store, leadId) } catch { /* said without it */ } return rows ? `${text}\n\n${rows}` : text })
       if (got.length === 1) {
@@ -182,6 +188,8 @@ export class Helpers {
   private goalOf(leadId: string): string { const k = kept.get(leadId); return k ? `${k.since}\0${k.objective ?? ""}` : "" }
   /** Whether the one that leads can take what is said of its score now (hearsNow in board/stood.ts, set by boot.ts). Taken as yes where nothing asks. */
   hears?: (leadId: string) => boolean
+  /** A real gain written after `at`, in a sentence, where there is one (set by boot.ts): it ended the standstill minds were asked about at `at`. */
+  since?: (leadId: string, at: number) => string | undefined
   /** Answers of minds from outside that came while the one that leads could not take them, kept until it can (settle). */
   private heldAnswers = new Map<string, { text: () => string; goal: string; stops: number }>()
   /**
@@ -255,7 +263,7 @@ export class Helpers {
     this.changed(leadId)
     let late = false
     // its minutes are minutes awake, as a path's are
-    const timer = awakeTimeout(() => { late = true; void this.lab.cancel(id) }, limitMs)
+    const timer = awakeTimeout(() => { late = true; void this.lab.cancel(id, "roguescientist") }, limitMs)
     timer.unref()
     void (async (): Promise<{ report?: string; none?: string }> => {
       let end = await this.lab.ask(id, ask.task, { source: "collab", from: "Rogue Scientist" })
@@ -506,7 +514,7 @@ export class Helpers {
       const minutes = Math.max(1, Math.round(limitMs / 60_000))
       batch.timedOut = `Rogue Scientist ended it after ${minutes} ${minutes === 1 ? "minute" : "minutes"} without an answer`
       this.lab.addNotice(leadId, "info", `${batch.helpers.map(h => h.name).join(", ") || "The other model"} did not answer within ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Rogue Scientist ended it, and the agent goes on without it.`)
-      for (const h of batch.helpers) if (h.status === "running") void this.lab.cancel(h.sessionId)
+      for (const h of batch.helpers) if (h.status === "running") void this.lab.cancel(h.sessionId, "roguescientist")
     }, limitMs).unref?.()
     return undefined
   }
@@ -836,7 +844,7 @@ export class Helpers {
         if (h.status !== "running" || batch.stopped) return
         h.ended = `Rogue Scientist ended it after the ${h.minutes} ${h.minutes === 1 ? "minute" : "minutes"} its task gave it`
         void this.stop(h.sessionId)
-        void this.lab.cancel(h.sessionId)
+        void this.lab.cancel(h.sessionId, "roguescientist")
       }, h.minutes * 60_000) : undefined
       limit?.unref()
       let end: TurnResult = batch.stopped ? { reason: "cancelled", output: "" } : await this.lab.ask(h.sessionId, first, { source: "collab", from: batch.byRogueScientist || h.of ? "Rogue Scientist" : batch.userSelected ? "you" : asker })
@@ -891,6 +899,8 @@ export class Helpers {
       h.output = end.output
       h.status = end.reason === "completed" ? "completed" : end.reason === "cancelled" ? "stopped" : "failed"
       if (h.status !== "completed") h.error = end.reason === "cancelled" ? h.ended ?? batch.timedOut ?? "stopped by the person before it finished" : end.error ?? `turn ${end.reason}`
+      // its end is written where a compute command reads it: one it left running starts no job after this (share.ts)
+      try { this.lab.store.set(pathOverKey(h.sessionId), { at: Date.now(), ...(h.ended ?? batch.timedOut ? { why: h.ended ?? batch.timedOut } : {}) } satisfies PathOver) } catch { /* its jobs are refused by nothing, as before */ }
       this.changed(leadId)
       this.endedBeside(lead, batch, h)
   }
@@ -1152,7 +1162,7 @@ export class Helpers {
     if (batch && how === "person") batch.quiet = true
     const ids = [...agents.map(h => h.sessionId), ...(survey ? [survey] : []), ...thinkers]
     // a sub agent's own sub agents end with it
-    await Promise.all([...agents.map(h => this.stop(h.sessionId)), ...ids.map(id => this.lab.cancel(id).catch(() => { /* it ends at its time */ }))])
+    await Promise.all([...agents.map(h => this.stop(h.sessionId)), ...ids.map(id => this.lab.cancel(id, how === "person" ? "user" : "roguescientist").catch(() => { /* it ends at its time */ }))])
     let jobs = 0
     try { jobs = (await this.endJobs?.(ids)) ?? 0 } catch { /* said without them */ }
     const paths = agents.filter(h => h.path).length, others = agents.length - paths
