@@ -6,6 +6,8 @@
  * Every hop of a redirect is checked the same way. A name that the network resolves to a private address is not
  * caught here: the name is read as written and is not looked up.
  */
+import { lookup } from "node:dns/promises"
+import { isIP } from "node:net"
 import type { Link } from "./store"
 
 export interface Page {
@@ -132,11 +134,25 @@ async function bodyOf(res: Response): Promise<{ bytes: Uint8Array; cut: boolean 
 
 const TEXTUAL = /^(?:text\/|application\/(?:json|xml|xhtml\+xml|javascript|x-ndjson|ld\+json|rss\+xml|atom\+xml|x-yaml|x-tex|x-bibtex))/i
 
+export type HostResolver = (host: string) => Promise<Array<{ address: string }>>
+const defaultResolve: HostResolver = host => lookup(host, { all: true })
+
+async function assertPublicHost(url: URL, resolveHost: HostResolver) {
+  const host = url.hostname.replace(/^\[|\]$/g, "")
+  if (isIP(host)) return // literal IP was already checked by webAddress/privateHost
+  let records: Array<{ address: string }>
+  try { records = await resolveHost(host) } catch { return } // offline/unresolvable handled by fetch
+  for (const r of records) {
+    if (privateHost(r.address)) throw new Error(`${url.hostname} resolves to an address on this computer or inside a private network (${r.address}), and only the web is opened`)
+  }
+}
+
 /** Opens one address of the web and reads it. Throws with what the address or its server said where it cannot be read. */
-export async function openPage(given: unknown, signal: AbortSignal): Promise<Page> {
+export async function openPage(given: unknown, signal: AbortSignal, resolveHost: HostResolver = defaultResolve): Promise<Page> {
   let url = webAddress(given)
   const asked = url.href
   for (let hop = 0; ; hop++) {
+    await assertPublicHost(url, resolveHost)
     let res: Response
     try {
       res = await fetch(url.href, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(PAGE_MS)]),

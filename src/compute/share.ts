@@ -95,8 +95,7 @@ export function setShare(store: Store, sessionId: string, share: Share) { store.
  * inside its share). Nothing for a conversation that leads, or one no share was set for.
  */
 export function shareOf(store: Store, sessionId: string | undefined): { share: Share; owner: string } | undefined {
-  const parents = new Map(store.sessions(1000).map(r => [r.id, r.parentId]))
-  for (let id = sessionId, n = 0; id && n < 8; id = parents.get(id), n++) {
+  for (let id = sessionId, n = 0; id && n < 8; id = store.session(id)?.parentId, n++) {
     const share = store.get<Share | null>(shareKey(id), null)
     if (share && Array.isArray(share.machines)) return { share, owner: id }
   }
@@ -118,7 +117,7 @@ export function changedUnheard(store: Store, sessionId: string | undefined): Sha
 }
 
 /** Every path of a lead that has a share, with it. `all` is the list of conversations, where the caller has read it. */
-export function sharesOf(store: Store, leadId: string, all = store.sessions(1000)): Array<{ sessionId: string; status: string; share: Share }> {
+export function sharesOf(store: Store, leadId: string, all = store.sessions(1_000_000)): Array<{ sessionId: string; status: string; share: Share }> {
   return all.filter(r => r.parentId === leadId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).flatMap(r => {
     const share = store.get<Share | null>(shareKey(r.id), null)
     return share && Array.isArray(share.machines) ? [{ sessionId: r.id, status: r.status, share }] : []
@@ -225,9 +224,9 @@ export interface SharesNow {
  * one that leads reads this (roguescientist compute shares, roguescientist goal) and allots.
  */
 export function sharesNow(store: Store, leadId: string, jobs: ShareJob[], machines: string[], now = Date.now()): SharesNow {
-  const rows = store.sessions(1000), kin = new Map(rows.map(r => [r.id, r.parentId]))
+  const rows = store.sessions(1_000_000), kin = new Map(rows.map(r => [r.id, r.parentId]))
   const under = (id: string | undefined, owner: string) => { for (let x = id, n = 0; x && n < 8; x = kin.get(x), n++) if (x === owner) return true; return false }
-  const paths: ShareUse[] = sharesOf(store, leadId).map(x => {
+  const paths: ShareUse[] = sharesOf(store, leadId, rows).map(x => {
     const mine = jobs.filter(j => under(j.sessionId, x.sessionId))
     const live = mine.filter(j => j.status === "running" || j.status === "queued"), running: Record<string, number> = {}
     for (const j of live) running[j.machine] = (running[j.machine] ?? 0) + 1

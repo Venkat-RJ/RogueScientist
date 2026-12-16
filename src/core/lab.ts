@@ -870,7 +870,7 @@ export class Lab {
   }
 
   private onEvent(s: LiveSession, e: AgentEvent) {
-    if (e.type !== "raw") s.heardAt = Date.now()
+    if (e.type !== "raw" && !(e.type === "notice" && e.wait)) s.heardAt = Date.now()
     // a command left running in the background that the agent now says did not finish: told once the row says so
     let jobEnd: { row: Tool; job: JobState } | undefined
     switch (e.type) {
@@ -1410,6 +1410,45 @@ export class Lab {
     setTimeout(() => { if (s.turnBoundary === turn && busy(s.record)) this.endTurn(s, { type: "turn-end", reason: "cancelled" }) }, 4000)
   }
 
+  /**
+   * Release the live connection (and, when not visible on screen, the in-memory transcript) of a settled session such
+   * as a finished sub-agent, view from outside, or survey. The transcript stays in SQLite and reloads on demand if opened.
+   */
+  /**
+   * Release the live provider connection (ModelSession, ClaudeRoute cache snapshots, CodexThread, or ACP child
+   * process) of a settled session. Also trims in-memory transcripts of older idle non-visible sub-agents once more
+   * than 32 accumulate, reloading them from SQLite on demand if opened later.
+   */
+  closeIdle(sessionId: string) {
+    const s = this.live.get(sessionId)
+    if (!s || busy(s.record) || s.pending.length) return
+    if (s.dirty.size || s.unsaved !== undefined) this.flushOne(s)
+    const conn = s.conn
+    s.unsubscribe?.()
+    s.conn = undefined
+    s.unsubscribe = undefined
+    if (conn) void conn.close().catch(() => {})
+    s.history = []
+    s.historyLoaded = false
+    s.connFrom = 0
+    this.counted.delete(sessionId)
+    const idleHelpers: LiveSession[] = []
+    for (const live of this.live.values()) {
+      if (live.record.parentId && live.loaded && !live.conn && !busy(live.record) && !live.pending.length && !this.isVisible(live.record.id)) {
+        idleHelpers.push(live)
+      }
+    }
+    if (idleHelpers.length > 32) {
+      idleHelpers.sort((a, b) => a.record.updatedAt - b.record.updatedAt)
+      for (const old of idleHelpers.slice(0, idleHelpers.length - 32)) {
+        if (old.dirty.size || old.unsaved !== undefined) this.flushOne(old)
+        old.items = []
+        old.seq.clear()
+        old.loaded = false
+      }
+    }
+  }
+
   /** Stop the agent process behind a session. The conversation stays and can be continued later if the provider can resume. */
   async terminate(sessionId: string) {
     const s = this.live.get(sessionId)
@@ -1523,6 +1562,7 @@ export class Lab {
     const id = s.record.id
     this.gone.add(id)
     this.live.delete(id)
+    this.counted.delete(id)
     for (const req of s.pending) this.answerQuestion(id, req.id, undefined)
     this.attention = this.attention.filter(a => a.sessionId !== id)
     s.unsubscribe?.()
@@ -1549,6 +1589,7 @@ export class Lab {
     for (const req of s?.pending ?? []) this.answerQuestion(sessionId, req.id, undefined)
     void this.terminate(sessionId)
     this.live.delete(sessionId)
+    this.counted.delete(sessionId)
     this.attention = this.attention.filter(a => a.sessionId !== sessionId)
     this.bus.emit("sessions"); this.bus.emit("attention")
     for (const listener of this.onSessionDeleted) { try { listener(sessionId) } catch { /* a listener's problem is not the deletion's */ } }
@@ -1661,6 +1702,9 @@ export class Lab {
       // Every agent has been told to stop by the time this gives up (the adapters ask after 300 ms). One that needs
       // longer to wind down finishes that on its own; waiting for it only kept the terminal for another second.
       try { await Promise.race([s.conn?.close(), new Promise(r => setTimeout(r, 700))]) } catch { /* ignore */ }
+    }))
+    await Promise.all([...this.providers.values()].map(async p => {
+      try { await Promise.race([p.shutdown?.(), new Promise(r => setTimeout(r, 700))]) } catch { /* ignore */ }
     }))
     this.flush()
     // nothing of this process is in progress any more; whatever still carries its mark was left behind

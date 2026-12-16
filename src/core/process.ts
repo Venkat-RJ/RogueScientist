@@ -37,9 +37,10 @@ export function childEnv(extra: Record<string, string> = {}): Record<string, str
   return { ...env, ...extra }
 }
 /** Environment for commands a model runs through Rogue Scientist's own tools: the same, minus anything that looks like a credential. */
+const CREDENTIAL_ENV = /(?:^|_)(?:API_?KEY|AUTH_?TOKEN|OAUTH_?TOKEN|ACCESS_?TOKEN|SESSION_?TOKEN|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CLIENT_KEY|CREDENTIALS?|PRIVATE_KEY|ACCESS_KEY|KAGGLE_KEY|BEARER|COOKIE)(?:$|_)/i
 export function toolEnv(): Record<string, string> {
   const env = childEnv()
-  for (const k of Object.keys(env)) if (/(API_?KEY|AUTH_TOKEN|OAUTH_TOKEN|ACCESS_TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CLIENT_KEY|CREDENTIALS)/i.test(k)) delete env[k]
+  for (const k of Object.keys(env)) if (CREDENTIAL_ENV.test(k)) delete env[k]
   return env
 }
 /** Split a byte stream into lines, tolerating chunks that end mid-line. */

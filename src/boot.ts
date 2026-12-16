@@ -120,6 +120,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
   // between turns may have been cleared by the person, and a headless run ends with its one turn.
   let closing = false
   const rowsAsked = new Set<string>(), rowsOwed = new Map<string, { cwd: string; text: string }>(), lastEnd = new Map<string, string>()
+  lab.onSessionDeleted.push(id => { rowsAsked.delete(id); rowsOwed.delete(id); lastEnd.delete(id) })
   const working = (id: string) => { const st = lab.session(id)?.record.status; return st === "working" || st === "waiting" }
   // Before the watch's own listener: when it reports what a turn's end showed, how that turn ended is known already.
   lab.onTurnEnd.push((s, end) => {
@@ -1025,6 +1026,14 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
         const boards = refused.filter(r => r.what === "board").map(r => r.why), blocks = refused.filter(r => r.what !== "board")
         await lab.send(id, feedbackText(board, problems, files, { refused: boards, blocks, fault, layout, seen: facts?.item === item ? facts.dir : undefined }), { source: "collab", from: "Rogue Scientist" })
       })().catch(err => { reviewed.delete(key); lab.addNotice(id, "warn", `The board's files could not be looked at: ${(err as Error).message}`) })
+    })
+    lab.onSessionDeleted.push(id => {
+      historyTold.delete(id); columned.delete(id); ideasPut.delete(id); ideasMoved.delete(id)
+      spentPut.delete(id); rowsDone.delete(id); offered.delete(id); goalMissed.delete(id)
+      lookedFor.delete(id); scored.delete(id); judgeSaid.delete(id); claimSeen.delete(id)
+      claimAsked.delete(id); said.delete(id)
+      for (const k of [...reviewed]) if (k.startsWith(`${id}:`)) reviewed.delete(k)
+      for (const k of [...shortAt.keys()]) if (k.startsWith(`${id}:`)) shortAt.delete(k)
     })
   }
   /**

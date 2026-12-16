@@ -70,7 +70,22 @@ export function inside(cwd: string, path: unknown): string {
 }
 const str = (description: string) => ({ type: "string", description })
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false })
-const cap = (s: string, n = 30_000) => (s.length > n ? s.slice(0, n) + `\n… ${s.length - n} more characters` : s)
+const MAX_FILE_BYTES = 10 * 1024 * 1024
+/** Keep both the beginning and end of long outputs so final scores, tracebacks, stderr, and sandbox notices survive. */
+const cap = (s: string, n = 30_000) => {
+  if (s.length <= n) return s
+  const head = Math.floor(n * 0.3), tail = n - head
+  return `${s.slice(0, head)}\n… ${s.length - n} more characters omitted …\n${s.slice(-tail)}`
+}
+function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
+  if (!pid || pid < 2) return
+  try { process.kill(-pid, signal) } catch { try { process.kill(pid, signal) } catch { /* already gone */ } }
+}
+function readSmallText(full: string, display: string): string {
+  const st = statSync(full)
+  if (st.size > MAX_FILE_BYTES) throw new Error(`${display} is ${(st.size / (1024 * 1024)).toFixed(1)} MB, larger than the ${MAX_FILE_BYTES / (1024 * 1024)} MB limit for direct file reading. Use run_command (head, tail, sed, or python) to inspect slices.`)
+  return readFileSync(full, "utf8")
+}
 
 function editDiff(path: string, before: string, after: string): string {
   const a = before.split("\n"), b = after.split("\n")
@@ -90,8 +105,9 @@ export const TOOLS: ToolSpec[] = [
     parameters: obj({ path: str("File path relative to the working directory"), offset: { type: "integer" }, limit: { type: "integer" } }, ["path"]),
     title: a => `Read ${a?.path ?? ""}`,
     async run(a, cwd) {
-      const lines = readFileSync(inside(cwd, a.path), "utf8").split("\n")
-      const offset = Math.max(1, Number(a.offset) || 1), limit = Math.min(2000, Number(a.limit) || 400)
+      const full = inside(cwd, a.path)
+      const lines = readSmallText(full, String(a.path)).split("\n")
+      const offset = Math.max(1, Number(a.offset) || 1), limit = Math.max(1, Math.min(2000, Number(a.limit) || 400))
       const slice = lines.slice(offset - 1, offset - 1 + limit)
       return { ok: true, output: cap(slice.join("\n")) + (offset - 1 + limit < lines.length ? `\n… ${lines.length - (offset - 1 + limit)} more lines` : "") }
     },
@@ -116,10 +132,24 @@ export const TOOLS: ToolSpec[] = [
       const dir = inside(cwd, a.path || ".")
       const rg = Bun.which("rg")
       const cmd = rg ? [rg, "-n", "--no-heading", "--max-count", "50", "--max-columns", "300", "-e", String(a.pattern), "."] : ["grep", "-rnE", "--exclude-dir=.git", "--exclude-dir=node_modules", "-e", String(a.pattern), "."]
-      const p = Bun.spawn(sandboxed(cmd, [cwd]), { cwd: dir, stdout: "pipe", stderr: "pipe", env: toolEnv(), signal })
-      const out = await new Response(p.stdout).text()
-      await p.exited
-      return { ok: true, output: cap(out.split("\n").slice(0, 200).join("\n")) || "No matches" }
+      const p = Bun.spawn(sandboxed(cmd, [cwd]), { cwd: dir, stdout: "pipe", stderr: "ignore", env: toolEnv(), detached: true })
+      let timedOut = false
+      let force: ReturnType<typeof setTimeout> | undefined
+      const stop = () => { killGroup(p.pid, "SIGTERM"); force ??= setTimeout(() => killGroup(p.pid, "SIGKILL"), 2000) }
+      const timer = setTimeout(() => { timedOut = true; stop() }, 30_000)
+      signal.addEventListener("abort", stop, { once: true })
+      try {
+        const out = await new Response(p.stdout).text()
+        await p.exited
+        signal.throwIfAborted()
+        const trimmed = cap(out.split("\n").slice(0, 200).join("\n"))
+        if (timedOut) return { ok: false, output: [trimmed, "Search timed out after 30 seconds."].filter(Boolean).join("\n") }
+        return { ok: true, output: trimmed || "No matches" }
+      } finally {
+        clearTimeout(timer)
+        if (force) clearTimeout(force)
+        signal.removeEventListener("abort", stop)
+      }
     },
   },
   // The web, for every agent whatever its own service can do. Both are kept in the project's record of prior work
@@ -163,7 +193,7 @@ export const TOOLS: ToolSpec[] = [
     parameters: obj({ path: str("File path"), content: str("Full file content") }, ["path", "content"]),
     title: a => `Write ${a?.path ?? ""}`,
     preview(a, cwd) {
-      try { const full = inside(cwd, a.path); return editDiff(String(a.path), existsSync(full) ? readFileSync(full, "utf8") : "", String(a.content ?? "")) } catch { return undefined }
+      try { const full = inside(cwd, a.path); return editDiff(String(a.path), existsSync(full) ? readSmallText(full, String(a.path)) : "", String(a.content ?? "")) } catch { return undefined }
     },
     async run(a, cwd) {
       const full = inside(cwd, a.path)
@@ -178,14 +208,19 @@ export const TOOLS: ToolSpec[] = [
     parameters: obj({ path: str("File path"), old_text: str("Exact text to replace"), new_text: str("Replacement") }, ["path", "old_text", "new_text"]),
     title: a => `Edit ${a?.path ?? ""}`,
     preview(a, cwd) {
-      try { const before = readFileSync(inside(cwd, a.path), "utf8"); return editDiff(String(a.path), before, before.replace(String(a.old_text), () => String(a.new_text))) } catch { return undefined }
+      try {
+        if (typeof a.old_text !== "string" || !a.old_text) return undefined
+        const before = readSmallText(inside(cwd, a.path), String(a.path))
+        return editDiff(String(a.path), before, before.replace(a.old_text, () => String(a.new_text ?? "")))
+      } catch { return undefined }
     },
     async run(a, cwd) {
       const full = inside(cwd, a.path)
-      const before = readFileSync(full, "utf8")
-      const count = before.split(String(a.old_text)).length - 1
+      if (typeof a.old_text !== "string" || !a.old_text) return { ok: false, output: "old_text must be a non-empty string" }
+      const before = readSmallText(full, String(a.path))
+      const count = before.split(a.old_text).length - 1
       if (count !== 1) return { ok: false, output: count === 0 ? "old_text was not found in the file" : `old_text matches ${count} times; include more context so it matches once` }
-      writeFileSync(full, before.replace(String(a.old_text), () => String(a.new_text)))
+      writeFileSync(full, before.replace(a.old_text, () => String(a.new_text ?? "")))
       return { ok: true, output: `Edited ${a.path}` }
     },
   },
@@ -198,8 +233,12 @@ export const TOOLS: ToolSpec[] = [
       const env = toolEnv()
       if (sessionId) env.ROGUESCIENTIST_SESSION_ID = sessionId
       // inside the fence of core/sandbox.ts: writes in the project, Rogue Scientist's home, the temporary folders and the caches
-      const p = Bun.spawn(sandboxed(["/bin/sh", "-c", String(a.command)], [cwd]), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env, signal })
-      const timer = setTimeout(() => p.kill(), 120_000)
+      const p = Bun.spawn(sandboxed(["/bin/sh", "-c", String(a.command)], [cwd]), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env, detached: true })
+      let timedOut = false
+      let force: ReturnType<typeof setTimeout> | undefined
+      const stop = () => { killGroup(p.pid, "SIGTERM"); force ??= setTimeout(() => killGroup(p.pid, "SIGKILL"), 2000) }
+      const timer = setTimeout(() => { timedOut = true; stop() }, 120_000)
+      signal.addEventListener("abort", stop, { once: true })
       // A command can leave a background child holding the pipes open (`server &`). Read until the shell
       // itself exits, allow a moment for the last output, then stop: the tool must always return.
       const drain = (stream: ReadableStream<Uint8Array>) => {
@@ -209,13 +248,21 @@ export const TOOLS: ToolSpec[] = [
         return { done, stop: () => reader.cancel().catch(() => {}), text: () => text }
       }
       const so = drain(p.stdout as ReadableStream<Uint8Array>), se = drain(p.stderr as ReadableStream<Uint8Array>)
-      const code = await p.exited
-      await Promise.race([Promise.all([so.done, se.done]), new Promise(r => setTimeout(r, 300))])
-      void so.stop(); void se.stop()
-      const out = so.text(), err = se.text()
-      clearTimeout(timer)
-      const fence = code === 0 ? undefined : fenceSaid(err || out, cwd)
-      return { ok: code === 0, exitCode: code, output: cap([out, err, fence].filter(Boolean).join("\n")) || "(no output)" }
+      try {
+        const code = await p.exited
+        await Promise.race([Promise.all([so.done, se.done]), new Promise(r => setTimeout(r, 300))])
+        void so.stop(); void se.stop()
+        signal.throwIfAborted()
+        const out = so.text(), err = se.text()
+        const fence = code === 0 ? undefined : fenceSaid(err || out, cwd)
+        const note = timedOut ? "Command timed out after 120 seconds." : undefined
+        return { ok: !timedOut && code === 0, exitCode: code, output: cap([out, err, note, fence].filter(Boolean).join("\n")) || "(no output)" }
+      } finally {
+        clearTimeout(timer)
+        if (force) clearTimeout(force)
+        signal.removeEventListener("abort", stop)
+        void so.stop(); void se.stop()
+      }
     },
   },
 ]

@@ -24,7 +24,7 @@ export async function openRouterBrowserLogin(
   const callback = Promise.withResolvers<string>()
   let accepted = false
   const server = Bun.serve({
-    hostname: "127.0.0.1", port: 0,
+    hostname: "localhost", port: 0,
     fetch(req) {
       const url = new URL(req.url)
       if (req.method !== "GET" || url.pathname !== path || accepted) return new Response("Unknown callback", { status: 404 })
@@ -50,6 +50,6 @@ export async function openRouterBrowserLogin(
     await saveKey(key)
   } finally {
     clearTimeout(timer)
-    await server.stop()
+    await server.stop(true)
   }
 }

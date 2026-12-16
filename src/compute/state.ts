@@ -58,6 +58,7 @@ const written = new Set<string>()
  *
  * The value is shared between looks and is for reading only. What changes a record reads it with readState.
  */
+const MAX_SEEN = 4096
 const seen = new Map<string, { ino: number; mtimeMs: number; size: number; value: unknown }>()
 export function seenState<T>(file: string): T | undefined {
   let at: { ino: number; mtimeMs: number; size: number } | undefined
@@ -68,7 +69,11 @@ export function seenState<T>(file: string): T | undefined {
   if (held && held.ino === at.ino && held.mtimeMs === at.mtimeMs && held.size === at.size) return held.value as T
   const value = readState<T>(file)
   if (value === undefined) seen.delete(file)
-  else seen.set(file, { ino: at.ino, mtimeMs: at.mtimeMs, size: at.size, value })
+  else {
+    seen.delete(file)
+    seen.set(file, { ino: at.ino, mtimeMs: at.mtimeMs, size: at.size, value })
+    while (seen.size > MAX_SEEN) seen.delete(seen.keys().next().value!)
+  }
   return value
 }
 /** Let go of the records under a folder that the last list of it no longer held. */
@@ -146,6 +151,7 @@ export function records<T>(folder: string, settled: (stored: T) => boolean): { r
   if (here.names !== found.names) {
     const now = new Set(found.names), before = new Set(here.names)
     for (const id of here.names) if (!now.has(id)) { if (here.rows.delete(id)) here.version++; here.open.delete(id); seen.delete(file(id)) }
+    forgetSeen(folder, new Set(found.names.map(file)))
     for (const id of found.names) if (!before.has(id)) { look(id); looked.add(id) }
     here.names = found.names
     here.next = 0
@@ -185,6 +191,22 @@ export function requestStop(directory: string) {
   closeSync(openSync(join(directory, "stop"), "a", 0o600))
 }
 
+const pidStarts = new Map<number, { value: string | undefined; at: number }>()
+function processStart(pid: number): string | undefined {
+  const now = Date.now(), cached = pidStarts.get(pid)
+  if (cached && now - cached.at < 1000) return cached.value
+  let value: string | undefined
+  try {
+    const res = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { stdin: "ignore", stdout: "pipe", stderr: "ignore" })
+    const text = res.success ? res.stdout.toString().trim() : ""
+    if (text) value = text
+  } catch { /* ps unavailable */ }
+  pidStarts.delete(pid)
+  pidStarts.set(pid, { value, at: now })
+  while (pidStarts.size > 256) pidStarts.delete(pidStarts.keys().next().value!)
+  return value
+}
+
 export function spawnWorker(root: string, kind: "job" | "lease", id: string, stateFile: string, recovering = false) {
   const log = openSync(join(dirname(stateFile), "worker.log"), "a", 0o600)
   try {
@@ -193,14 +215,25 @@ export function spawnWorker(root: string, kind: "job" | "lease", id: string, sta
       process.execPath, "--no-env-file", "--config=/dev/null", join(OWN_BIN, "..", "src", "compute", "worker.ts"),
       root, kind, id, ...(recovering ? ["recover"] : []),
     ], { stdin: "ignore", stdout: log, stderr: log, detached: true })
-    writeState(stateFile, { pid: proc.pid, at: Date.now() })
+    pidStarts.delete(proc.pid)
+    const started = processStart(proc.pid)
+    writeState(stateFile, { pid: proc.pid, at: Date.now(), ...(started ? { started } : {}) })
     proc.unref()
   } finally { closeSync(log) }
 }
 
 export function workerAlive(pidFile: string): boolean {
-  const worker = readState<{ pid: number; at: number }>(pidFile)
+  const worker = readState<{ pid: number; at: number; started?: string }>(pidFile)
   if (!worker || !Number.isSafeInteger(worker.pid) || worker.pid < 2) return false
-  try { process.kill(worker.pid, 0); return true }
-  catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM" }
+  try { process.kill(worker.pid, 0) }
+  catch (error) {
+    // ESRCH means gone; EPERM means the PID belongs to another user (PID reuse after crash/reboot).
+    if ((error as NodeJS.ErrnoException).code === "ESRCH" || (error as NodeJS.ErrnoException).code === "EPERM") return false
+    return false
+  }
+  if (worker.started) {
+    const current = processStart(worker.pid)
+    if (current && current !== worker.started) return false
+  }
+  return true
 }

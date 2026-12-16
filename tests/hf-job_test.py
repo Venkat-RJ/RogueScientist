@@ -206,6 +206,31 @@ class FilesInAndOut(JobLifecycle):
         self.assertEqual(result["status"], "failed")
         self.assertIn("never.txt", result["error"])
 
+    def test_refuses_public_staging_repo(self):
+        self.api.dataset_info = lambda repo: NS(private=False)
+        with self.assertRaises(ValueError):
+            worker.execute(self.api, self.root, False)
+        self.assertFalse(self.api.submissions)
+
+    def test_preserves_remote_outputs_when_download_fails(self):
+        orig_download = self.api.hf_hub_download
+        def flaky(repo, name, **kwargs):
+            if name.endswith("outputs.tar"):
+                raise RuntimeError("transient network drop")
+            return orig_download(repo, name, **kwargs)
+        self.api.hf_hub_download = flaky
+        with self.assertRaises(RuntimeError):
+            worker.execute(self.api, self.root, False)
+        self.assertEqual(self.api.deleted, [])
+
+    def test_recovery_does_not_clobber_existing_metrics_jsonl(self):
+        self.api.seen = {"out": ""}
+        (self.root / "hf-job.json").write_text(json.dumps(dict(namespace="offline", id="test-remote")))
+        (self.root / "metrics.jsonl").write_text('{"score": 0.99}\n')
+        self.api.states = ["COMPLETED"]
+        worker.execute(self.api, self.root, True)
+        self.assertEqual((self.root / "metrics.jsonl").read_text(), '{"score": 0.99}\n')
+
     # the lifecycle cases of the parent class are about a job without files: they are run there
     def test_output_and_recovery_do_not_resubmit(self): pass
     def test_approval_and_uncertain_dispatch(self): pass

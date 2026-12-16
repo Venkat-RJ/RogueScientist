@@ -143,8 +143,9 @@ export async function startCodexServer(cli: string, entries: CatalogEntry[], env
     let logged = ""
     void (async () => { try { for await (const line of linesOf(proc.stderr as unknown as AsyncIterable<Uint8Array>)) { const plain = line.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim(); if (plain) logged = plain } } catch { /* what Codex logs never fails a call */ } })()
     const quit = () => { if (proc.exitCode === null) void endChild(proc) }
-    process.once("exit", quit)
-    void proc.exited.then(() => { process.off("exit", quit); return rm(dir, { recursive: true, force: true }) }).catch(() => {})
+    const quitOnExit = () => { if (proc.exitCode === null) { try { proc.kill("SIGTERM") } catch { /* gone */ } } }
+    process.once("exit", quitOnExit)
+    void proc.exited.then(() => { process.off("exit", quitOnExit); return rm(dir, { recursive: true, force: true }) }).catch(() => {})
     server = new CodexServer({ write: line => { proc.stdin.write(line + "\n"); proc.stdin.flush() }, lines: linesOf(proc.stdout as unknown as AsyncIterable<Uint8Array>), stop: quit })
     let late: ReturnType<typeof setTimeout> | undefined
     try {
@@ -280,7 +281,7 @@ function codexServing() {
  *  fail again, and the turn of an agent, with all it had done in it, ends with a call that fails. */
 async function complete(request: CompletionRequest, wanted: Effort, route?: CodexRoute) {
   const once = async () => {
-    if (route) {
+    if (route && !request.summary) {
       try { return await callInThread(route, request, wanted) }
       catch (err) {
         if (!(err instanceof CodexServerGone) || request.signal.aborted) throw err
@@ -406,7 +407,8 @@ async function call(request: CompletionRequest, wanted: Effort) {
       let rest = ""
       const take = (line: string) => {
         if (!line.trim()) return
-        const event = JSON.parse(line)
+        let event: any
+        try { event = JSON.parse(line) } catch { return }
         events.push(event)
         if (event.type === "error" && typeof event.message === "string") request.emit({ type: "notice", level: "info", text: `Codex: ${event.message.slice(0, 300)}` })
       }
@@ -483,6 +485,13 @@ export function codexModelProvider(maxRounds: number, wanted: Effort): Provider 
       const close = session.close.bind(session)
       session.close = async () => { route?.thread.leave(); await close() }
       return session
+    },
+    async shutdown() {
+      const current = serving
+      serving = undefined
+      if (!current) return
+      const running = await current.catch(() => undefined)
+      running?.server.stop()
     },
   }
 }

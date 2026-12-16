@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 from kaggle import api
@@ -345,9 +346,13 @@ def main(directory, resume):
         # Kaggle counts the looks: with three notebooks watched, one of them an hour in its queue, it answered "429
         # Too Many Requests" and both watches of that queue ended as lost on that one answer (a live run,
         # 2026-12-09). "Not now" (too many requests, or its service did not answer) says nothing about the
-        # notebook: the look is made again after a wait that grows to two minutes, for as long as it takes.
+        # notebook: the look is made again after a wait that grows to two minutes, while checking stop/deadline.
         wait, said, signed = 15, False, False
         while True:
+            if (directory / "stop").exists():
+                return None
+            if began and time.time() > deadline + 60:
+                return None
             try:
                 return api.kernels_status(kernel)
             except Exception as error:
@@ -361,40 +366,50 @@ def main(directory, resume):
                 if not said:
                     said = True
                     note("Kaggle did not answer a look at the notebook (" + str(error)[:120] + "). Looking again after a wait: the notebook is where it was.")
-                time.sleep(wait)
+                slept = 0
+                while slept < wait:
+                    if (directory / "stop").exists() or (began and time.time() > deadline + 60):
+                        return None
+                    step = min(1, wait - slept)
+                    time.sleep(step)
+                    slept += step
                 wait = min(120, wait * 2)
     while True:
         reply = look()
-        state = reply.status.name.upper()
+        if reply is None:
+            state = "POLL_INTERRUPTED"
+        else:
+            state = reply.status.name.upper()
         if state in {"COMPLETE", "COMPLETED"}:
             break
-        if not began and state == "QUEUED":
-            if not waiting:
-                waiting = True
-                tell(status="queued")
-                note("Kaggle has taken the notebook and has not started it: it waits in Kaggle's queue. Its time limit runs from when Kaggle starts it.")
-        elif not began and "CANCEL" not in state and state not in {"ERROR", "FAILED"}:
-            began = time.time()
-            deadline = began + limit
-            attempt["startedAt"] = began
-            temp = receipt.with_suffix(".tmp")
-            temp.write_text(json.dumps(attempt))
-            temp.replace(receipt)
-            tell(status="running", startedAt=round(began * 1000), deadlineAt=round(deadline * 1000))
-            if waiting:
-                note("Kaggle started the notebook, " + str(max(1, round((began - sent) / 60))) + " min after this look at its queue began.")
-        if state in {"ERROR", "CANCELLED", "CANCELED", "CANCEL_ACKNOWLEDGED", "FAILED"}:
-            drop_dataset(attempt, record)
-            # A run that ended in an error on Kaggle said only "ERROR" here, and the agent that sent it had nothing
-            # to put right (a live run, 2026-12-07). What the notebook printed there is fetched into the job's
-            # log, and its last line is said with the failure.
-            said = "" if "CANCEL" in state else kernel_log(kernel, directory)
-            if said:
-                with Path(record["logPath"]).open("a") as log:
-                    log.write(said if said.endswith("\n") else said + "\n")
-            last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), "")
-            why = reply.failure_message or ("The notebook ended in an error on Kaggle" if state == "ERROR" else state)
-            return dict(status="cancelled" if "CANCEL" in state else "failed", error=why + (": " + last[:300] + " (roguescientist compute logs " + record["id"] + " has what it printed)" if last else ""))
+        if state != "POLL_INTERRUPTED":
+            if not began and state == "QUEUED":
+                if not waiting:
+                    waiting = True
+                    tell(status="queued")
+                    note("Kaggle has taken the notebook and has not started it: it waits in Kaggle's queue. Its time limit runs from when Kaggle starts it.")
+            elif not began and "CANCEL" not in state and state not in {"ERROR", "FAILED"}:
+                began = time.time()
+                deadline = began + limit
+                attempt["startedAt"] = began
+                temp = receipt.with_suffix(".tmp")
+                temp.write_text(json.dumps(attempt))
+                temp.replace(receipt)
+                tell(status="running", startedAt=round(began * 1000), deadlineAt=round(deadline * 1000))
+                if waiting:
+                    note("Kaggle started the notebook, " + str(max(1, round((began - sent) / 60))) + " min after this look at its queue began.")
+            if state in {"ERROR", "CANCELLED", "CANCELED", "CANCEL_ACKNOWLEDGED", "FAILED"}:
+                drop_dataset(attempt, record)
+                # A run that ended in an error on Kaggle said only "ERROR" here, and the agent that sent it had nothing
+                # to put right (a live run, 2026-12-07). What the notebook printed there is fetched into the job's
+                # log, and its last line is said with the failure.
+                said = "" if "CANCEL" in state else kernel_log(kernel, directory)
+                if said:
+                    with Path(record["logPath"]).open("a") as log:
+                        log.write(said if said.endswith("\n") else said + "\n")
+                last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), "")
+                why = reply.failure_message or ("The notebook ended in an error on Kaggle" if state == "ERROR" else state)
+                return dict(status="cancelled" if "CANCEL" in state else "failed", error=why + (": " + last[:300] + " (roguescientist compute logs " + record["id"] + " has what it printed)" if last else ""))
         # A stop: the library has no call that stops a pushed script (its cancel wants a session number that a push
         # does not give), so the notebook itself is removed from Kaggle, and with it the run and the files that were
         # sent. Only a notebook Rogue Scientist made for this job is ever removed. If Kaggle refuses, that is said as it is.
@@ -409,6 +424,15 @@ def main(directory, resume):
             receipt.write_text(json.dumps(dict(attempt, removed=True)))
             return dict(status="cancelled", error="Stopped: the notebook was removed from Kaggle" + (", with the files that were sent." if attempt.get("datasetRemoved") else "."))
         if began and time.time() > deadline + 60:
+            # Best-effort cleanup of a timed-out Rogue Scientist notebook so it does not keep burning quota.
+            try:
+                if attempt["kernel"].split("/")[-1] == "roguescientist-" + record["id"]:
+                    api.kernels_delete(attempt["kernel"], no_confirm=True)
+                    drop_dataset(attempt, record)
+                    receipt.write_text(json.dumps(dict(attempt, removed=True)))
+                    return dict(status="cancelled", error="Kaggle notebook exceeded its time limit and was removed.")
+            except Exception:
+                pass
             return dict(status="disconnected", recoverable=True, error="Kaggle has not said that the notebook ended, though its time limit has passed. roguescientist compute recover " + record["id"] + " looks again, fetches what it wrote and removes the files that were sent.")
         # in Kaggle's queue nothing is lost by looking less often; once it runs, its end is seen within seconds
         time.sleep(4 if began else 20)
@@ -417,23 +441,26 @@ def main(directory, resume):
         receipt.write_text(json.dumps(attempt))
     destination = directory / "download"
     destination.mkdir(exist_ok=True)
-    api.kernels_output(kernel, str(destination), file_pattern=r"^roguescientist-(result\.json|out\.tar)$", force=True)
-    result = json.loads((destination / "roguescientist-result.json").read_text())
-    output = Path(record["outputDir"]).resolve()
-    if result["outputs"]:
-        import tarfile
-        wanted = set(result["outputs"])
-        # What comes back is written file by file under the job's own output directory, and nowhere else.
-        with tarfile.open(destination / "roguescientist-out.tar") as pack:
-            for member in pack:
-                name = member.name
-                path = output / name
-                if not member.isfile() or name not in wanted or path.resolve() != path or not path.is_relative_to(output) or ".." in path.parts or name == "run.log":
-                    raise ValueError("Invalid artifact path from Kaggle")
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with pack.extractfile(member) as source, path.open("wb") as target:
-                    while chunk := source.read(1024 * 1024):
-                        target.write(chunk)
+    try:
+        api.kernels_output(kernel, str(destination), file_pattern=r"^roguescientist-(result\.json|out\.tar)$", force=True)
+        result = json.loads((destination / "roguescientist-result.json").read_text())
+        output = Path(record["outputDir"]).resolve()
+        if result["outputs"]:
+            import tarfile
+            wanted = set(result["outputs"])
+            # What comes back is written file by file under the job's own output directory, and nowhere else.
+            with tarfile.open(destination / "roguescientist-out.tar") as pack:
+                for member in pack:
+                    name = member.name
+                    path = output / name
+                    if not member.isfile() or name not in wanted or path.resolve() != path or not path.is_relative_to(output) or ".." in path.parts or name == "run.log":
+                        raise ValueError("Invalid artifact path from Kaggle")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with pack.extractfile(member) as source, path.open("wb") as target:
+                        while chunk := source.read(1024 * 1024):
+                            target.write(chunk)
+    finally:
+        shutil.rmtree(destination, ignore_errors=True)
     with Path(record["logPath"]).open("a") as log:
         log.write(result["logs"])
     usage = result.get("usage") if isinstance(result.get("usage"), dict) else None

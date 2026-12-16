@@ -84,11 +84,15 @@ export function readHead(path: string, size: number, window: number): { lines: s
  * read-only mode (SQLite's journal check fails there); the immutable form reads the file as it stands.
  */
 export function readForeignDb<T>(file: string, read: (db: Database) => T): T {
-  let db = new Database(file, { readonly: true })
-  try { db.query("SELECT 1 FROM sqlite_master LIMIT 1").get() }
-  catch {
-    db.close()
-    db = new Database(`file:${encodeURI(file).replace(/\?/g, "%3f").replace(/#/g, "%23")}?mode=ro&immutable=1`, { readonly: true })
+  // Try immutable=1 first so SQLite never creates or touches -shm/-wal files inside another application's directory.
+  const uri = `file:${encodeURI(file).replace(/\?/g, "%3f").replace(/#/g, "%23")}?mode=ro&immutable=1`
+  let db: Database
+  try {
+    db = new Database(uri, { readonly: true })
+    db.query("SELECT 1 FROM sqlite_master LIMIT 1").get()
+  } catch {
+    db = new Database(file, { readonly: true })
+    db.query("SELECT 1 FROM sqlite_master LIMIT 1").get()
   }
   try { return read(db) } finally { db.close() }
 }

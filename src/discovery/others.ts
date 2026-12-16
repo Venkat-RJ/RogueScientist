@@ -8,7 +8,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import type { Item, NativeSessionRef } from "../core/types"
-import { cleanTitle, readForeignDb, readHead, stampOf, str, type HistorySource } from "./types"
+import { cleanTitle, readBytes, readForeignDb, readHead, stampOf, str, type HistorySource } from "./types"
 
 type Changed = Array<NativeSessionRef & { fileMtime: number }>
 const clip = (text: string, n = 20_000) => (text.length > n ? text.slice(0, n) + "\n… truncated …" : text)
@@ -132,10 +132,15 @@ export function piHistory(root = join(process.env.PI_CODING_AGENT_DIR || join(ho
       }
       return { changed, removed: [...known.keys()].filter(p => !seen.has(p)) }
     },
-    async load(ref) {
+    async load(ref, opts) {
       const items: Item[] = []
       let n = 0
-      for (const l of readFileSync(ref.path, "utf8").split("\n")) {
+      const capBytes = opts?.tailOnly ? 1024 * 1024 : 8 * 1024 * 1024
+      const size = statSync(ref.path).size
+      const raw = size > capBytes
+        ? (() => { const s = readBytes(ref.path, size - capBytes, capBytes).toString("utf8"); const nl = s.indexOf("\n"); return nl >= 0 ? s.slice(nl + 1) : s })()
+        : readFileSync(ref.path, "utf8")
+      for (const l of raw.split("\n")) {
         let j: any
         try { j = JSON.parse(l) } catch { continue }
         if (j?.type !== "message" || !j.message) continue

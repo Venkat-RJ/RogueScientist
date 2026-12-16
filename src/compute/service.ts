@@ -230,14 +230,15 @@ export class ComputeService {
   hfMachines() { return hfHardware() }
 
   /**
-   * What the Hugging Face jobs running now can still cost: each may run to the end of its time. The balance the
-   * provider reports (hf.ts) does not yet show that, so it is kept back from what a new job may take.
+   * What the Hugging Face jobs running (or disconnected while still billing remotely) can cost: each may run to the
+   * end of its time. The provider's live balance does not reflect unsettled running jobs yet, so the full ceiling
+   * stays reserved until the job settles.
    */
   hfHeld(): number {
     return this.listJobs().reduce((sum, job) => {
-      if (job.provider !== "hf" || !job.hf || !activeJob(job)) return sum
+      if (job.provider !== "hf" || !job.hf || (!activeJob(job) && job.status !== "disconnected")) return sum
       const most = job.hf.microUsdPerMinute / 1_000_000 * Math.max(0, ((job.deadlineAt ?? job.createdAt) - job.createdAt) / 60_000)
-      return sum + Math.max(0, most - (job.usage?.estimatedUsd ?? 0))
+      return sum + Math.max(0, most)
     }, 0)
   }
 
@@ -269,8 +270,8 @@ export class ComputeService {
     const before = operation && atomically(this.root, () => this.existingOperation(operation))
     if (before) return { job: before, rate, most, left: credit.left }
     if (most > credit.left) throw new Error(`This job could cost up to $${money(most)} (${flavor.trim()} for ${spec.maxMinutes} minutes), and about $${money(credit.left)} of the account's credit is free${credit.held ? " (the jobs running now can still cost $" + money(credit.held) + ")" : ""}. Nothing was started. A smaller machine or a shorter time fits; roguescientist compute prices lists them.`)
-    const job = await this.createJob({ ...spec, runtimeId: "hf" }, approval, operation)
-    return { job, rate, most, left: credit.left - most }
+    const job = await this.createJob({ ...spec, runtimeId: "hf" }, approval, operation, { balance: credit.balance, most, flavor: flavor.trim(), minutes: spec.maxMinutes })
+    return { job, rate, most, left: Math.max(0, credit.balance - this.hfHeld()) }
   }
 
   async submitApprovedHf(spec: ComputeRequest, approval: HfApproval) {
@@ -281,7 +282,7 @@ export class ComputeService {
     return this.createJob(spec, approval)
   }
 
-  private async createJob(spec: ComputeRequest, hf?: HfApproval, named?: ReturnType<typeof operationFor>): Promise<ComputeJob> {
+  private async createJob(spec: ComputeRequest, hf?: HfApproval, named?: ReturnType<typeof operationFor>, hfBudget?: { balance: number; most: number; flavor: string; minutes: number }): Promise<ComputeJob> {
     const { argv, runtimeId, name } = spec
     if (process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1" && runtimeId !== "local") throw new Error("This run is restricted to the local CPU.")
     if (!Array.isArray(argv) || argv.length === 0 || !argv[0] || argv.some(word => typeof word !== "string" || word.includes("\0"))) {
@@ -348,6 +349,13 @@ export class ComputeService {
       // two submissions under one name that arrive together: the second finds the first here
       const before = this.existingOperation(operation)
       if (before) return before
+      // Re-verify HF prepaid credit ceiling inside the coordination lock so concurrent submissions cannot overspend.
+      if (hfBudget) {
+        const heldNow = this.hfHeld(), leftNow = Math.max(0, hfBudget.balance - heldNow)
+        if (hfBudget.most > leftNow) {
+          throw new Error(`This job could cost up to $${money(hfBudget.most)} (${hfBudget.flavor} for ${hfBudget.minutes} minutes), and about $${money(leftNow)} of the account's credit is free${heldNow ? " (the jobs running now can still cost $" + money(heldNow) + ")" : ""}. Nothing was started. A smaller machine or a shorter time fits; roguescientist compute prices lists them.`)
+        }
+      }
       const id = operation?.id ?? newId("job"), directory = this.directory("jobs", id)
       const results = join(project, ".roguescientist-compute")
       mkdirSync(results, { recursive: true, mode: 0o700 })
@@ -433,6 +441,7 @@ export class ComputeService {
       let log = ""
       try { log = this.logs(job.id) } catch { /* no log to read: the job's own error is the reason */ }
       this.whys.set(job.id, failureReason(job.error, log))
+      while (this.whys.size > 512) this.whys.delete(this.whys.keys().next().value!)
     }
     return this.whys.get(job.id)
   }

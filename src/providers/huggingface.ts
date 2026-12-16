@@ -114,10 +114,13 @@ export async function connectHuggingFace(pasted: string, ask: typeof fetch = fet
   catch (err) { throw new Error(`Could not reach Hugging Face to check the token: ${(err as Error).message}`) }
   await res.body?.cancel().catch(() => {})
   if (res.status === 401 || res.status === 403) throw new Error(`Hugging Face did not accept this token (HTTP ${res.status}). Make a new one at ${HF_TOKENS_URL}. Nothing was saved.`)
+  if (!res.ok) throw new Error(`Hugging Face could not verify this token (HTTP ${res.status}). Try again later. Nothing was saved.`)
   await save(key)
 }
 
 export function huggingFaceProvider(maxRounds: number): Provider {
+  let listed: ModelInfo[] | undefined
+  const listModels = async () => { try { listed = await huggingFaceModels() } catch { /* keep what was listed */ } return listed ?? [] }
   const base = endpointProvider("huggingface", endpoint, maxRounds, async () => {
     const has = await huggingFaceKeyFrom()
     if (!has) throw new Error(NO_KEY)
@@ -129,8 +132,7 @@ export function huggingFaceProvider(maxRounds: number): Provider {
       if (mode !== "prepaid") throw new Error(`Hugging Face's models are paid for, and on your sign-in Rogue Scientist asks them only where the account pays from prepaid credit, so that no more than that credit can be spent. ${mode ? `This account pays as "${mode}"` : "How this account pays could not be read"}.`)
     }
     return { "Content-Type": "application/json", Authorization: `Bearer ${has.key}` }
-  })
-  let listed: ModelInfo[] | undefined
+  }, listModels)
   return {
     ...base, description: "Open models through Hugging Face, paid from your credit there",
     note: "open models of many makers, each a choice of its own, answered by one of the providers Hugging Face sends a request to. Every request is paid from the credit on the person's Hugging Face account, by its tokens and at the price of the provider that answers: roguescientist compute credit says what is left",
@@ -140,7 +142,7 @@ export function huggingFaceProvider(maxRounds: number): Provider {
         : { installed: true, auth: "missing", blocked: "Sign in with hf auth login, or run roguescientist huggingface login in a terminal", detail: "You can also set HF_TOKEN" }
     },
     // the last list that came is kept for when Hugging Face does not answer
-    listModels: async () => { try { listed = await huggingFaceModels() } catch { /* keep what was listed */ } return listed ?? [] },
+    listModels,
     open: opts => base.open({ ...opts, model: opts.model || listed?.find(m => m.default)?.id || listed?.[0]?.id }),
   }
 }

@@ -367,6 +367,8 @@ export interface Provider {
   availability(): Promise<Availability>
   listModels(): Promise<ModelInfo[]>
   open(options: OpenOptions): AgentSession
+  /** Optional teardown for shared provider subprocesses (for example, a singleton app-server) on Lab shutdown. */
+  shutdown?(): Promise<void> | void
 }
 
 export type SessionStatus = "idle" | "working" | "waiting" | "error" | "ended"

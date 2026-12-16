@@ -60,7 +60,8 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
     process.kill(-pid, signal)
     return true
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === "ESRCH" || code === "EPERM") return false
     throw error
   }
 }
@@ -225,16 +226,29 @@ async function readLog(
  */
 export async function programsFromProject(argv: string[], copy: string, project: string): Promise<{ argv: string[]; taken: string[] }> {
   const taken: string[] = []
-  const out = await Promise.all(argv.map(async word => {
-    if (!word.includes("/") || isAbsolute(word) || word.startsWith("-") || word.includes("=")) return word
-    try { await lstat(join(copy, word)); return word } catch { /* not in the copy */ }
-    try {
-      const there = await stat(join(project, word))
-      if (!there.isFile() || !(there.mode & 0o111)) return word
-    } catch { return word }
-    taken.push(word)
-    return join(project, word)
-  }))
+  let root: string
+  try { root = await realpath(project) } catch { return { argv: [...argv], taken } }
+  // Only rewrite the executable entrypoint (argv[0]), never arbitrary data/flag arguments, and prevent "../" escapes.
+  // Keep the project-local path (not its symlink target) so virtualenv interpreters (.venv/bin/python) keep pyvenv.cfg.
+  const out = [...argv]
+  const word = out[0]
+  if (word && word.includes("/") && !isAbsolute(word) && !word.startsWith("-") && !word.includes("=")) {
+    let inCopy = false
+    try { await lstat(join(copy, word)); inCopy = true } catch { /* not in the copy */ }
+    if (!inCopy) {
+      try {
+        const candidate = resolve(root, word)
+        if (!isInside(root, candidate)) return { argv: out, taken }
+        const parentReal = await realpath(dirname(candidate))
+        if (parentReal !== root && !isInside(root, parentReal)) return { argv: out, taken }
+        const there = await stat(candidate)
+        if (there.isFile() && (there.mode & 0o111)) {
+          taken.push(word)
+          out[0] = join(project, word)
+        }
+      } catch { /* keep original word */ }
+    }
+  }
   return { argv: out, taken }
 }
 

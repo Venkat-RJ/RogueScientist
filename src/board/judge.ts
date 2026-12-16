@@ -14,13 +14,16 @@
  * judges (`disproved.json`), and the best row after it is the one judged next. The agent is told to take the row back
  * in the file itself, with a row of the form {"retracts": N, "note": "why"}.
  */
-import { closeSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs"
+import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
-import { isAbsolute, join } from "node:path"
+import { StringDecoder } from "node:string_decoder"
+import { isAbsolute, join, relative } from "node:path"
 import { rogueScientistHome } from "../store/paths"
 import { SCORE_FILE } from "../core/name"
 import { readScore, type ScoreRead, type ScoreRow } from "./score"
 import { precise } from "../core/format"
+import { toolEnv } from "../core/process"
+import { sandboxed } from "../core/sandbox"
 import { FEED_LIMITS, parseRow, type Disproved } from "./feed"
 import { rowHash } from "./row-identity"
 import { currentDigest } from "../research/verification-status"
@@ -171,10 +174,36 @@ export function scoreLines(cwd: string, name = SCORE_FILE): number | null | unde
  */
 export function scoreMark(cwd: string, n: number, name = SCORE_FILE): string | undefined {
   if (!(n > 0)) return undefined
+  let fd: number | undefined
   try {
-    const lines = readFileSync(join(cwd, name), "utf8").split("\n").map(t => t.trim()).filter(Boolean)
-    return lines.length < n ? undefined : createHash("sha256").update(lines.slice(0, n).join("\n")).digest("hex").slice(0, 16)
-  } catch { return undefined }
+    fd = openSync(join(cwd, name), "r")
+    const hash = createHash("sha256")
+    const decoder = new StringDecoder("utf8")
+    const buf = Buffer.allocUnsafe(64 * 1024)
+    let count = 0, rest = "", offset = 0
+    for (;;) {
+      const k = readSync(fd, buf, 0, buf.length, offset)
+      if (!k) break
+      offset += k
+      const chunk = rest + decoder.write(buf.subarray(0, k))
+      const parts = chunk.split("\n")
+      rest = parts.pop() ?? ""
+      for (const raw of parts) {
+        const line = raw.trim()
+        if (!line) continue
+        if (count > 0) hash.update("\n")
+        hash.update(line)
+        if (++count === n) return hash.digest("hex").slice(0, 16)
+      }
+    }
+    const tail = (rest + decoder.end()).trim()
+    if (tail) {
+      if (count > 0) hash.update("\n")
+      hash.update(tail)
+      count++
+    }
+    return count < n ? undefined : hash.digest("hex").slice(0, 16)
+  } catch { return undefined } finally { if (fd !== undefined) try { closeSync(fd) } catch { /* closed */ } }
 }
 /** The best row of a directory's score file: the first that has the best score, of the rows that count. */
 export function bestRow(cwd: string): { best: ScoreRow; goal: "min" | "max"; tried: number } | undefined {
@@ -187,11 +216,22 @@ export function judgeArgv(command: string, row: Record<string, unknown>): { argv
   const split = splitCommand(command)
   if ("error" in split) return split
   const missing: string[] = []
-  const argv = split.words.map(w => w.replace(/\{([A-Za-z_][\w.-]*)\}/g, (_m, name: string) => {
-    const v = row[name]
-    if (typeof v !== "string" && typeof v !== "number") { missing.push(name); return "" }
-    return String(v)
-  }))
+  let invalid: string | undefined
+  const argv = split.words.map(w => {
+    const wholePlaceholder = /^\{([A-Za-z_][\w.-]*)\}$/.test(w)
+    const filled = w.replace(/\{([A-Za-z_][\w.-]*)\}/g, (_m, name: string) => {
+      const v = row[name]
+      if (typeof v !== "string" && typeof v !== "number") { missing.push(name); return "" }
+      const s = String(v)
+      if (s.includes("\0")) { invalid ??= `the best row of ${SCORE_FILE} holds a NUL byte in "${name}"`; return "" }
+      if (wholePlaceholder && s.startsWith("-") && !Number.isFinite(Number(s))) {
+        invalid ??= `the best row of ${SCORE_FILE} holds "${s}" in "${name}", which starts with "-" and cannot fill a standalone argument`
+      }
+      return s
+    })
+    return filled
+  })
+  if (invalid) return { error: invalid }
   if (missing.length) return { error: `the best row of ${SCORE_FILE} has nothing in ${missing.map(m => `"${m}"`).join(", ")}, which the judge's command needs` }
   return { argv }
 }
@@ -229,6 +269,8 @@ export interface JudgedFile { path: string; sha256: string }
 export function judgeFiles(cwd: string, command: string, row: Record<string, unknown>): JudgedFile[] | undefined {
   const split = splitCommand(command), built = judgeArgv(command, row)
   if ("error" in split || "error" in built) return []
+  let root: string
+  try { root = realpathSync(cwd) } catch { root = cwd }
   const out: JudgedFile[] = [], seen = new Set<string>()
   for (const [i, word] of split.words.entries()) {
     if (!/\{[A-Za-z_][\w.-]*\}/.test(word)) continue
@@ -239,8 +281,12 @@ export function judgeFiles(cwd: string, command: string, row: Record<string, unk
       let file = false
       try { file = statSync(full).isFile() } catch { /* nothing there: a word */ }
       if (!file) continue
+      let real: string
+      try { real = realpathSync(full) } catch { return undefined }
+      const rel = relative(root, real)
+      if (rel.startsWith("..") || isAbsolute(rel)) return undefined
       let sha256: string | undefined
-      try { sha256 = currentDigest(full) } catch { /* not readable */ }
+      try { sha256 = currentDigest(real) } catch { /* not readable */ }
       if (!sha256) return undefined
       seen.add(path); out.push({ path, sha256 })
     }
@@ -335,12 +381,23 @@ export async function runJudge(cwd: string, timeoutMs = 10 * 60_000, of?: number
     const before = judgeFiles(cwd, setting.command, row)
     if (!before) return done({ ...base, ms: 0, failed: "a file the row names for it could not be read", tail: "" })
     let timedOut = false
-    const proc = Bun.spawn(built.argv, { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" })
-    const timer = setTimeout(() => { timedOut = true; try { proc.kill() } catch { /* gone */ } }, timeoutMs)
-    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
-    clearTimeout(timer)
+    let force: ReturnType<typeof setTimeout> | undefined
+    const proc = Bun.spawn(sandboxed(built.argv, [cwd]), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env: toolEnv(), detached: true })
+    const kill = (sig: NodeJS.Signals) => {
+      if (proc.pid && proc.pid >= 2) { try { process.kill(-proc.pid, sig); return } catch { /* fall back */ } }
+      try { proc.kill(sig) } catch { /* gone */ }
+    }
+    const timer = setTimeout(() => { timedOut = true; kill("SIGTERM"); force = setTimeout(() => kill("SIGKILL"), 2000) }, timeoutMs)
+    let out = "", err = "", code = -1
+    try {
+      ;[out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
+    } finally {
+      clearTimeout(timer)
+      if (force) clearTimeout(force)
+    }
     const ms = Date.now() - started, tail = (out + (err.trim() ? `\n${err}` : "")).trim().split("\n").slice(-6).join("\n").slice(-600)
     if (timedOut) return done({ ...base, ms, failed: `it was stopped after ${Math.round(timeoutMs / 60_000)} minutes`, tail })
+    if (code === 127 && /^env:\s+.*(?:No such file or directory|Permission denied)/i.test(err.trim())) return done({ ...base, ms, failed: `it could not be run: ${err.trim()}`, tail })
     if (code !== 0) return done({ ...base, ms, failed: `it ended with status ${code}`, tail })
     const number = numberIn(out)
     if (!number) return done({ ...base, ms, failed: "its last line holds no number", tail })

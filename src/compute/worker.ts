@@ -153,24 +153,34 @@ async function runLease(root: string, id: string, recovering: boolean) {
     }
   }
 
-  for (;;) {
-    runtime.status = "releasing"
-    save()
-    try {
-      await provider.release(runtime)
-      runtime.status = allocationError ? "failed" : "released"
-      runtime.error = allocationError
+  let interrupted = false
+  const interruptRelease = () => { interrupted = true }
+  process.on("SIGTERM", interruptRelease)
+  process.on("SIGINT", interruptRelease)
+  try {
+    for (let attempt = 0; attempt < 12 && !interrupted; attempt++) {
+      runtime.status = "releasing"
       save()
-      break
-    } catch (error) {
-      runtime.status = "disconnected"
-      runtime.error = `${allocationError ? allocationError + " " : ""}Release has not been confirmed. Rogue Scientist will retry. ${failure(error)}`
-      save()
-      await Bun.sleep(15_000)
+      try {
+        await provider.release(runtime)
+        runtime.status = allocationError ? "failed" : "released"
+        runtime.error = allocationError
+        save()
+        break
+      } catch (error) {
+        runtime.status = "disconnected"
+        runtime.error = `${allocationError ? allocationError + " " : ""}Release has not been confirmed. ${attempt < 11 && !interrupted ? "Rogue Scientist will retry." : "Recover or release the runtime to retry."} ${failure(error)}`
+        save()
+        if (attempt >= 11 || interrupted) break
+        await Bun.sleep(15_000)
+      }
     }
+  } finally {
+    process.off("SIGTERM", interruptRelease)
+    process.off("SIGINT", interruptRelease)
+    process.off("SIGTERM", stopHere)
+    process.off("SIGINT", stopHere)
   }
-  process.off("SIGTERM", stopHere)
-  process.off("SIGINT", stopHere)
 }
 
 if (import.meta.main) {

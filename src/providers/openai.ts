@@ -42,6 +42,8 @@ export interface CompletionRequest {
   emit(event: AgentEvent): void
   /** A summary was just put in place of the oldest part of these messages: they are not to be cut again for room. */
   summarised?: boolean
+  /** One-shot compaction summary request: must not overwrite live conversation thread or prompt-cache state. */
+  summary?: boolean
 }
 export type ModelReply = { text: string; calls: any[]; finishReason?: string; reasoningItems?: ModelMessage["reasoningItems"] }
 /** The endpoint said too many requests were made: a limit that passes, and when, where it said so. */
@@ -160,7 +162,7 @@ export class ModelSession implements AgentSession {
   private turn = 0
   /** Item ids must not repeat when a conversation is reopened in a new process. */
   private tag = Math.random().toString(36).slice(2, 8)
-  private totals = { input: 0, output: 0 }
+  private totals: { input: number; output: number; cached?: number } = { input: 0, output: 0 }
   subscribe = this.em.subscribe
 
   constructor(private opts: OpenOptions, private endpoint: EndpointConfig, private maxRounds: number, private id: string, private chatHeaders: ((model: string) => Promise<Record<string, string>>) | undefined, private listModels: () => Promise<ModelInfo[]>, private transport?: (request: CompletionRequest) => Promise<ModelReply>) {
@@ -204,6 +206,11 @@ export class ModelSession implements AgentSession {
     else if (!led && /\b(?:run|conduct|compare|benchmark)\b.{0,80}\b(?:experiments?|trials?|baselines?|benchmarks?)\b/i.test(prompt)) instruct(experimentSkill)
     const n = ++this.turn
     void (async () => {
+      const endTurn = (event: Extract<AgentEvent, { type: "turn-end" }>) => {
+        this.messages = this.messages.filter(m => !transient.has(m))
+        this.busy = false
+        emit(event)
+      }
       try {
         if (!this.opts.model) {
           const models = await this.listModels()
@@ -220,7 +227,7 @@ export class ModelSession implements AgentSession {
         emit({ type: "session", ...(asked ? { model: asked } : {}), cwd: this.opts.cwd, contextWindow: this.endpoint.context_window })
         for (let round = 0; ; round++) {
           // no number of tool calls ends a turn unless the person set one (limits.max_tool_rounds, 0: none)
-          if (this.maxRounds > 0 && round >= this.maxRounds) { emit({ type: "turn-end", reason: "limit", error: `Stopped after ${this.maxRounds} tool rounds (limits.max_tool_rounds).` }); return }
+          if (this.maxRounds > 0 && round >= this.maxRounds) { endTurn({ type: "turn-end", reason: "limit", error: `Stopped after ${this.maxRounds} tool rounds (limits.max_tool_rounds).` }); return }
           // What the person said meanwhile is read before the next request: every tool call of the last reply has its
           // answer by now, which a model needs before another message may follow.
           for (const said of this.steering.splice(0)) {
@@ -235,7 +242,7 @@ export class ModelSession implements AgentSession {
             // a reply that cannot be read is an error of the exchange, said back once whatever the work is: nothing ran
             if (!(error instanceof InvalidReplyFormat) || formatRetried) throw error
             formatRetried = true
-            instruct("The last response could not be parsed. Retry the intended action using the provider's required JSON format. No action from that response was executed.")
+            instruct(`The last response could not be parsed${error.why ? ` (${error.why})` : ""}. Retry the intended action using the provider's required JSON format. No action from that response was executed.`)
             continue
           }
           signal.throwIfAborted()
@@ -250,8 +257,8 @@ export class ModelSession implements AgentSession {
           }
           if (reply.finishReason === "length" || reply.finishReason === "content_filter") {
             if (reply.text) this.messages.push({ role: "assistant", content: reply.text })
-            if (reply.finishReason === "length") emit({ type: "turn-end", reason: "limit", error: "The endpoint stopped the reply at its token limit." })
-            else emit({ type: "turn-end", reason: "error", error: "The endpoint's content filter stopped the reply." })
+            if (reply.finishReason === "length") endTurn({ type: "turn-end", reason: "limit", error: "The endpoint stopped the reply at its token limit." })
+            else endTurn({ type: "turn-end", reason: "error", error: "The endpoint's content filter stopped the reply." })
             return
           }
           this.messages.push({ role: "assistant", content: reply.text || null, reasoningItems: reply.reasoningItems, ...(reply.calls.length ? { tool_calls: reply.calls } : {}) })
@@ -265,20 +272,20 @@ export class ModelSession implements AgentSession {
             const result = await scoreForRun(this.opts.cwd, started, jobs)
             if (result) {
               emit({ type: "notice", level: "info", text: `Verified local score ${result.score} for ${result.job} by ${result.verifier}.` })
-              emit({ type: "turn-end", reason: "completed" })
+              endTurn({ type: "turn-end", reason: "completed" })
               return
             }
           }
           if (!reply.calls.length) {
             // A reply that asks for sub agents is acted on when the turn ends. Held open here for a score, the request
             // was shown as made, the model was sent on alone, and no path ever started (a live run, 2026-12-07).
-            if (!scored || reply.text.includes("<roguescientist-delegate")) { emit({ type: "turn-end", reason: "completed" }); return }
+            if (!scored || reply.text.includes("<roguescientist-delegate")) { endTurn({ type: "turn-end", reason: "completed" }); return }
             if (/^\s*(?:\*\*)?blocked\s*:/i.test(reply.text)) {
-              emit({ type: "turn-end", reason: "error", error: reply.text.slice(0, 700) })
+              endTurn({ type: "turn-end", reason: "error", error: reply.text.slice(0, 700) })
               return
             }
             if (++idleReplies > 2) {
-              emit({ type: "turn-end", reason: "error", error: "Blocked: the model returned three replies without taking another action. No verified score was recorded for this run." })
+              endTurn({ type: "turn-end", reason: "error", error: "Blocked: the model returned three replies without taking another action. No verified score was recorded for this run." })
               return
             }
             emit({ type: "notice", level: "info", text: "The score is still unverified. Continuing the experiment." })
@@ -308,12 +315,12 @@ export class ModelSession implements AgentSession {
         }
       } catch (err) {
         const e = err as Error
-        if (e.name === "AbortError" || signal.aborted) emit({ type: "turn-end", reason: "cancelled" })
+        if (e.name === "AbortError" || signal.aborted) endTurn({ type: "turn-end", reason: "cancelled" })
         else if (e instanceof LimitReached) {
           emit({ type: "limits", windows: e.resetsAt ? [{ name: "requests", usedPercent: 100, resetsAt: e.resetsAt }] : [], reached: "request limit" })
-          emit({ type: "turn-end", reason: "limit", error: e.message })
+          endTurn({ type: "turn-end", reason: "limit", error: e.message })
         }
-        else emit({ type: "turn-end", reason: "error", error: e.message })
+        else endTurn({ type: "turn-end", reason: "error", error: e.message })
       } finally { this.messages = this.messages.filter(m => !transient.has(m)); this.busy = false }
     })()
   }
@@ -373,12 +380,17 @@ export class ModelSession implements AgentSession {
           continue
         }
         if (e instanceof AskAgain && !this.abort!.signal.aborted) {
-          // a wait the endpoint names is its own pace and is kept as often as it names one; with no time named the
-          // waits grow, and after the last of them the turn ends with what the endpoint said
-          const wait = e.waitMs ?? ASK_AGAIN.waits[unnamed++]
-          if (wait === undefined) throw e.gaveUp
-          if (e.waitMs !== undefined) unnamed = 0
-          emit({ type: "notice", level: "info", text: `${name} did not take the request now (${e.message.slice(0, 160)}). ${e.waitMs !== undefined ? `It asks to wait ${waitWords(wait)}` : `Waiting ${waitWords(wait)}`}, then asking again.` })
+          // a wait the endpoint names is its own pace and is kept as often as it names one: no count of them ends the
+          // turn (AGENTS.md: no count or cap ends an agent's work). A wait of nothing or less (a reset time already
+          // past) names no time: it would ask again at once, without end. With no time named the waits grow, and after
+          // the last of them the turn ends with what the endpoint said.
+          const named = e.waitMs !== undefined && e.waitMs > 0
+          const baseWait = named ? e.waitMs! : ASK_AGAIN.waits[unnamed++]
+          if (baseWait === undefined) throw e.gaveUp
+          if (named) unnamed = 0
+          const jitter = ASK_AGAIN.waits[0]! >= 1000 && baseWait >= 1000 ? Math.floor(Math.random() * 500) : 0
+          const wait = baseWait + jitter
+          emit({ type: "notice", level: "info", text: `${name} did not take the request now (${e.message.slice(0, 160)}). ${named ? `It asks to wait ${waitWords(wait)}` : `Waiting ${waitWords(wait)}`}, then asking again.`, wait: { seconds: Math.max(1, Math.ceil(wait / 1000)), tooMany: true } })
           await pause(wait, this.abort!.signal)
           if (this.abort!.signal.aborted) throw new DOMException("The operation was aborted.", "AbortError")
           continue
@@ -415,7 +427,7 @@ export class ModelSession implements AgentSession {
       try {
         emit({ type: "raw", direction: "out", data: `Summary of the ${span.to - span.from} oldest messages asked of ${this.opts.model}: ${encodeInput({ tools: [], messages: ask }).length.toLocaleString("en-US")} characters sent` })
         const reply = this.transport
-          ? await this.transport({ model: this.opts.model!, messages: ask, tools: [], signal: this.abort!.signal, id: `${id}-s`, emit: quiet, summarised: true })
+          ? await this.transport({ model: this.opts.model!, messages: ask, tools: [], signal: this.abort!.signal, id: `${id}-s`, emit: quiet, summary: true })
           : await this.request(`${id}-s`, quiet, { any: false }, ask)
         const summary = reply.text.trim()
         if (summary) {
@@ -429,17 +441,26 @@ export class ModelSession implements AgentSession {
         emit({ type: "raw", direction: "in", data: `No summary could be had (${(err as Error).message.replace(/\s+/g, " ").slice(0, 200)}). The conversation is cut to fit.` })
       }
     }
-    if (max !== undefined) {
-      const fit = fitHistory(sent(), max)
-      if (fit && fit.after < fit.before) { emit({ type: "notice", level: "info", text: fitNotice(name, max, fit, did ? undefined : grown) }); did ??= "cut" }
+    const targetMax = max ?? (!did ? Math.floor(before * 0.7) : undefined)
+    if (targetMax !== undefined) {
+      const fit = fitHistory(sent(), targetMax)
+      if (fit && fit.after < fit.before) { emit({ type: "notice", level: "info", text: fitNotice(name, targetMax, fit, did ? undefined : grown) }); did ??= "cut" }
     }
     return did
   }
 
   /** One request of the endpoint: for the conversation, or with `other` messages and no tools (the summary of its oldest part). */
   private async request(id: string, emit: (e: AgentEvent) => void, got: { any: boolean }, other?: ModelMessage[]): Promise<ModelReply> {
+    if (isAnthropicOrigin(this.endpoint.base_url)) return this.anthropicRequest(id, emit, got, other)
     const named = this.kept ?? this.opts.model
-    const messages = other ?? this.messages, tools = other ? [] : this.tools
+    const rawMessages = other ?? this.messages, tools = other ? [] : this.tools
+    // Strict OpenAI-compatible gateways reject mid-conversation "system" messages (such as compaction summaries or
+    // transient nudges); convert any system message after the leading system prefix into a user message on the wire.
+    let seenNonSystem = false
+    const messages = rawMessages.map(m => {
+      if (m.role !== "system") { seenNonSystem = true; return m }
+      return seenNonSystem ? { ...m, role: "user" as const } : m
+    })
     const body = {
       model: named, messages, stream: true, stream_options: { include_usage: true },
       // a conversation that only thinks sends no list of tools at all: an empty one is refused by some services
@@ -465,14 +486,17 @@ export class ModelSession implements AgentSession {
       // Too many requests is a usage limit and no fault of the turn: a free allowance of a few requests a day runs
       // out in the middle of a path. When it is back is taken from what the endpoint says, where it says so.
       const whole = await res.text().catch(() => ""), detail = whole.replace(/\s+/g, " ").slice(0, 300)
-      const reset = Number(res.headers.get("x-ratelimit-reset")), wait = askedToWait(res.headers, whole)
-      const resetsAt = Number.isFinite(reset) && reset > 0 ? (reset < 1e12 ? reset * 1000 : reset) : wait !== undefined && wait > 0 ? Date.now() + wait : undefined
+      const now = Date.now()
+      const reset = Number(res.headers.get("x-ratelimit-reset")), wait = askedToWait(res.headers, whole, now)
+      // x-ratelimit-reset may be relative seconds (< 1e9), Unix epoch seconds (1e9..1e12), or Unix epoch milliseconds (>= 1e12).
+      const resetAt = Number.isFinite(reset) && reset > 0 ? (reset < 1e9 ? now + reset * 1000 : reset < 1e12 ? reset * 1000 : reset) : undefined
+      const resetsAt = resetAt && resetAt > now ? resetAt : wait !== undefined && wait > 0 ? now + wait : undefined
       const limit = new LimitReached(`${this.endpoint.name ?? this.id} said its usage limit is reached (HTTP 429)${detail ? `: ${detail}` : ""}`, resetsAt)
       // a count by the minute, or an overloaded service, passes in seconds: the same request is made again then.
       // A time further off than that is a limit of the hour or the day, and the turn ends with it
-      const until = resetsAt !== undefined ? resetsAt - Date.now() : undefined
+      const until = resetsAt !== undefined ? resetsAt - now : undefined
       if (until !== undefined && until > WAITED_OUT_MS) throw limit
-      throw new AskAgain(`HTTP 429${detail ? `: ${detail}` : ""}`, until !== undefined ? Math.max(0, until) : undefined, limit)
+      throw new AskAgain(`HTTP 429${detail ? `: ${detail}` : ""}`, until !== undefined && until > 0 ? until : undefined, limit)
     }
     if (!res.ok || !res.body) {
       const whole = await res.text().catch(() => ""), detail = whole.slice(0, 400)
@@ -489,61 +513,70 @@ export class ModelSession implements AgentSession {
     let text = "", reasoning = ""
     let finishReason: string | undefined
     const calls: any[] = []
-    const counted = { input: 0, output: 0 }
+    const counted = { input: 0, output: 0, cached: 0 }
     const decoder = new TextDecoder()
     let buffer = ""
     const began = Date.now()
+    const processLine = (raw: string) => {
+      const line = raw.trim()
+      if (!line.startsWith("data:")) return
+      got.any = true
+      const data = line.slice(5).trim()
+      if (data === "[DONE]") return
+      let j: any
+      try { j = JSON.parse(data) } catch { return }
+      if (j.error) throw j.error.code === 429 ? new LimitReached(`${this.endpoint.name ?? this.id} said its usage limit is reached: ${String(j.error.message ?? "too many requests").slice(0, 300)}`) : new Refused(j.error.message ?? "The endpoint reported an error")
+      // a router answers with the model it chose: said once, since "the free router" names no model
+      if (typeof j.model === "string" && j.model && j.model !== this.routed && !j.model.startsWith(String(this.opts.model).replace(/:free$/, ""))) {
+        this.routed = j.model
+        const keep = /:free$/.test(j.model)
+        if (keep) this.kept = j.model
+        emit({ type: "notice", level: "info", text: `${this.endpoint.name ?? this.id} gave this request to ${j.model}.${keep ? " This conversation stays with it." : ""}` })
+      }
+      if (j.usage) {
+        // only numbers are counted: an endpoint may send anything here, and text added to a total makes nonsense of it
+        const sent = num(j.usage.prompt_tokens), made = num(j.usage.completion_tokens)
+        const cached = num(j.usage.prompt_tokens_details?.cached_tokens) ?? num(j.usage.cached_tokens)
+        // a service may say the count of one request more than once (Groq says it with the last words and again at the end): the last said is the request's, and it is counted once
+        if (sent !== undefined) { this.totals.input += sent - counted.input; counted.input = sent }
+        if (made !== undefined) { this.totals.output += made - counted.output; counted.output = made }
+        if (cached !== undefined) { this.totals.cached = (this.totals.cached ?? 0) + cached - counted.cached; counted.cached = cached }
+        // what fills the context is what this request sent and what came back; an endpoint that gives no total has given both parts
+        const contextTokens = num(j.usage.total_tokens) ?? (sent !== undefined || made !== undefined ? (sent ?? 0) + (made ?? 0) : undefined)
+        // a figure that is not known is left out of the event: named without a value, it would take away the one already shown
+        emit({ type: "usage", usage: { inputTokens: this.totals.input, outputTokens: this.totals.output, ...(this.totals.cached !== undefined ? { cachedTokens: this.totals.cached } : {}), ...(contextTokens !== undefined ? { contextTokens } : {}),
+          ...(num(this.endpoint.context_window) !== undefined ? { contextWindow: this.endpoint.context_window } : {}) } })
+      }
+      const choice = j.choices?.[0]
+      finishReason = str(choice?.finish_reason) ?? finishReason
+      const delta = choice?.delta
+      if (!delta) return
+      const r = delta.reasoning_content ?? delta.reasoning
+      if (typeof r === "string" && r) { reasoning += r; emit({ type: "reasoning-delta", id: id + "-r", text: r }) }
+      if (typeof delta.content === "string" && delta.content) { text += delta.content; emit({ type: "text-delta", id, text: delta.content }) }
+      for (const tc of delta.tool_calls ?? []) {
+        // argument fragments arrive keyed by index; fall back to matching by id or next slot when an endpoint omits index
+        let idx = typeof tc.index === "number" ? tc.index : (tc.id ? calls.findIndex(c => c?.id === tc.id) : -1)
+        if (idx < 0) idx = tc.id ? calls.length : Math.max(0, calls.length - 1)
+        const slot = (calls[idx] ??= { id: tc.id ?? `call_${id}_${idx}`, type: "function", function: { name: "", arguments: "" } })
+        if (tc.id) slot.id = tc.id
+        if (tc.function?.name) slot.function.name += tc.function.name
+        if (tc.function?.arguments) slot.function.arguments += tc.function.arguments
+        // what a service sends beside a call and wants back with it (Google: the signature of the thought that made the call)
+        if (tc.extra_content !== undefined) slot.extra_content = tc.extra_content
+      }
+    }
     try {
     for await (const chunk of res.body as any as AsyncIterable<Uint8Array>) {
       buffer += decoder.decode(chunk, { stream: true })
       let nl: number
       while ((nl = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, nl).trim()
+        processLine(buffer.slice(0, nl))
         buffer = buffer.slice(nl + 1)
-        if (!line.startsWith("data:")) continue
-        got.any = true
-        const data = line.slice(5).trim()
-        if (data === "[DONE]") continue
-        let j: any
-        try { j = JSON.parse(data) } catch { continue }
-        if (j.error) throw j.error.code === 429 ? new LimitReached(`${this.endpoint.name ?? this.id} said its usage limit is reached: ${String(j.error.message ?? "too many requests").slice(0, 300)}`) : new Refused(j.error.message ?? "The endpoint reported an error")
-        // a router answers with the model it chose: said once, since "the free router" names no model
-        if (typeof j.model === "string" && j.model && j.model !== this.routed && !j.model.startsWith(String(this.opts.model).replace(/:free$/, ""))) {
-          this.routed = j.model
-          const keep = /:free$/.test(j.model)
-          if (keep) this.kept = j.model
-          emit({ type: "notice", level: "info", text: `${this.endpoint.name ?? this.id} gave this request to ${j.model}.${keep ? " This conversation stays with it." : ""}` })
-        }
-        if (j.usage) {
-          // only numbers are counted: an endpoint may send anything here, and text added to a total makes nonsense of it
-          const sent = num(j.usage.prompt_tokens), made = num(j.usage.completion_tokens)
-          // a service may say the count of one request more than once (Groq says it with the last words and again at the end): the last said is the request's, and it is counted once
-          if (sent !== undefined) { this.totals.input += sent - counted.input; counted.input = sent }
-          if (made !== undefined) { this.totals.output += made - counted.output; counted.output = made }
-          // what fills the context is what this request sent and what came back; an endpoint that gives no total has given both parts
-          const contextTokens = num(j.usage.total_tokens) ?? (sent !== undefined || made !== undefined ? (sent ?? 0) + (made ?? 0) : undefined)
-          // a figure that is not known is left out of the event: named without a value, it would take away the one already shown
-          emit({ type: "usage", usage: { inputTokens: this.totals.input, outputTokens: this.totals.output, ...(contextTokens !== undefined ? { contextTokens } : {}),
-            ...(num(this.endpoint.context_window) !== undefined ? { contextWindow: this.endpoint.context_window } : {}) } })
-        }
-        const choice = j.choices?.[0]
-        finishReason = str(choice?.finish_reason) ?? finishReason
-        const delta = choice?.delta
-        if (!delta) continue
-        const r = delta.reasoning_content ?? delta.reasoning
-        if (typeof r === "string" && r) { reasoning += r; emit({ type: "reasoning-delta", id: id + "-r", text: r }) }
-        if (typeof delta.content === "string" && delta.content) { text += delta.content; emit({ type: "text-delta", id, text: delta.content }) }
-        for (const tc of delta.tool_calls ?? []) {
-          // argument fragments arrive keyed by index
-          const slot = (calls[tc.index ?? 0] ??= { id: tc.id ?? `call_${id}_${tc.index ?? 0}`, type: "function", function: { name: "", arguments: "" } })
-          if (tc.id) slot.id = tc.id
-          if (tc.function?.name) slot.function.name += tc.function.name
-          if (tc.function?.arguments) slot.function.arguments += tc.function.arguments
-          // what a service sends beside a call and wants back with it (Google: the signature of the thought that made the call)
-          if (tc.extra_content !== undefined) slot.extra_content = tc.extra_content
-        }
       }
     }
+    const tail = buffer + decoder.decode()
+    if (tail.trim()) processLine(tail)
     } catch (err) {
       // A reply that was cut off while it arrived is said as what it was. A free model reasoned for three minutes,
       // the far end closed the connection, and all that was said was "The operation was aborted": nothing by which
@@ -554,6 +587,149 @@ export class ModelSession implements AgentSession {
     if (reasoning) emit({ type: "reasoning", id: id + "-r", text: reasoning })
     if (text) emit({ type: "text", id, text })
     return { text, calls: calls.filter(Boolean), finishReason }
+  }
+
+  /** Native Anthropic Messages API streaming request for https://api.anthropic.com endpoints. */
+  private async anthropicRequest(id: string, emit: (e: AgentEvent) => void, got: { any: boolean }, other?: ModelMessage[]): Promise<ModelReply> {
+    const named = this.kept ?? this.opts.model
+    const rawMessages = other ?? this.messages, tools = other ? [] : this.tools
+    const systemParts: string[] = []
+    const anthropicMessages: Array<{ role: "user" | "assistant"; content: unknown }> = []
+    let seenNonSystem = false
+    const pushMsg = (role: "user" | "assistant", blocks: any[]) => {
+      const prev = anthropicMessages.at(-1)
+      if (prev && prev.role === role && Array.isArray(prev.content)) { (prev.content as any[]).push(...blocks); return }
+      anthropicMessages.push({ role, content: blocks })
+    }
+    for (const m of rawMessages) {
+      if (m.role === "system") {
+        if (!seenNonSystem && m.content) systemParts.push(m.content)
+        else if (m.content) pushMsg("user", [{ type: "text", text: m.content }])
+        continue
+      }
+      seenNonSystem = true
+      if (m.role === "user") {
+        pushMsg("user", [{ type: "text", text: m.content ?? "" }])
+      } else if (m.role === "assistant") {
+        const blocks: any[] = []
+        if (m.content) blocks.push({ type: "text", text: m.content })
+        for (const tc of m.tool_calls ?? []) {
+          let input: unknown = {}
+          try { input = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {} } catch { input = {} }
+          blocks.push({ type: "tool_use", id: tc.id, name: tc.function?.name ?? "", input })
+        }
+        if (blocks.length) pushMsg("assistant", blocks)
+      } else if (m.role === "tool") {
+        pushMsg("user", [{ type: "tool_result", tool_use_id: m.tool_call_id, content: m.content ?? "" }])
+      }
+    }
+    const headers = this.chatHeaders ? await this.chatHeaders(this.opts.model!) : headersFor(this.endpoint)
+    if (headers.authorization) {
+      headers["x-api-key"] = headers.authorization.replace(/^Bearer\s+/i, "")
+      delete headers.authorization
+    }
+    headers["anthropic-version"] ??= "2023-06-01"
+    const body: Record<string, unknown> = {
+      model: named,
+      max_tokens: 16_384,
+      stream: true,
+      messages: anthropicMessages,
+      ...(systemParts.length ? { system: systemParts.join("\n\n") } : {}),
+      ...(tools.length ? { tools: tools.map(t => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
+    }
+    emit({ type: "raw", direction: "out", data: `POST ${urlOf(this.endpoint, "/messages")} model=${named} messages=${anthropicMessages.length}` })
+    let res: Response
+    try { res = await fetch(urlOf(this.endpoint, "/messages"), { method: "POST", headers, body: JSON.stringify(body), signal: this.abort!.signal }) }
+    catch (err) {
+      if ((err as Error).name === "AbortError") throw err
+      throw new Error(`Could not reach ${this.endpoint.base_url}: ${(err as Error).message}`)
+    }
+    if (res.status === 429) {
+      const whole = await res.text().catch(() => ""), detail = whole.replace(/\s+/g, " ").slice(0, 300)
+      const now = Date.now()
+      const wait = askedToWait(res.headers, whole, now)
+      const resetsAt = wait !== undefined && wait > 0 ? now + wait : undefined
+      const limit = new LimitReached(`${this.endpoint.name ?? this.id} said its usage limit is reached (HTTP 429)${detail ? `: ${detail}` : ""}`, resetsAt)
+      const until = resetsAt !== undefined ? resetsAt - now : undefined
+      if (until !== undefined && until > WAITED_OUT_MS) throw limit
+      throw new AskAgain(`HTTP 429${detail ? `: ${detail}` : ""}`, until !== undefined && until > 0 ? until : undefined, limit)
+    }
+    if (!res.ok || !res.body) {
+      const whole = await res.text().catch(() => ""), detail = whole.slice(0, 400)
+      const refused = new Refused(`${this.endpoint.name ?? this.id} returned HTTP ${res.status}${detail ? `: ${detail}` : ""}`)
+      const size = tooLarge(res.status, whole)
+      if (size) throw new TooLarge(`HTTP ${res.status}${size.limit ? `: it takes ${size.limit.toLocaleString("en-US")} and was sent ${size.requested!.toLocaleString("en-US")}, by its count` : ""}`, size.limit, size.requested, refused)
+      if (res.status === 502 || res.status === 503 || res.status === 504 || res.status === 529) {
+        const wait = askedToWait(res.headers, whole)
+        if (wait === undefined || wait <= WAITED_OUT_MS) throw new AskAgain(`HTTP ${res.status}${detail ? `: ${detail.replace(/\s+/g, " ").slice(0, 300)}` : ""}`, wait, refused)
+      }
+      throw refused
+    }
+    let text = "", reasoning = "", finishReason: string | undefined
+    const blocks: Array<{ kind: "text" | "thinking" | "tool_use"; call?: any }> = []
+    const calls: any[] = []
+    const counted = { input: 0, output: 0, cached: 0 }
+    const decoder = new TextDecoder()
+    let buffer = ""
+    const began = Date.now()
+    const processLine = (raw: string) => {
+      const line = raw.trim()
+      if (!line.startsWith("data:")) return
+      got.any = true
+      let j: any
+      try { j = JSON.parse(line.slice(5).trim()) } catch { return }
+      if (j.type === "error") throw new Refused(String(j.error?.message ?? "Anthropic reported an error"))
+      if (j.type === "message_start" && j.message?.usage) {
+        const u = j.message.usage
+        const cached = num(u.cache_read_input_tokens) ?? 0
+        const written = num(u.cache_creation_input_tokens) ?? 0
+        const sent = (num(u.input_tokens) ?? 0) + cached + written
+        this.totals.input += sent - counted.input; counted.input = sent
+        this.totals.cached = (this.totals.cached ?? 0) + cached - counted.cached; counted.cached = cached
+        const contextWindow = num(this.endpoint.context_window) ?? 200_000
+        emit({ type: "usage", usage: { inputTokens: this.totals.input, outputTokens: this.totals.output, cachedTokens: this.totals.cached, contextTokens: sent + counted.output, contextWindow } })
+      } else if (j.type === "content_block_start" && j.content_block) {
+        const cb = j.content_block, idx = typeof j.index === "number" ? j.index : blocks.length
+        if (cb.type === "tool_use") {
+          const call = { id: cb.id ?? `call_${id}_${idx}`, type: "function", function: { name: cb.name ?? "", arguments: "" } }
+          blocks[idx] = { kind: "tool_use", call }
+          calls.push(call)
+        } else if (cb.type === "thinking") blocks[idx] = { kind: "thinking" }
+        else blocks[idx] = { kind: "text" }
+      } else if (j.type === "content_block_delta" && j.delta) {
+        const d = j.delta, b = blocks[j.index ?? blocks.length - 1]
+        if (d.type === "text_delta" && typeof d.text === "string") { text += d.text; emit({ type: "text-delta", id, text: d.text }) }
+        else if (d.type === "thinking_delta" && typeof d.thinking === "string") { reasoning += d.thinking; emit({ type: "reasoning-delta", id: id + "-r", text: d.thinking }) }
+        else if (d.type === "input_json_delta" && typeof d.partial_json === "string" && b?.call) b.call.function.arguments += d.partial_json
+      } else if (j.type === "message_delta") {
+        if (j.delta?.stop_reason === "max_tokens") finishReason = "length"
+        else if (j.delta?.stop_reason) finishReason = str(j.delta.stop_reason)
+        const made = num(j.usage?.output_tokens)
+        if (made !== undefined) {
+          this.totals.output += made - counted.output; counted.output = made
+          const contextWindow = num(this.endpoint.context_window) ?? 200_000
+          emit({ type: "usage", usage: { inputTokens: this.totals.input, outputTokens: this.totals.output, ...(this.totals.cached !== undefined ? { cachedTokens: this.totals.cached } : {}), contextTokens: counted.input + made, contextWindow } })
+        }
+      }
+    }
+    try {
+      for await (const chunk of res.body as any as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true })
+        let nl: number
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+          processLine(buffer.slice(0, nl))
+          buffer = buffer.slice(nl + 1)
+        }
+      }
+      const tail = buffer + decoder.decode()
+      if (tail.trim()) processLine(tail)
+    } catch (err) {
+      if (this.abort!.signal.aborted || !got.any || err instanceof LimitReached || err instanceof Refused) throw err
+      throw new Error(`${this.endpoint.name ?? this.id} ended the connection after ${Math.round((Date.now() - began) / 1000)} s, in the middle of the reply of ${this.opts.model} (${(err as Error).message}).`)
+    }
+    if (reasoning) emit({ type: "reasoning", id: id + "-r", text: reasoning })
+    if (text) emit({ type: "text", id, text })
+    return { text, calls, finishReason }
   }
 
   private async runTool(call: any, emit: (e: AgentEvent) => void): Promise<string> {
@@ -618,7 +794,13 @@ export class ModelSession implements AgentSession {
 }
 const toolDef = (t: (typeof TOOLS)[number]) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })
 
-export function endpointProvider(id: string, endpoint: EndpointConfig, maxRounds = 0, chatHeaders?: (model: string) => Promise<Record<string, string>>): Provider {
+export function endpointProvider(
+  id: string,
+  endpoint: EndpointConfig,
+  maxRounds = 0,
+  chatHeaders?: (model: string) => Promise<Record<string, string>>,
+  listModelsOverride?: () => Promise<ModelInfo[]>,
+): Provider {
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)/.test(endpoint.base_url)
   const category = endpoint.category ?? (local ? "local" : "custom")
   const provider: Provider = {
@@ -659,7 +841,10 @@ export function endpointProvider(id: string, endpoint: EndpointConfig, maxRounds
         return models
       } catch { return [] }
     },
-    open: options => new ModelSession({ ...options, model: options.model || endpoint.models?.[0] }, endpoint, maxRounds, id, chatHeaders, () => provider.listModels()),
+    open: options => new ModelSession({ ...options, model: options.model || endpoint.models?.[0] }, endpoint, maxRounds, id, chatHeaders, listModelsOverride ?? (() => provider.listModels())),
   }
   return provider
+}
+function isAnthropicOrigin(baseUrl: string): boolean {
+  try { return new URL(baseUrl).origin === "https://api.anthropic.com" } catch { return false }
 }

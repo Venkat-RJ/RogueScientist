@@ -155,7 +155,7 @@ export class Helpers {
         const answer = (end.output ?? "").trim()
         if (end.reason === "completed" && answer) return { who: a.who, answer: cut(answer) }
         return { who: a.who, none: late ? `none came within ${minutes} minutes` : `none came${end.error ? `: ${end.error.replace(/[.\s]+$/, "")}` : ""}` }
-      } catch { return { who: a.who, none: "none came" } } finally { timer.clear() }
+      } catch { return { who: a.who, none: "none came" } } finally { timer.clear(); this.lab.closeIdle(session.record.id) }
     }
     // one is named as before; several are told apart by whose they are
     const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
@@ -289,6 +289,7 @@ export class Helpers {
       this.changed(leadId)
       let said: string | undefined = ""
       try { said = ended({ who, sessionId: id, ...got }) } catch { /* said in a sentence */ }
+      this.lab.closeIdle(id)
       // nothing to say: Rogue Scientist is closing, and the survey is started again when it is opened
       if (said === undefined) return
       // The person stopped everything meanwhile: the survey as far as it came is in the project's record, and it begins no turn.
@@ -921,6 +922,7 @@ export class Helpers {
       try { this.lab.store.set(pathOverKey(h.sessionId), { at: Date.now(), ...(h.ended ?? batch.timedOut ? { why: h.ended ?? batch.timedOut } : {}) } satisfies PathOver) } catch { /* its jobs are refused by nothing, as before */ }
       this.changed(leadId)
       this.endedBeside(lead, batch, h)
+      this.lab.closeIdle(h.sessionId)
   }
 
   /** Rogue Scientist is closing: each research path at work is written down as paused, to go on at the next start. */
@@ -1051,7 +1053,7 @@ export class Helpers {
     try {
       const share = shareOf(this.lab.store, h.sessionId)?.share
       // what it started and left running is said as it is: those jobs go on with no one to read them
-      const kin = new Map(this.lab.store.sessions(1000).map(r => [r.id, r.parentId]))
+      const kin = new Map(this.lab.store.sessions(1_000_000).map(r => [r.id, r.parentId]))
       const under = (id: string | undefined) => { for (let x = id, n = 0; x && n < 8; x = kin.get(x), n++) if (x === h.sessionId) return true; return false }
       const left = (this.jobsNow?.() ?? []).filter(j => under(j.sessionId))
       const jobs = left.length ? `${left.length === 1 ? "A job" : `${left.length} jobs`} it started still ${left.length === 1 ? "runs" : "run"}: ${list(left.slice(0, 6).map(j => `${j.id} on ${j.machine}`))}.` : ""
@@ -1061,7 +1063,7 @@ export class Helpers {
     // and that its model has no path now, when no other path at work is on it: the one that leads ended paths one by
     // one until two of six were left, with four models standing by, and nothing had said so (a live run, 2026-12-08)
     try {
-      const of = (x: Helper) => { const r = this.lab.session(x.sessionId)?.record; return r?.model ? `${r.provider} ${r.model}` : undefined }
+      const of = (x: Helper) => { const r = this.lab.store.session(x.sessionId); return r?.model ? `${r.provider} ${r.model}` : undefined }
       const model = of(h)
       if (model && !batch.helpers.some(x => x !== h && x.status === "running" && of(x) === model)) had = ` Its model (${model.split(" ")[1]}) has no path now.${had}`
     } catch { /* said without it */ }
@@ -1105,12 +1107,17 @@ export class Helpers {
     this.changed(leadId)
     this.log(leadId, "helpers.finished", "roguescientist", batch.helpers.map(h => `${h.name}: ${h.status}`).join(", "))
     if (!this.lab.session(leadId)) return undefined // the asking conversation was removed in the meantime
-    if (batch.stopped) { this.lab.addNotice(leadId, "info", "You stopped the agents this conversation asked for. Nothing was sent back; reply to tell the agent how to go on."); return undefined }
+    if (batch.stopped) {
+      for (const h of batch.helpers) this.lab.closeIdle(h.sessionId)
+      this.lab.addNotice(leadId, "info", "You stopped the agents this conversation asked for. Nothing was sent back; reply to tell the agent how to go on."); return undefined
+    }
     // ended with a goal the person ended: what was ended is said in the conversation (endAtGoal), and no turn begins
-    if (batch.quiet) return undefined
+    if (batch.quiet) { for (const h of batch.helpers) this.lab.closeIdle(h.sessionId); return undefined }
     this.unreported.set(leadId, batch)
     this.changed(leadId)
-    try { return await this.lab.ask(leadId, this.report(batch, dropped), { source: "collab", from: "Rogue Scientist" }) }
+    const reportText = this.report(batch, dropped)
+    for (const h of batch.helpers) this.lab.closeIdle(h.sessionId)
+    try { return await this.lab.ask(leadId, reportText, { source: "collab", from: "Rogue Scientist" }) }
     finally { if (this.unreported.get(leadId) === batch) this.unreported.delete(leadId) }
   }
 
@@ -1129,7 +1136,7 @@ export class Helpers {
       // kept report. Four paths ended so read as four headings alike, each with its whole task and "(no reply)"
       // (Kaggle Titanic, 2026-12-15).
       if (atGoal(h)) {
-        const lead = this.lab.session(batch.leadId), model = this.lab.session(h.sessionId)?.record.model
+        const lead = this.lab.session(batch.leadId), model = this.lab.store.session(h.sessionId)?.model
         let words = (h.output ?? "").trim(), from = "What it had written"
         if (!words) { try { const last = reportsOf(this.lab.store, h.sessionId).at(-1); if (last) { words = last.text.trim(); from = "Its last report before that" } } catch { /* said without it */ } }
         const kept = words.length > MAX_RESULT_CHARS ? `${words.slice(0, MAX_RESULT_CHARS)}\n… (cut here; ${words.length - MAX_RESULT_CHARS} more characters are in that agent's own conversation)` : words

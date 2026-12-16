@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { delimiter, isAbsolute } from "node:path"
 import { promisify } from "node:util"
 import { childEnv } from "../core/process"
+import { claudeEnv } from "./claude-env"
 
 const run = promisify(execFile)
 
@@ -30,8 +31,9 @@ async function probeLogin(provider: string): Promise<string | undefined> {
   if (!command) return undefined
   try {
     const args = codex ? ["login", "status"] : ["auth", "status", "--json"]
+    const env = codex ? childEnv({ PATH: localClientSearchPath() }) : { ...claudeEnv(), PATH: localClientSearchPath() }
     const { stdout, stderr } = await run(command, args, {
-      cwd: homedir(), env: childEnv({ PATH: localClientSearchPath() }), timeout: 3500, killSignal: "SIGKILL", maxBuffer: 65536,
+      cwd: homedir(), env, timeout: 3500, killSignal: "SIGKILL", maxBuffer: 65536,
     })
     if (codex) {
       if (/^Logged in using ChatGPT\s*$/im.test(stdout + "\n" + stderr)) return "ChatGPT in Codex"

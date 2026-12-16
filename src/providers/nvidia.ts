@@ -65,15 +65,17 @@ export async function connectNvidia(pasted: string, ask: typeof fetch = fetch, s
   } catch (err) { throw new Error(`Could not reach NVIDIA to check the key: ${(err as Error).message}`) }
   await res.body?.cancel().catch(() => {})
   if (res.status === 401 || res.status === 403) throw new Error(`NVIDIA did not accept this key (HTTP ${res.status}). Make a new one at ${NVIDIA_KEYS_URL}. Nothing was saved.`)
+  if (!res.ok && res.status !== 429) throw new Error(`NVIDIA could not verify this key (HTTP ${res.status}). Try again later. Nothing was saved.`)
   await save(key)
 }
 
 export function nvidiaProvider(maxRounds: number): Provider {
+  const listModels = () => nvidiaModels().catch(() => [{ id: NVIDIA_DEFAULT, label: NVIDIA_DEFAULT, default: true }])
   const base = endpointProvider("nvidia", endpoint, maxRounds, async () => {
     const key = await nvidiaKey()
     if (!key) throw new Error("Give Rogue Scientist your NVIDIA key first: run roguescientist nvidia login in a terminal, or set NVIDIA_API_KEY.")
     return { "Content-Type": "application/json", Authorization: `Bearer ${key}` }
-  })
+  }, listModels)
   return {
     ...base, description: "Models hosted by NVIDIA, with your NVIDIA key",
     note: "a catalog and not one model: each model it lists is a different model, of NVIDIA or of another maker, and a choice of its own. NVIDIA counts the use of all of them for the one account, apart from the other agents here",
@@ -81,7 +83,7 @@ export function nvidiaProvider(maxRounds: number): Provider {
       return await nvidiaKey() ? { installed: true, auth: "ok", detail: "Key saved. NVIDIA counts the use for your account." }
         : { installed: true, auth: "missing", blocked: "Run roguescientist nvidia login in a terminal", detail: "You can also set NVIDIA_API_KEY" }
     },
-    listModels: () => nvidiaModels().catch(() => [{ id: NVIDIA_DEFAULT, label: NVIDIA_DEFAULT, default: true }]),
+    listModels,
     open: opts => base.open({ ...opts, model: opts.model || NVIDIA_DEFAULT }),
   }
 }

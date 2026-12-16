@@ -94,7 +94,7 @@ const commandOptions = {
   submit: ["operation-id", "cwd", "name", "runtime", "needs", "input", "output", "minutes", "decision", "flavor", "image", "competition", "dataset", "as"],
   batch: ["cwd", "name", "runtime", "needs", "input", "output", "minutes", "competition", "dataset", "as", "vary", "seconds"],
   mine: ["as"], ask: ["as", "seconds"], allot: ["as"], shares: ["as"],
-  allocate: ["cwd", "accelerator", "minutes"], prices: [], credit: [],
+  allocate: ["cwd", "accelerator", "minutes", "as"], prices: [], credit: [],
   wait: ["seconds"], now: [], logs: [], artifacts: [], stop: [], recover: [], release: [], connect: [],
 } satisfies Record<string, string[]>
 type Command = keyof typeof commandOptions
@@ -512,10 +512,22 @@ export async function runComputeCli(args: string[]): Promise<number> {
         // A machine on Colab is the person's to approve, except the one that costs nothing: with no paid units on
         // the account there is only Colab's free machine, and nothing can be charged for it.
         const minutes = numberOption(opt("minutes"), "minutes")
-        if (!minutes || !Number.isSafeInteger(minutes)) throw new InvalidCommand("Say how long the machine is wanted with --minutes, as a whole number.")
+        // how long a machine may be held is Colab's to say, not a number fixed here
+        if (!minutes || !Number.isSafeInteger(minutes) || minutes < 1) throw new InvalidCommand("Say how long the machine is wanted with --minutes, as a whole number of at least 1.")
         const accelerator = (opt("accelerator") ?? "cpu").toLowerCase()
-        // a path that has ended takes no machine either (share.ts)
-        { const self = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID; if (self) { const store = new Store(); try { const over = overRefusal(store, self); if (over) throw new Error(over) } finally { store.close() } } }
+        // a path that has ended or whose share does not include colab takes no machine here (share.ts)
+        {
+          const self = opt("as") ?? process.env.ROGUESCIENTIST_SESSION_ID
+          if (self) {
+            const store = new Store()
+            try {
+              const over = overRefusal(store, self)
+              if (over) throw new Error(over)
+              const share = shareOf(store, self)?.share
+              if (share) { const no = refusal(share, "colab"); if (no) throw new Error(no) }
+            } finally { store.close() }
+          }
+        }
         const [colab] = await service.discover(project, "colab")
         try {
           if (!colab || colab.status !== "available") throw new Error("Google Colab is not signed in here. The person connects it in Laboratory → Compute.")

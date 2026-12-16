@@ -89,12 +89,22 @@ def stage(api, directory, job, repo, files, outputs):
     if not token:
         raise ValueError("Connect a Hugging Face account first.")
     api.create_repo(repo, repo_type="dataset", private=True, exist_ok=True)
+    if hasattr(api, "dataset_info"):
+        info = api.dataset_info(repo)
+        if not getattr(info, "private", False):
+            raise ValueError("Refusing to stage job files in public Hugging Face dataset repository: " + repo)
     if files:
         pack = directory / "hf-inputs.tar.gz"
         with tarfile.open(pack, "w:gz", compresslevel=1) as out:
             for file in files:
                 out.add(file, arcname=file.relative_to(directory / "input").as_posix())
-        api.upload_file(path_or_fileobj=str(pack), path_in_repo=job["id"] + "/inputs.tar.gz", repo_id=repo, repo_type="dataset")
+        try:
+            api.upload_file(path_or_fileobj=str(pack), path_in_repo=job["id"] + "/inputs.tar.gz", repo_id=repo, repo_type="dataset")
+        finally:
+            try:
+                pack.unlink(missing_ok=True)
+            except Exception:
+                pass
     request = dict(repo=repo, id=job["id"], argv=job["argv"], outputs=outputs, inputs=bool(files), outputLimit=OUTPUT_BYTES)
     return ["python3", "-c", BOOT], dict(env={"ROGUESCIENTIST_JOB": json.dumps(request), "HF_HUB_DISABLE_PROGRESS_BARS": "1"}, secrets={"HF_TOKEN": token})
 
@@ -109,12 +119,15 @@ def unstage(api, job, repo):
 
 def collect(api, directory, job, repo):
     """Bring back what the job wrote, file by file under the job's own output directory. Returns what the job reported."""
-    import tarfile
-    fetch = lambda name: api.hf_hub_download(repo, job["id"] + "/" + name, repo_type="dataset", local_dir=str(directory / "hf-download"), force_download=True)
+    import shutil, tarfile
+    dl_dir = directory / "hf-download"
+    fetch = lambda name: api.hf_hub_download(repo, job["id"] + "/" + name, repo_type="dataset", local_dir=str(dl_dir), force_download=True)
     try:
         try:
             result = json.loads(Path(fetch("result.json")).read_text())
         except Exception:
+            # No result.json means the container exited before uploading outputs; clean up staging inputs only.
+            unstage(api, job, repo)
             return None  # the job ended before it could report: its console text is all there is
         output = Path(job["outputDir"]).resolve()
         if result.get("outputs"):
@@ -135,9 +148,11 @@ def collect(api, directory, job, repo):
                         with path.open("wb") as target:
                             while chunk := source.read(1024 * 1024):
                                 target.write(chunk)
+        # Only delete remote outputs once every file has been safely downloaded and extracted locally.
+        unstage(api, job, repo)
         return result
     finally:
-        unstage(api, job, repo)
+        shutil.rmtree(dl_dir, ignore_errors=True)
 
 
 def quote(api, flavor):
@@ -294,7 +309,10 @@ def execute(api, directory, recovering, pause=time.sleep):
         usage = {}
         if isinstance(running, (int, float)) and running >= 0:
             usage = dict(remoteSeconds=running, estimatedUsd=running * config["microUsdPerMinute"] / 60_000_000)
-            atomic_write(Path(job["metricsPath"]), json.dumps(usage) + "\n")
+            metrics_path = Path(job["metricsPath"])
+            # On recovery, do not clobber an already-populated metrics.jsonl containing user metrics.
+            if not (recovering and metrics_path.exists()):
+                atomic_write(metrics_path, json.dumps(usage) + "\n")
         # What the job is using of its machine, as the Hub measures it, read while it runs and kept for the pane
         # (usage.json in the job's directory, which hf.ts passes on). A reading that does not come is no error.
         if state == "RUNNING":

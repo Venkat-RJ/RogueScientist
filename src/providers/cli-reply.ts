@@ -203,13 +203,15 @@ export const began = (value: string) => ` It began: ${JSON.stringify(value.trim(
 export function decodeReply(value: string, tools: CompletionRequest["tools"], provider: string): ModelReply {
   const match = /^\s*```(?:json)?\s*\n([\s\S]*?)\n```\s*$/.exec(value)
   const request = (json: any) => isRequest(json, tools), call = toCall(tools)
-  if (MARKUP.test(value)) {
-    const parts: any[] | undefined = /^\s*<(?:antml:)?(?:function_calls|invoke)\b/.test(value) ? invokesOf(value, tools) : undefined
-    if (!parts?.every(request)) throw new InvalidReplyFormat(`${provider} wrote a tool call that is not a standalone request for a listed tool.${began(value)}`)
-    return { text: "", calls: parts.map(call) }
-  }
-  let json
-  try { json = JSON.parse(match?.[1] ?? value) } catch {
+  let json: any
+  let parsed = false
+  try { json = JSON.parse(match?.[1] ?? value); parsed = true } catch { /* fall through to markup / multi-object check */ }
+  if (!parsed) {
+    if (MARKUP.test(value)) {
+      const parts: any[] | undefined = /^\s*<(?:antml:)?(?:function_calls|invoke)\b/.test(value) ? invokesOf(value, tools) : undefined
+      if (!parts?.every(request)) throw new InvalidReplyFormat(`${provider} wrote a tool call that is not a standalone request for a listed tool.${began(value)}`)
+      return { text: "", calls: parts.map(call) }
+    }
     // the same request said more than once is one request
     const seen = new Map((objectsOf(value) ?? []).map(o => [JSON.stringify(o), o]))
     const parts: any[] = [...seen.values()]

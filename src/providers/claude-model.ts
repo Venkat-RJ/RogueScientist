@@ -33,14 +33,23 @@ export const againSaid = (why?: string) => `\nYour last reply could not be used.
  * ROGUESCIENTIST_CLAUDE_REPLY=text keeps to a reply in text, as before.
  */
 let helpAsked: Promise<string> | undefined
-const helpOf = (cli: string, env: Record<string, string>) => (helpAsked ??= (async () => {
-  try {
-    const proc = Bun.spawn([cli, "--help"], { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" })
-    const help = await new Response(proc.stdout).text()
-    await proc.exited
-    return help
-  } catch { return "" }
-})())
+const helpOf = (cli: string, env: Record<string, string>) => {
+  if (!helpAsked) {
+    helpAsked = (async () => {
+      try {
+        const proc = Bun.spawn([cli, "--help"], { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" })
+        const help = await new Response(proc.stdout).text()
+        await proc.exited
+        if (!help) helpAsked = undefined
+        return help
+      } catch {
+        helpAsked = undefined
+        return ""
+      }
+    })()
+  }
+  return helpAsked
+}
 const holdsSchema = async (cli: string, env: Record<string, string>) => process.env.ROGUESCIENTIST_CLAUDE_REPLY !== "text" && (await helpOf(cli, env)).includes("--json-schema")
 /** Whether the command takes a message in parts (`--input-format stream-json`). ROGUESCIENTIST_CLAUDE_INPUT=text sends one text, as before. */
 const takesParts = async (cli: string, env: Record<string, string>) => process.env.ROGUESCIENTIST_CLAUDE_INPUT !== "text" && (await helpOf(cli, env)).includes("--input-format")
@@ -160,9 +169,16 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
   const cwd = await mkdtemp(join(tmpdir(), "roguescientist-claude-"))
   try {
     signal.throwIfAborted()
-    const proc = Bun.spawn([cli, ...args], { cwd, env, stdin: new Blob([input]), stdout: "pipe", stderr: "ignore" })
+    const proc = Bun.spawn([cli, ...args], { cwd, env, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" })
     const stop = () => proc.kill("SIGKILL")
     signal.addEventListener("abort", stop, { once: true })
+    let stderrTail = ""
+    const stderrRead = (async () => {
+      try {
+        const text = await new Response(proc.stderr).text()
+        stderrTail = text.trim().slice(-300)
+      } catch { /* ignore stderr errors */ }
+    })()
     try {
       // The events are read as they come. The first message that asks for something is the reply: the command is
       // ended there, before it answers the call itself ("no such tool") and Claude tries again in another form.
@@ -205,12 +221,13 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       if (!asked && rest.trim()) take(rest)
       if (asked) stop()
       const code = await proc.exited
+      await stderrRead
       signal.throwIfAborted()
       // With a schema set, Claude sometimes answers in words and does not hand its reply over through the tool. The
       // command then asks it again, which is a second turn, and ends with "error_max_turns": the call was thrown
       // away though the answer was there (a live run, 2026-12-07). Its words are the reply, read as any reply in text.
       const overrun = !asked && result?.subtype === "error_max_turns" && !!spoke
-      if (!asked && !overrun && (code || result?.is_error || !result)) throw new Error(`Claude model call failed: ${String(result?.result || result?.subtype || "check the installed Claude CLI and its login").slice(0, 350)}`)
+      if (!asked && !overrun && (code || result?.is_error || !result)) throw new Error(`Claude model call failed: ${String(result?.result || result?.subtype || stderrTail || "check the installed Claude CLI and its login").slice(0, 350)}`)
       // which of the checks failed is said with the error: "did not confirm" alone left a failed turn at the work
       // (a live run, 2026-12-07) with nothing to go on
       const own: string[] = Array.isArray(init?.tools) ? init.tools : ["?"]
@@ -227,7 +244,7 @@ async function inference({ id, model, messages, tools, signal, emit }: Completio
       // the same as numbers, for the sums of the conversation (Lab.count): until this the tokens of a Claude reply
       // stood in that sentence of the log alone, and no number of a run held them
       const tokensUsed = claudeUsed(result?.usage ?? used)
-      if (tokensUsed) emit({ type: "usage", usage: {}, used: tokensUsed })
+      if (tokensUsed) emit({ type: "usage", usage: { contextTokens: tokensUsed.input + tokensUsed.output, contextWindow: 200_000 }, used: tokensUsed })
       if (thoughts) emit({ type: "reasoning", id: id + "-r", text: thoughts })
       else if (thought || tokens) emit({ type: "reasoning", id: id + "-r", text: `Reasoned${tokens ? ` for ${tokens.toLocaleString("en-US")} tokens` : ""} at ${effort ?? "its own"} effort\nThis model did not give the text of its reasoning${tokens ? ", only how much of it there was" : ""}.` })
       let reply
@@ -314,7 +331,7 @@ export function claudeModelProvider(maxRounds: number, wanted: Effort): Provider
     open: opts => {
       // one conversation, one record of the parts it was sent in
       const route: ClaudeRoute = { parts: [], count: 0, mark: "", shape: "" }
-      return new ModelSession(opts, { name: "Claude", base_url: "local-cli" }, maxRounds, "claude-cli", undefined, listModels, request => complete(request, opts.effort ? claudeEffort(opts.effort) : effort, route))
+      return new ModelSession(opts, { name: "Claude", base_url: "local-cli" }, maxRounds, "claude-cli", undefined, listModels, request => complete(request, opts.effort ? claudeEffort(opts.effort) : effort, request.summary ? undefined : route))
     },
   }
 }

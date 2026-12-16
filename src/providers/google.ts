@@ -65,16 +65,18 @@ export async function connectGoogle(pasted: string, ask: typeof fetch = fetch, s
   catch (err) { throw new Error(`Could not reach Google to check the key: ${(err as Error).message}`) }
   await res.body?.cancel().catch(() => {})
   if (res.status === 400 || res.status === 401 || res.status === 403) throw new Error(`Google did not accept this key (HTTP ${res.status}). Make a new one at ${GOOGLE_KEYS_URL}. Nothing was saved.`)
+  if (!res.ok) throw new Error(`Google could not verify this key (HTTP ${res.status}). Try again later. Nothing was saved.`)
   await save(key)
 }
 
 export function googleProvider(maxRounds: number): Provider {
+  let listed: ModelInfo[] | undefined
+  const listModels = async () => { try { listed = await googleModels() } catch { /* keep what was listed */ } return listed ?? [] }
   const base = endpointProvider("google", endpoint, maxRounds, async () => {
     const key = await googleKey()
     if (!key) throw new Error("Give Rogue Scientist your Google AI Studio key first: run roguescientist google login in a terminal, or set GEMINI_API_KEY.")
     return { "Content-Type": "application/json", Authorization: `Bearer ${key}` }
-  })
-  let listed: ModelInfo[] | undefined
+  }, listModels)
   return {
     ...base, description: "Gemini models, with your Google AI Studio key",
     note: "Google's Gemini models through a key of Google AI Studio, another way to them than Antigravity and counted apart from it. Google counts requests by the minute and by the day for each model of the key's project, and the day begins anew at midnight Pacific time",
@@ -83,7 +85,7 @@ export function googleProvider(maxRounds: number): Provider {
         : { installed: true, auth: "missing", blocked: "Run roguescientist google login in a terminal", detail: "You can also set GEMINI_API_KEY" }
     },
     // the last list that came is kept for when Google does not answer; with no key there is no list to ask for
-    listModels: async () => { try { listed = await googleModels() } catch { /* keep what was listed */ } return listed ?? [] },
+    listModels,
     open: opts => base.open({ ...opts, model: opts.model || listed?.find(m => m.default)?.id || listed?.[0]?.id }),
   }
 }

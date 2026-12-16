@@ -73,6 +73,7 @@ export async function connectZai(pasted: string, plan: ZaiPlan, ask: typeof fetc
   catch (err) { throw new Error(`Could not reach Z.ai to check the key: ${(err as Error).message}`) }
   await res.body?.cancel().catch(() => {})
   if (res.status === 401 || res.status === 403) throw new Error(`Z.ai did not accept this key (HTTP ${res.status}). Make a new one at ${ZAI_KEYS_URL}. Nothing was saved.`)
+  if (!res.ok) throw new Error(`Z.ai could not verify this key (HTTP ${res.status}). Try again later. Nothing was saved.`)
   await save(key, plan)
 }
 
@@ -82,9 +83,10 @@ export function zaiProvider(maxRounds: number): Provider {
     if (!key) throw new Error("Give Rogue Scientist your Z.ai key first: run roguescientist zai login in a terminal, or set ZAI_API_KEY.")
     return { "Content-Type": "application/json", Authorization: `Bearer ${key}` }
   }
-  const at: Record<ZaiPlan, Provider> = { general: endpointProvider("zai", endpointOf("general"), maxRounds, headers), coding: endpointProvider("zai", endpointOf("coding"), maxRounds, headers) }
   // which address the key is for is read when Rogue Scientist looks whether the key is there, which it does before any conversation opens
   let plan: ZaiPlan = "general", listed: ModelInfo[] | undefined
+  const listModels = async () => { try { plan = await zaiPlan(); listed = await zaiModels() } catch { /* keep what was listed */ } return listed ?? known() }
+  const at: Record<ZaiPlan, Provider> = { general: endpointProvider("zai", endpointOf("general"), maxRounds, headers, listModels), coding: endpointProvider("zai", endpointOf("coding"), maxRounds, headers, listModels) }
   return {
     ...at.general, description: "GLM models of Z.ai, with your Z.ai key",
     note: `Z.ai's own GLM models through a key of the person's Z.ai account, counted by Z.ai for that account and apart from the other agents here. Z.ai's price list gives ${ZAI_FREE.join(" and ")} as free; every other model of it is paid from the balance of the account and is refused when there is none`,
@@ -93,7 +95,7 @@ export function zaiProvider(maxRounds: number): Provider {
       plan = await zaiPlan()
       return { installed: true, auth: "ok", detail: plan === "coding" ? "Key saved, of a GLM Coding Plan." : "Key saved. Z.ai counts the use for your account." }
     },
-    listModels: async () => { try { plan = await zaiPlan(); listed = await zaiModels() } catch { /* keep what was listed */ } return listed ?? known() },
+    listModels,
     open: opts => at[plan].open({ ...opts, model: opts.model || ZAI_FREE[0] }),
   }
 }

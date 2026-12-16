@@ -57,8 +57,10 @@ export const pathName = (text: string | undefined) => {
 /** How much of a task the asking conversation shows, and how much of a reply its results message shows. */
 export const ASK_SHOWN = 240, REPLY_SHOWN = 200, TASK_LABEL = 72
 export function parseDelegates(text: string): HelperAsk[] {
+  // Ignore example tags quoted inside fenced code blocks or inline code spans.
+  const outsideCode = text.replace(/```[\s\S]*?(?:```|$)/g, "").replace(/`[^`\n]*`/g, "")
   const out: HelperAsk[] = []
-  for (const m of text.matchAll(/<roguescientist-delegate\s+([^>]*)>([\s\S]*?)<\/roguescientist-delegate>/g)) {
+  for (const m of outsideCode.matchAll(/<roguescientist-delegate\s+([^>]*)>([\s\S]*?)<\/roguescientist-delegate>/g)) {
     const agent = /agent="([^"]+)"/.exec(m[1]!)?.[1]?.trim(), model = /model="([^"]+)"/.exec(m[1]!)?.[1]?.trim()
     const path = pathName(/path="([^"]+)"/.exec(m[1]!)?.[1]), minutes = Number(/minutes="([^"]+)"/.exec(m[1]!)?.[1])
     const compute = /compute="([^"]*)"/.exec(m[1]!)?.[1]?.trim()

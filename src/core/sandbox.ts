@@ -64,7 +64,10 @@ export function profile(dirs: string[]): string {
  * start, so the process id is the program's own, as a job's measures need.
  */
 export function sandboxed(argv: string[], dirs: string[]): string[] {
-  return fenced() ? [SANDBOX_EXEC, "-p", profile(dirs), "/usr/bin/env", "ROGUESCIENTIST_FENCED=1", ...argv] : argv
+  if (!fenced()) return argv
+  // BSD /usr/bin/env treats any leading word containing "=" as an environment assignment rather than the executable.
+  const execArgv = argv[0]?.includes("=") ? ["/bin/sh", "-c", 'exec "$@"', "--", ...argv] : argv
+  return [SANDBOX_EXEC, "-p", profile(dirs), "/usr/bin/env", "ROGUESCIENTIST_FENCED=1", ...execArgv]
 }
 
 /** One line for the result of a command that was refused a write by the fence: where writes are allowed. A fact. */
