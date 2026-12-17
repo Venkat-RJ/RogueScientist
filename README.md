@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://venkat-rj.github.io/RogueScientist/"><img src="https://img.shields.io/badge/site-Rogue%20Scientist-E9B47B?style=flat-square" alt="Website: Rogue Scientist"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-E9B47B?style=flat-square" alt="Licence: MIT"></a>
   <img src="https://img.shields.io/badge/platform-macOS-A4A097?style=flat-square&logo=apple&logoColor=white" alt="Platform: macOS">
   <a href="https://ghostty.org"><img src="https://img.shields.io/badge/terminal-Ghostty-83C5C8?style=flat-square&logo=ghostty&logoColor=white" alt="Runs in Ghostty"></a>
@@ -50,7 +51,8 @@ flowchart LR
 
 The lead plans and keeps score. Each sub agent explores a research path of
 its own for an hour, on the share of compute the lead gives it. Every attempt
-lands on the Board with its evidence, and the lead builds on what works.
+lands on the Board with its evidence, the Analytics page maps the exploration
+space across approaches and models, and the lead builds on what works.
 
 ## See it work
 
@@ -61,7 +63,7 @@ lands on the Board with its evidence, and the lead builds on what works.
 ## Install
 
 You need a Mac, git, the [Ghostty](https://ghostty.org/download) terminal, and
-a Codex or Claude Code sign-in (or [another provider](docs/providers.md)).
+a Codex, Claude Code, or Antigravity sign-in (or [another provider](docs/providers.md)).
 
 ```bash
 curl -fsSL https://venkat-rj.github.io/RogueScientist/install.sh | bash
@@ -100,14 +102,14 @@ roguescientist
 > validation split, higher is better.
 
 The lead writes a brief and measures a baseline, then starts the research
-paths, and asks for a survey of prior work when it needs one. The Board fills with scored attempts as they come
-in.
+paths, and asks for a survey of prior work when it needs one. The Board fills
+with scored attempts as they come in.
 
 **Keys:** `Ctrl+G` menu · `Ctrl+P` commands · `F2` conversations ·
 `F4` Inbox · `F1` help
 
-Agents act without asking by default. To change that, see
-[permission modes](docs/configuration.md#permission-modes).
+Agents act without asking inside a macOS write fence by default. To change
+that, see [permission modes](docs/configuration.md#permission-modes).
 
 ## Results
 
