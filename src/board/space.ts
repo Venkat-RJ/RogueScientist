@@ -983,13 +983,17 @@ export function lateFrom(s: ExplorationSpace): number {
   return attempts[Math.floor(attempts.length * 0.75)] ?? 0
 }
 
-/** Inputs can arrive newest first. An approach that starts in the window needs a second score to measure gain. */
-export function lately(s: ExplorationSpace, indices: readonly number[], from = lateFrom(s)) {
+/**
+ * Inputs can arrive newest first. An approach that starts in the window needs a second score to measure gain.
+ * `origin` says which scores count: those made here (the default), or the rows from outside alone, measured against
+ * the best from outside before the window.
+ */
+export function lately(s: ExplorationSpace, indices: readonly number[], from = lateFrom(s), origin: "here" | "outside" = "here") {
   let before: number | undefined, first = Infinity, tries = 0
   const late: number[] = []
   for (const i of indices) {
     const p = s.points[i]!
-    if (p.kind !== "attempt" || p.score === undefined || p.excluded || p.outside) continue
+    if (p.kind !== "attempt" || p.score === undefined || p.excluded || !!p.outside !== (origin === "outside")) continue
     if (i >= from) { first = Math.min(first, i); late.push(i); tries++ }
     else if (before === undefined || beats(p.score, before, s.goal)) before = p.score
   }

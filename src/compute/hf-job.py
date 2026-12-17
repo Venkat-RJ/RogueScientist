@@ -3,9 +3,11 @@
 # dependencies = ["huggingface_hub==2.6.0"]
 # ///
 """One approved Hub Job, monitored through the official API."""
+import inspect
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -16,10 +18,68 @@ import time
 STAGE_REPO = "roguescientist-jobs"
 INPUT_BYTES = 1024 * 1024 * 1024
 OUTPUT_BYTES = 1024 * 1024 * 1024
+# The line of the job's console that says what the job came to (its exit code, what it sent back, what it missed).
+MARK = "ROGUESCIENTIST_RESULT "
+
+# Hugging Face takes 320 commits an hour to a repository. Each file of a job went in a commit of its own (its inputs,
+# what it wrote, what it reported, and the removal of its folder: four a job), and 25 of 120 jobs of a live run, about
+# 120 jobs in 95 minutes, failed while sending back what they wrote, with "429 Too Many Requests ... You have exceeded
+# the rate limit for repository commit creation (320 per hour). You can retry this action in about 1 hour."
+# (2026-12-17). What a job wrote and what it reports now go in one commit, and a job that wrote nothing sends none;
+# a commit refused for the rate waits as long as Hugging Face says and is sent again, while the job's time lasts.
+# These three run here and in the container (BOOT), which is given their source.
+def named_wait(error):
+    """How long Hugging Face says to wait before a request it refused for the rate of requests (429) may be sent
+    again, in seconds: from its headers (Retry-After, or a "ratelimit" with nothing left), else from its words. None
+    for any other error, and where it names no time."""
+    response = getattr(error, "response", None)
+    if getattr(response, "status_code", None) != 429:
+        return None
+    headers = {str(key).lower(): str(value) for key, value in dict(getattr(response, "headers", None) or {}).items()}
+    if re.fullmatch(r"\s*\d+(\.\d+)?\s*", headers.get("retry-after", "")):
+        return float(headers["retry-after"])
+    left = re.search(r";r=0;t=(\d+)", headers.get("ratelimit", ""))
+    if left:
+        return float(left.group(1))
+    said = " ".join(str(error).split())
+    seconds = re.search(r"Retry after (\d+) seconds", said)
+    if seconds:
+        return float(seconds.group(1))
+    about = re.search(r"in about (an?|one|\d+) (second|minute|hour)s?\b", said)
+    if about:
+        count = 1 if about.group(1) in ("a", "an", "one") else int(about.group(1))
+        return float(count * {"second": 1, "minute": 60, "hour": 3600}[about.group(2)])
+    return None
+
+
+def hub_words(error):
+    """What Hugging Face said of a refusal: its own sentences about the limit where there are some."""
+    said = " ".join(str(error).split())
+    limit = re.search(r"You have exceeded[^.]*\.(?: You can retry[^.]*\.)?", said)
+    return limit.group(0) if limit else said[-300:]
+
+
+def committed(send, deadline, say, sleep=time.sleep):
+    """Sends one commit. Refused for the rate of commits with a time named, it waits that long and sends it again,
+    while the job's time (deadline, in seconds since 1970) lasts. A time named past it ends the wait, said so."""
+    while True:
+        try:
+            return send()
+        except Exception as error:
+            wait = named_wait(error)
+            if wait is None:
+                raise
+            lasting = "about %d min" % round(wait / 60) if wait >= 60 else "%d s" % wait
+            if time.time() + wait >= deadline:
+                left = max(0, deadline - time.time())
+                raise RuntimeError("Hugging Face refused a commit to the staging repository: " + hub_words(error) + " That is " + lasting + ", past the end of this job's time (" + ("about %d min" % round(left / 60) if left >= 60 else "%d s" % left) + " from now), so it is not sent again.") from None
+            say("Hugging Face refused a commit to the staging repository: " + hub_words(error) + " Waiting " + lasting + ", as it says, then sending it again.")
+            sleep(wait)
+
 
 # What runs in the container in place of the command: it fetches the files, runs the command among them, and sends
 # back what the command wrote. The command itself does not get the account's token.
-BOOT = r'''
+BOOT = "import re, time\nMARK = " + repr(MARK) + "\n" + "\n".join(inspect.getsource(part) for part in (named_wait, hub_words, committed)) + r'''
 import json, os, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 job = json.loads(os.environ["ROGUESCIENTIST_JOB"])
@@ -64,11 +124,32 @@ with tarfile.open(root / "outputs.tar", "w") as out:
             continue
         out.add(path, arcname=name)
         result["outputs"].append(name)
+# What it wrote and what it reports go back in one commit. A job that wrote nothing sends none. Either way the last
+# line of its console says what it came to (MARK), and the worker reads it there.
 if result["outputs"]:
-    api.upload_file(path_or_fileobj=str(root / "outputs.tar"), path_in_repo=job["id"] + "/outputs.tar", repo_id=job["repo"], repo_type="dataset")
-api.upload_file(path_or_fileobj=json.dumps(result).encode(), path_in_repo=job["id"] + "/result.json", repo_id=job["repo"], repo_type="dataset")
+    from huggingface_hub import CommitOperationAdd
+    changes = [CommitOperationAdd(path_in_repo=job["id"] + "/outputs.tar", path_or_fileobj=str(root / "outputs.tar")),
+               CommitOperationAdd(path_in_repo=job["id"] + "/result.json", path_or_fileobj=json.dumps(result).encode())]
+    try:
+        committed(lambda: api.create_commit(job["repo"], operations=changes, commit_message=job["id"], repo_type="dataset"),
+                  job.get("deadline") or float("inf"), lambda text: print(text, flush=True))
+    except Exception as error:
+        result = dict(result, outputs=[], missing=result["outputs"] + result["missing"],
+                      error="What the job wrote was not sent back. " + (str(error) if isinstance(error, RuntimeError) else hub_words(error)))
+print(MARK + json.dumps(result), flush=True)
 sys.exit(run.returncode or (1 if result["missing"] else 0))
 '''
+
+
+def reported_in(said):
+    """What the job came to, from the line of its console that says so (MARK), or None where there is none."""
+    for line in reversed(said.splitlines()):
+        if MARK in line:
+            try:
+                return json.loads(line[line.index(MARK) + len(MARK):])
+            except ValueError:
+                return None
+    return None
 
 
 def staged_files(directory, job):
@@ -77,9 +158,26 @@ def staged_files(directory, job):
     return files, list(job.get("outputs") or [])
 
 
-def stage(api, directory, job, repo, files, outputs):
+class Stopped(Exception):
+    """The job was stopped while its files waited to be sent."""
+
+
+def note(job, text):
+    with Path(job["logPath"]).open("a") as log:
+        log.write(text + "\n")
+
+
+def stage(api, directory, job, repo, files, outputs, pause=time.sleep):
     """Send the job's files ahead of it. Returns the command to run in the container and what goes with it."""
     import tarfile
+
+    def resting(seconds):
+        # a wait Hugging Face asked for ends where the job is stopped
+        while seconds > 0:
+            if (directory / "stop").exists():
+                raise Stopped()
+            pause(min(3, seconds))
+            seconds -= 3
     if sum(file.stat().st_size for file in files) > INPUT_BYTES:
         raise ValueError("Hugging Face Jobs take at most %d MiB of declared inputs with a job." % (INPUT_BYTES // 1048576))
     token = getattr(api, "token", None)
@@ -99,26 +197,30 @@ def stage(api, directory, job, repo, files, outputs):
             for file in files:
                 out.add(file, arcname=file.relative_to(directory / "input").as_posix())
         try:
-            api.upload_file(path_or_fileobj=str(pack), path_in_repo=job["id"] + "/inputs.tar.gz", repo_id=repo, repo_type="dataset")
+            committed(lambda: api.upload_file(path_or_fileobj=str(pack), path_in_repo=job["id"] + "/inputs.tar.gz", repo_id=repo, repo_type="dataset"),
+                      job["deadlineAt"] / 1000, lambda text: note(job, text), resting)
         finally:
             try:
                 pack.unlink(missing_ok=True)
             except Exception:
                 pass
-    request = dict(repo=repo, id=job["id"], argv=job["argv"], outputs=outputs, inputs=bool(files), outputLimit=OUTPUT_BYTES)
+    request = dict(repo=repo, id=job["id"], argv=job["argv"], outputs=outputs, inputs=bool(files), outputLimit=OUTPUT_BYTES,
+                   deadline=job["deadlineAt"] / 1000)
     return ["python3", "-c", BOOT], dict(env={"ROGUESCIENTIST_JOB": json.dumps(request), "HF_HUB_DISABLE_PROGRESS_BARS": "1"}, secrets={"HF_TOKEN": token})
 
 
 def unstage(api, job, repo):
-    """Nothing of a job that has ended stays in the account's repository."""
+    """Nothing of a job that has ended stays in the account's repository, unless Hugging Face refuses its removal."""
     try:
         api.delete_folder(job["id"], repo_id=repo, repo_type="dataset")
-    except Exception:
-        pass
+    except Exception as error:
+        if getattr(getattr(error, "response", None), "status_code", None) == 429:
+            note(job, "The job's folder stays in " + repo + ": Hugging Face refused its removal. " + hub_words(error))
 
 
-def collect(api, directory, job, repo):
-    """Bring back what the job wrote, file by file under the job's own output directory. Returns what the job reported."""
+def collect(api, directory, job, repo, said=""):
+    """Bring back what the job wrote, file by file under the job's own output directory. Returns what the job reported:
+    the copy it sent with what it wrote, or else the last line of its console (said) that says so."""
     import shutil, tarfile
     dl_dir = directory / "hf-download"
     fetch = lambda name: api.hf_hub_download(repo, job["id"] + "/" + name, repo_type="dataset", local_dir=str(dl_dir), force_download=True)
@@ -126,9 +228,11 @@ def collect(api, directory, job, repo):
         try:
             result = json.loads(Path(fetch("result.json")).read_text())
         except Exception:
-            # No result.json means the container exited before uploading outputs; clean up staging inputs only.
+            result = reported_in(said)
+        if result is None or not result.get("outputs"):
+            # nothing came back to fetch: what stays of the job in the repository is its inputs
             unstage(api, job, repo)
-            return None  # the job ended before it could report: its console text is all there is
+            return result  # None where the job ended before it could report: its console text is all there is
         output = Path(job["outputDir"]).resolve()
         if result.get("outputs"):
             wanted = set(result["outputs"])
@@ -277,10 +381,17 @@ def execute(api, directory, recovering, pause=time.sleep):
         command, extra = job["argv"], {}
         if staged:
             try:
-                command, extra = stage(api, directory, job, repo, files, outputs)
-            except Exception:
+                command, extra = stage(api, directory, job, repo, files, outputs, pause)
+            except Exception as error:
                 unstage(api, job, repo)
+                if isinstance(error, Stopped):
+                    return dict(status="cancelled")
                 raise
+            # sending them may have waited on Hugging Face: the job has what is left of its time
+            seconds = int(job["deadlineAt"] / 1000 - time.time())
+            if seconds <= 0 or stop.exists():
+                unstage(api, job, repo)
+                return dict(status="cancelled")
         # Persist intent before the remote write. An ambiguous dispatch is never repeated.
         atomic_write(receipt, json.dumps({"namespace": namespace, "name": job["id"]}))
         remote = api.run_job(image=config["image"], command=command, flavor=config["flavor"],
@@ -328,12 +439,12 @@ def execute(api, directory, recovering, pause=time.sleep):
             atomic_write(Path(job["outputDir"]) / "hf-output.txt", output)
             with Path(job["logPath"]).open("a") as log:
                 log.write(output)
-            reported = collect(api, directory, job, repo) if staged else None
+            reported = collect(api, directory, job, repo, output) if staged else None
             if state == "COMPLETED":
                 return dict(status="completed", exitCode=0, usage=usage)
             missing = (reported or {}).get("missing")
             return dict(status="cancelled" if state.startswith("CANCEL") else "failed", usage=usage,
-                        error="Missing or invalid artifact: " + ", ".join(missing) if missing else info.status.message or state,
+                        error=(reported or {}).get("error") or ("Missing or invalid artifact: " + ", ".join(missing) if missing else info.status.message or state),
                         **({"exitCode": reported["exitCode"]} if reported and reported.get("exitCode") else {}))
         if (stop.exists() or time.time() >= job["deadlineAt"] / 1000) and not cancelled:
             api.cancel_job(**identity)

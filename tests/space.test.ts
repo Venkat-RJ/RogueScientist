@@ -717,12 +717,87 @@ describe("approaches, Information yield, Model territory and the charts (ui/kit/
     expect(rows[0]).toContain("▆".repeat(16))
     expect(rows[1]).toContain("integer programme")
     expect(rows[1]!).toEndWith("flat in 5 tries")
-    expect(rows.at(-1)).toBe("     1 approach had no tries in the last quarter.")
+    expect(rows.at(-1)).toBe("     1 of 3 approaches had no tries in the last quarter.")
     // in too few rows, the most gained first and what is left out counted; never wider than the room
-    expect(yieldRows(sp, ap, 98, 3).map(textOf)).toEqual([rows[0]!, rows[1]!, "     1 approach had no tries in the last quarter."])
+    expect(yieldRows(sp, ap, 98, 3).map(textOf)).toEqual([rows[0]!, rows[1]!, "     1 of 3 approaches had no tries in the last quarter."])
     expect(yieldRows(sp, ap, 98, 2).map(textOf)).toEqual([rows[0]!, rows[1]!])
     expect(yieldRows(sp, ap, 98, 1).map(textOf)).toEqual([rows[0]!])
     for (const w of [30, 40, 60, 98]) for (const r of yieldRows(sp, ap, w, 10)) expect(Bun.stringWidth(textOf(r))).toBeLessThanOrEqual(w)
+  })
+
+  test("Information yield counts the approaches as the page head does: the merges' line is no approach, and an approach of ideas alone is one", () => {
+    // Santa run sr2: the head said 32 approaches and the yield 33 with no tries, the lead's merges counted as one more
+    const pts: SpacePoint[] = []
+    for (let k = 0; k < 30; k++) pts.push(k % 3 === 0 ? tryOf(k, "Lead merge of the paths' files, best of each puzzle", 40 - k / 10, LEAD) : k % 3 === 1 ? tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 50, A) : tryOf(k, "beam search over sleigh routes with pruned frontier", 70, B))
+    for (let k = 30; k < 40; k++) pts.push(tryOf(k, "integer programme of the gift packing with cuts", 60 - (k - 30), { path: "ilp", agent: "google" }))
+    pts.push({ id: "i1", kind: "idea", text: "Fourier periodic spline regression of the chimney heights", note: "Fourier periodic spline regression of the chimney heights", ts: 1_700_000_000_000 + 41 * 60_000, path: "spline", agent: "claude-cli" })
+    const sp = spaceOf(marked(pts, "min"), { goal: "min" })
+    const ap = approachesOf(sp)
+    expect(ap.merges.tries).toBe(10)
+    expect(ap.list.some(a => a.attempts === 0)).toBe(true)
+    const all = ap.list.length
+    expect(headSpans(sp, ap, Date.now()).map(s => s.t).join("")).toContain(`${all} approaches`)
+    const rows = yieldRows(sp, ap, 98, 10).map(textOf)
+    // one approach has tries in the last quarter; every other, the one of ideas alone too, had none, and the merges are no approach
+    expect(rows.filter(r => /\d+ in \d+ tr|flat in|no score in|first score/.test(r))).toHaveLength(1)
+    expect(rows.at(-1)).toBe(`     ${all - 1} of ${all} approaches had no tries in the last quarter.`)
+  })
+
+  test("Information yield shows an approach tried in the last quarter without a score, and does not count it among those with no tries", () => {
+    // Santa run sr2: 17 of the 19 tries of the last quarter had no score, and the panel said every approach had none
+    const pts: SpacePoint[] = []
+    for (let k = 0; k < 30; k++) pts.push(k % 2 ? tryOf(k, "beam search over sleigh routes with pruned frontier", 70 - k / 10, B) : tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 50 - k / 10, A))
+    for (let k = 30; k < 40; k++) pts.push(k % 2 ? tryOf(k, "beam search over sleigh routes with pruned frontier", 60, B) : { ...tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 0, A), score: undefined, excluded: k === 30, excludedWhy: k === 30 ? "failed" : undefined })
+    const sp = spaceOf(marked(pts, "min"), { goal: "min" })
+    const ap = approachesOf(sp)
+    const rows = yieldRows(sp, ap, 98, 10).map(textOf)
+    const greedy = rows.find(r => r.includes("greedy tour"))
+    expect(greedy).toBeDefined()
+    expect(greedy!).toEndWith("no score in 5 tries")
+    expect(rows.find(r => r.includes("beam search"))!).toEndWith("in 5 tries")
+    expect(rows.some(r => r.includes("had no tries"))).toBe(false)
+    // where the columns are few, said short
+    expect(yieldRows(sp, ap, 30, 10).map(textOf).find(r => r.includes("no score"))!).toEndWith("no score")
+  })
+
+  test("Information yield says what results from outside moved in the last quarter, on a line of their own", () => {
+    // Santa run sr2: the one score of the last quarter came from outside, and the panel showed no row at all
+    const O = { agent: "claude-cli" }
+    const pts: SpacePoint[] = []
+    for (let k = 0; k < 30; k++) pts.push(k === 20 ? tryOf(k, "public frontier of the gift routes, per puzzle", 30, O, { outside: true }) : tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 50 - k / 10, A))
+    for (let k = 30; k < 40; k++) pts.push(k === 34 || k === 38 ? tryOf(k, "public frontier of the gift routes, per puzzle", k === 34 ? 27 : 26, O, { outside: true }) : { ...tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 0, A), score: undefined })
+    const sp = spaceOf(marked(pts, "min"), { goal: "min" })
+    const ap = approachesOf(sp)
+    const rows = yieldRows(sp, ap, 98, 10).map(textOf)
+    const outside = rows.find(r => r.includes("Results from outside"))
+    expect(outside).toBeDefined()
+    // measured against the best from outside before the last quarter: 30 to 26
+    expect(outside!).toEndWith("-4 in 2 tries")
+    expect(outside!).toContain("▆".repeat(16))
+    // the approaches gain only by scores made here
+    expect(lately(sp, ap.list.flatMap(a => a.members))).toEqual({ tries: 0, gain: 0 })
+    // the first score from outside, in the last quarter, has nothing before it to gain on
+    const alone = spaceOf(marked(pts.filter(p => !p.outside || p.score === 27), "min"), { goal: "min" })
+    expect(yieldRows(alone, approachesOf(alone), 98, 10).map(textOf).find(r => r.includes("Results from outside"))!).toEndWith("first score only")
+  })
+
+  test("Model territory names the approaches it counts apart from those of the page head", () => {
+    // Santa run sr2: "More than one maker tried 1 of 18 approaches" beside 32 approaches at the head of the page
+    const pts = marked([
+      ...[100, 98, 96].map((v, k) => tryOf(k, "greedy tour of the reindeer stables by nearest chimney", v, A)),
+      ...[99, 95].map((v, k) => tryOf(3 + k, "greedy tour of the reindeer stables by nearest chimney", v, { agent: "codex-cli" })),
+      ...[91, 88].map((v, k) => tryOf(5 + k, "beam search over sleigh routes with pruned frontier", v, B)),
+    ], "min")
+    const sp = spaceOf([...pts, { id: "i1", kind: "idea", text: "Fourier periodic spline regression of the chimney heights", note: "Fourier periodic spline regression of the chimney heights", ts: 1_700_000_000_000 + 9 * 60_000, path: "spline", agent: "claude-cli" }], { goal: "min" })
+    const ap = approachesOf(sp)
+    const t = territoriesOf(sp, ap)
+    expect(t.reached).toBe(2)
+    expect(t.shared).toBe(1)
+    expect(ap.list.length).toBeGreaterThan(t.reached)
+    const rows = territoryRows(t, ap, 90).map(textOf)
+    expect(rows).toContain("Of the 2 approaches the agents tried, 1 had tries by more than one maker.")
+    // no number of approaches said bare beside the one at the head of the page
+    expect(rows.some(r => /\d+ approach(es)?\b(?! the agents tried)/.test(r))).toBe(false)
   })
 
   test("Model territory: each maker's exclusive approaches are independent of display coordinates", () => {

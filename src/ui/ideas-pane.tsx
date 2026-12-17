@@ -7,6 +7,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { directionsFor } from "../collab/directions"
+import { ideasOf } from "../collab/ideas"
 import { useActive, useApp, useStoreStamp, useTheme, useTopic } from "./context"
 import { Section } from "./section"
 import { ideasView, type IdeaTone } from "./kit/ideas"
@@ -37,7 +38,9 @@ export function IdeasPane({ sessionId, width, height, boxed }: {
   // the look is still made every few seconds, and the record is read again only when something was written to it
   const written = useStoreStamp(tick)
   const rows = useMemo(() => ideasOfConversation(app, sessionId), [sessionId, at, written])
-  const view = useMemo(() => ideasView(rows, inner, { open, nameOf: provider => agentMark(app.lab.providers.get(provider)?.name ?? provider).short }), [rows, inner, open])
+  // the ideas the research paths said as they took them up: no rows here, but counted where nothing waits
+  const said = useMemo(() => { try { return ideasOf(app.lab.store, sessionId).length } catch { return 0 } }, [sessionId, at, written])
+  const view = useMemo(() => ideasView(rows, inner, { open, said, nameOf: provider => agentMark(app.lab.providers.get(provider)?.name ?? provider).short }), [rows, inner, open, said])
   const tone: Record<IdeaTone, string> = { text: c.text, muted: c.muted, faint: c.faint, mark: c.warn }
   const inside = () => <>
     <scrollbox focusable={false} flexGrow={1} minHeight={0} verticalScrollbarOptions={{ visible: false }}>

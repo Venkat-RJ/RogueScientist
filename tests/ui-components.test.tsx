@@ -15,7 +15,7 @@ const { testRender } = await import("@opentui/react/test-utils")
 const { Boundary, Crashed, PaneError } = await import("../src/ui/boundary")
 const { ActiveContext, AppContext } = await import("../src/ui/context")
 const { Composer, composerFoot, draftPaging, draftPlace, historyStep, newlineBinding } = await import("../src/ui/composer")
-const { ART, NAME_BLOCK, conversationStatus, detectedCount, detectedShown, doingNow, gitFacts, messageRows, modeEscape, recentPlan, span, standingOf, statusHints, statusInfo, foldRepeats, welcomeShape, welcomeBoard, welcomeTop, BOARD_MIN, BOARD_MARGIN, KEY_ROWS, PILL_W, mascotCols, nameCols, STAGE_NAME, taglineRows, TAGLINE } = await import("../src/ui/status-text")
+const { ART, NAME_BLOCK, allowancesSaid, conversationStatus, detectedCount, detectedShown, doingNow, gitFacts, messageRows, modeEscape, recentPlan, span, standingOf, statusHints, statusInfo, foldRepeats, welcomeShape, welcomeBoard, welcomeTop, BOARD_MIN, BOARD_MARGIN, KEY_ROWS, PILL_W, mascotCols, nameCols, STAGE_NAME, taglineRows, TAGLINE } = await import("../src/ui/status-text")
 const { nameRows, nameWidth } = await import("../src/ui/kit/welcome-art")
 const { diffKinds, diffStat } = await import("../src/ui/diff-text")
 
@@ -418,6 +418,21 @@ describe("the status bar's key hints", () => {
     expect(statusInfo(111, four)).toBe("allow-all: agents do not ask  ·  Antigravity 50% of Claude and GPT week")
     expect(statusInfo(200, four)).toBe(`${four.dir}  ·  ${four.mode}  ·  ${four.limit}`)
     expect(statusInfo(40, four)).toBe("allow-all: agents do not ask")
+  })
+
+  test("a limit another agent reached comes first, and the allowance of the agent in focus is still said beside it", () => {
+    const codex = { id: "codex-cli", urgent: true }, gemini = { id: "antigravity", urgent: false }, claude = { id: "claude-cli", urgent: false }
+    // run sr2: Codex at its limit for hours, the lead on Antigravity
+    expect(allowancesSaid([codex, gemini, claude], "antigravity")).toEqual({ urgent: codex, calm: gemini })
+    // nothing pressing: the agent in focus, or with none in focus the first known
+    expect(allowancesSaid([gemini, claude], "claude-cli")).toEqual({ calm: claude })
+    expect(allowancesSaid([gemini, claude], undefined)).toEqual({ calm: gemini })
+    // the agent in focus is the one pressing: said once, first, and its limit before another's
+    const own = { id: "antigravity", urgent: true }
+    expect(allowancesSaid([codex, own], "antigravity")).toEqual({ urgent: own })
+    // another agent pressing and none in focus: that one alone, as before
+    expect(allowancesSaid([codex, gemini], undefined)).toEqual({ urgent: codex })
+    expect(allowancesSaid([], "antigravity")).toEqual({})
   })
 
   test("changed keys are shown as set, and Esc is called what it does in each mode", () => {

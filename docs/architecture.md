@@ -207,7 +207,10 @@ conversation would start with.
 From 80 percent used, or once an agent says a limit is
 reached, the line is coloured, says when the window resets, is kept at every
 width (the most used window alone where the whole does not fit), and is that
-agent's whatever pane is in focus; a reached limit is also
+agent's whatever pane is in focus. The allowance of the agent in focus is
+still said beside it where that one has room to spare
+(`allowancesSaid` in `src/ui/status-text.ts`): in run sr2, Codex at its limit
+hid the Gemini windows of the lead for the rest of the run. A reached limit is also
 written to the activity log. `roguescientist status` lists the same, with the time the
 agent said it.
 
@@ -688,10 +691,17 @@ computed in plain functions with tests:
   them (`drawLeaders`), and Information yield (`yieldRows`). A card goes
   where the fewest tries lie near the middle of its approach's tries, never
   on or beside another card. Information yield counts each approach's tries
-  from the attempt three quarters of the way through the run (`lateFrom`)
-  and how far eligible local scores moved its best beyond the noise.
+  from the attempt three quarters of the way through the run (`lateFrom`),
+  with a score or without, and how far eligible local scores moved its best
+  beyond the noise; a try with no score says so ("no score in 17 tries").
+  The results from outside are a line of their own, measured against the
+  best from outside before the window (`lately` with `origin` "outside").
   The UI and lead share `lately` in `src/board/space.ts`. For a new approach
-  the earliest score is the baseline. One score alone cannot show a gain. Where the box is short, the
+  the earliest score is the baseline. One score alone cannot show a gain.
+  Its last line counts the approaches with no tries against all of them,
+  the number at the top of the page (`idleSaid`): "29 of 36 approaches".
+  The lead's merges and the results from outside are lines, not approaches,
+  and are not in that count. Where the box is short, the
   approaches with tries keep their rows before the line of those with none.
 - `src/ui/kit/space-time.ts`: how the best was reached (`bestSteps`,
   `stepRows`). It keeps outside steps as baselines and labels them separately. Where the steps are more than the room, it shows
@@ -708,7 +718,11 @@ computed in plain functions with tests:
   line the mean of each try and its neighbours, a fortieth of the run to
   each side), and the scale of the colours under the map (`drawScale`).
 - `src/ui/kit/space-territory.ts` counts distinct approaches by maker.
-  An approach reached by more than one maker counts once as shared.
+  An approach reached by more than one maker counts once as shared. Only
+  approaches with a try are counted there, so its sentence names them as
+  such (`sharedSaid`): "Of the 14 approaches the agents tried, 1 had tries
+  by more than one maker", beside the 36 at the top of the page, which
+  count those that hold only ideas too.
   The 48 by 48 grid draws the outlines only. Repeating a dot cannot
   increase the exclusive share.
 - How a new best is marked on the map (`newBestGlow` in
@@ -1483,7 +1497,9 @@ conversation of the run is read for them.
 
 The Ideas pane (`src/ui/ideas-pane.tsx`, pane kind `ideas`) shows the rows
 that wait. `ideasView` in `src/ui/kit/ideas.ts` makes its rows at a width
-and `ideasHead` the words of its edge. `src/boot.ts` opens it under the
+and `ideasHead` the words of its edge. Where nothing waits, it is given the
+count of the ideas the research paths said with `roguescientist ideas`
+(`said`), and says it. `src/boot.ts` opens it under the
 Board when the middle column of a Laboratory conversation is made
 (`middle`), and gives Compute, the sub agents and the ideas the same share
 of the column. The pane reads the record again every three seconds: an

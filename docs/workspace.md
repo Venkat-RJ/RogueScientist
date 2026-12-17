@@ -255,7 +255,13 @@ idea: its sentence whole, its field, and the model that had it.
 
 An idea leaves the list when a research path takes it up or the lead sets
 it aside, and the edge of the pane keeps the count: "5 waiting · 2
-answered". The list has no length at which it ends, and it scrolls.
+answered", or "none waiting". The list has no length at which it ends, and
+it scrolls.
+
+What a research path says it is about to try (`roguescientist ideas "..."`)
+is no row here: the path took it up as it said it. Where nothing waits, the
+pane counts them: "The research paths said 120 ideas as they took them up.
+They are on the Analytics page."
 
 The pane stands under the Board, in seven rows under the attempts. In a
 window under 36 rows it is not opened by itself; "Open the Ideas pane" in
@@ -345,11 +351,13 @@ Beside the map, each in its own box:
 - **How new the tries were** compares each original note to earlier
   attempt notes with usable words. It ignores announcements and map
   positions. A close match means similar wording.
-- **Information yield** measures score gain beyond noise. The last quarter
-  starts three quarters of the way through all attempts. Only eligible
-  local scores count inside that window. A new approach needs a second
-  score to measure progress. Outside results stay on the score history
-  with their own label.
+- **Information yield** shows the tries of each approach in the last
+  quarter of all attempts, and the score gain they made beyond noise. A
+  try counts with a score or without; only eligible local scores count
+  toward a gain. A new approach needs a second score to measure progress.
+  Results from outside are a line of their own, against the best from
+  outside before that quarter. The last line counts the approaches with no
+  tries there out of all of them, the number at the top of the page.
 - **Model territory** shows the share of attempted approaches tried by
   each maker alone and how many were shared. The outlines show where
   those attempts landed.

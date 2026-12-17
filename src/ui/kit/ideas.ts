@@ -22,9 +22,12 @@ export interface IdeasView {
 }
 
 const count = (n: number) => n.toLocaleString("en-US")
-/** What the edge of the pane says. */
+/**
+ * What the edge of the pane says. Not "none yet" where nothing was named: beside a run whose research paths had said
+ * 120 ideas, with 117 on the Analytics page, that read as if the run had no idea at all (a live run, 2026-12-17).
+ */
 export function ideasHead(rows: Direction[]): string {
-  if (!rows.length) return "none yet"
+  if (!rows.length) return "none waiting"
   const waiting = openDirections(rows).length
   return `${count(waiting)} waiting · ${count(rows.length - waiting)} answered`
 }
@@ -43,13 +46,20 @@ const fromWhole = (r: Direction, nameOf: (provider: string) => string) => [
  * The rows at this width: those that wait, the latest first, each with who had it at its right, and under one a
  * mind left out of its answer, that it did. `open` is the idea that is opened: its sentence whole, its field and
  * who had it. All of them are given, however many: the pane scrolls.
+ *
+ * `said` is how many ideas the research paths said as they took them up (roguescientist ideas, collab/ideas.ts). They
+ * are no rows here, since the path that said one took it up itself; where nothing waits, the pane says how many there are, so
+ * that an empty list beside a run full of ideas is not read as a run with none.
  */
-export function ideasView(rows: Direction[], width: number, o: { open?: string; nameOf?: (provider: string) => string } = {}): IdeasView {
+export function ideasView(rows: Direction[], width: number, o: { open?: string; nameOf?: (provider: string) => string; said?: number } = {}): IdeasView {
   // the latest first: what has just been thought of is at the top, where a list that grows is read
   const nameOf = o.nameOf ?? (p => p), waiting = [...openDirections(rows)].sort((a, b) => b.first - a.first), answered = rows.length - waiting.length
   const lines: IdeaLine[] = []
-  if (!rows.length) lines.push({ key: "none", parts: [{ t: fit("What the other models and the agent think of is listed here until it is tried or set aside.", width), tone: "faint" }] })
-  else if (!waiting.length) lines.push({ key: "none", parts: [{ t: fit("No idea is waiting.", width), tone: "faint" }] })
+  // said whole, over as many rows as it takes: cut to one row, the sentence lost what it was about
+  const note = (key: string, text: string) => { for (const [n, row] of wrapText(text, width).entries()) lines.push({ key: `${key}:${n}`, parts: [{ t: row, tone: "faint" }] }) }
+  if (!rows.length) note("none", "Listed here: what a view from outside names, or the agent adds, until it is tried or set aside.")
+  else if (!waiting.length) note("none", "No idea is waiting.")
+  if (!waiting.length && o.said) note("said", `The research paths said ${count(o.said)} ${o.said === 1 ? "idea" : "ideas"} as they took them up. They are on the Analytics page.`)
   const fromW = Math.min(Math.max(...waiting.map(r => ideaFrom(r, nameOf).length), 0), Math.max(0, Math.floor(width / 3)))
   const nameW = Math.max(8, width - 2 - (fromW ? fromW + 2 : 0))
   for (const r of waiting) {

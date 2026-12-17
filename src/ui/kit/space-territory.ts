@@ -139,8 +139,19 @@ export function territoryRows(t: Territories, ap: Approaches, width: number): Sp
   const said = (key: string, text: string) => wrapLine(text, Math.max(8, width)).forEach((line, n) => rows.push({ key: `${key}${n}`, parts: [{ t: fit(line.trimEnd(), width), tone: "muted" }] }))
   if (t.list.length < 2) { said("t-one", `Every try was by ${t.list[0]!.name}.`); return rows }
   said("t-shared", "Own share counts approaches tried only by that maker.")
-  said("t-apps", t.approachesShared ? `More than one maker tried ${count(t.approachesShared)} of ${count(t.reached)} ${t.reached === 1 ? "approach" : "approaches"}.` : "No approach was tried by more than one maker.")
+  said("t-apps", sharedSaid(t))
   return rows
+}
+
+/**
+ * How many approaches more than one maker tried, said of the approaches the agents tried: a part of the approaches at
+ * the top of the page, which counts those that hold only ideas too. Said as "1 of 14 approaches" on the Santa run sr2,
+ * it read as a third count of the 36 the page head said.
+ */
+export function sharedSaid(t: Territories): string {
+  if (!t.approachesShared) return "No approach was tried by more than one maker."
+  if (t.reached === 1) return "The one approach the agents tried had tries by more than one maker."
+  return `Of the ${count(t.reached)} approaches the agents tried, ${count(t.approachesShared)} had tries by more than one maker.`
 }
 
 function fieldAt(f: Float32Array, gx: number, gy: number) {

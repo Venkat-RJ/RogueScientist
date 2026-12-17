@@ -143,15 +143,57 @@ export function headSpans(space: ExplorationSpace, ap: Approaches, now = Date.no
 
 export { lateFrom, lately }
 
-interface YieldItem { chip: SpaceSpan; name: string; basin?: number; tries: number; gain: number; baselineOnly?: boolean; top?: boolean }
-/** The merges and the approaches with tries in the last quarter, the most gained first; and how many had none. */
-function yieldItems(space: ExplorationSpace, ap: Approaches): { active: YieldItem[]; idle: number } {
+interface YieldItem {
+  key: string
+  chip: SpaceSpan
+  name: string
+  basin?: number
+  /** Its tries in the last quarter, with a score or without. */
+  tries: number
+  /** Those of them with a score that counts, and what they gained. */
+  scored: number
+  gain: number
+  baselineOnly?: boolean
+  top?: boolean
+}
+
+/**
+ * The merges, the results from outside and the approaches with tries in the last quarter, the most gained first; and
+ * how many of all the approaches (the number at the top of the page) had none. A try counts there with a score or
+ * without; a gain counts only scores, those made here apart from those from outside (everything valid, the origin
+ * labelled). Counted by scores alone, the 17 tries of the last quarter of the Santa run sr2 without a score said "no
+ * tries", and its one score there, from outside, left the panel near empty.
+ */
+function yieldItems(space: ExplorationSpace, ap: Approaches): { active: YieldItem[]; idle: number; of: number } {
   const from = lateFrom(space)
-  const items: YieldItem[] = []
-  if (ap.merges.tries) items.push({ chip: { t: " ⇉ ", tone: "star" }, name: "The lead's merges of the paths' files", ...lately(space, ap.merges.members, from) })
-  for (const a of ap.list) items.push({ chip: chip(a), name: a.name, basin: a.basin, ...lately(space, a.members, from), ...(a.number === 1 ? { top: true } : {}) })
-  const active = items.filter(x => x.tries > 0).sort((a, b) => b.gain - a.gain || b.tries - a.tries)
-  return { active, idle: items.length - active.length }
+  const item = (members: readonly number[], origin: "here" | "outside", o: Pick<YieldItem, "key" | "chip" | "name"> & Partial<YieldItem>): YieldItem => {
+    const y = lately(space, members, from, origin)
+    let tries = 0
+    for (const i of members) { const p = space.points[i]!; if (i >= from && p.kind === "attempt" && !!p.outside === (origin === "outside")) tries++ }
+    return { ...o, tries, scored: y.tries, gain: y.gain, ...(y.baselineOnly ? { baselineOnly: true } : {}) }
+  }
+  const lines: YieldItem[] = []
+  if (ap.merges.tries) lines.push(item(ap.merges.members, "here", { key: "ym", chip: { t: " ⇉ ", tone: "star" }, name: "The lead's merges of the paths' files" }))
+  const outside = space.points.flatMap((p, i) => (p.kind === "attempt" && p.outside ? [i] : []))
+  if (outside.length) lines.push(item(outside, "outside", { key: "yo", chip: { t: " → ", tone: "muted" }, name: "Results from outside" }))
+  const approaches = ap.list.map(a => item(a.members, "here", { key: `y${a.basin}`, chip: chip(a), name: a.name, basin: a.basin, ...(a.number === 1 ? { top: true } : {}) }))
+  const tried = approaches.filter(x => x.tries > 0)
+  const active = [...lines.filter(x => x.tries > 0), ...tried].sort((a, b) => b.gain - a.gain || b.tries - a.tries)
+  return { active, idle: approaches.length - tried.length, of: approaches.length }
+}
+
+/** How a line of Information yield moved the best, long or, where the columns are few, short. */
+function yieldSaid(x: YieldItem, gain: string, sign: string, short: boolean): string {
+  if (x.baselineOnly) return short ? "first" : "first score only"
+  if (x.gain > 0) return short ? `${sign}${gain}` : `${sign}${gain} in ${triesSaid(x.tries)}`
+  if (x.scored) return short ? "flat" : `flat in ${triesSaid(x.tries)}`
+  return short ? "no score" : `no score in ${triesSaid(x.tries)}`
+}
+
+/** How many of the approaches had no tries in the last quarter, said against all of them. */
+export function idleSaid(idle: number, of: number): string {
+  if (idle === of) return of === 1 ? "The one approach had no tries in the last quarter." : `None of the ${count(of)} approaches had tries in the last quarter.`
+  return `${count(idle)} of ${count(of)} ${of === 1 ? "approach" : "approaches"} had no tries in the last quarter.`
 }
 
 /** How many rows Information yield takes whole. */
@@ -165,31 +207,32 @@ export function yieldNeeds(space: ExplorationSpace, ap = approachesOf(space)): n
 const YIELD_BAR = 16
 
 /**
- * The rows of "Information yield": the lead's merges and each approach with tries in the last quarter of the run,
- * the most gained first, each with a bar as long as its gain against the most any gained and how far it moved the
- * best in how many tries; then how many approaches had no tries there. In `room` rows of `width` columns.
+ * The rows of "Information yield": the lead's merges, the results from outside and each approach with tries in the
+ * last quarter of the run, the most gained first, each with a bar as long as its gain against the most any gained and
+ * how far it moved the best in how many tries (or that none of them had a score); then how many of all the approaches
+ * had no tries there. In `room` rows of `width` columns.
  */
 export function yieldRows(space: ExplorationSpace, ap: Approaches, width: number, room: number): SpaceRow[] {
   if (!space.attempts || room < 1) return []
-  const { active, idle } = yieldItems(space, ap)
+  const { active, idle, of } = yieldItems(space, ap)
   const sign = space.goal === "min" ? "-" : "+"
   const gains = preciseAll(active.map(x => x.gain || undefined))
-  const long = active.map((x, k) => x.baselineOnly ? "first score only" : (x.gain > 0 ? `${sign}${gains[k]} in ${triesSaid(x.tries)}` : `flat in ${triesSaid(x.tries)}`))
+  const long = active.map((x, k) => yieldSaid(x, gains[k]!, sign, false))
   // where the columns are few, the gain alone
-  const said = 5 + 8 + 2 + Math.max(0, ...long.map(wide)) <= width ? long : active.map((x, k) => x.baselineOnly ? "first" : (x.gain > 0 ? `${sign}${gains[k]}` : "flat"))
+  const said = 5 + 8 + 2 + Math.max(0, ...long.map(wide)) <= width ? long : active.map((x, k) => yieldSaid(x, gains[k]!, sign, true))
   const saidW = Math.max(0, ...said.map(wide))
   // the bar gives way first where the columns are few, then the name is cut
   const bar = width - 5 - 10 - 4 - saidW >= YIELD_BAR ? YIELD_BAR : Math.max(0, Math.min(YIELD_BAR, width - 5 - 10 - 4 - saidW))
   const nameW = Math.max(4, width - 5 - (bar ? bar + 2 : 0) - 2 - saidW)
   const most = Math.max(0, ...active.map(x => x.gain))
   // short of rows, the approaches with tries come first: the line of those with none goes, then its own rows are cut
-  const idleSaid = `${idle} ${idle === 1 ? "approach" : "approaches"} had no tries in the last quarter.`
+  const idleLine = idleSaid(idle, of)
   const tail = !idle ? 0 : active.length + 2 <= room ? 2 : active.length + 1 <= room ? 1 : 0
   const fits = active.length + tail <= room ? active.length : room >= 2 ? room - 1 : room
   const rows: SpaceRow[] = active.slice(0, fits).map((x, k) => {
     const fill = x.gain > 0 ? Math.max(1, Math.round((bar * x.gain) / (most || 1))) : 0
     return {
-      key: `y${x.basin ?? "m"}`,
+      key: x.key,
       ...(x.basin !== undefined ? { basin: x.basin } : {}),
       parts: [
         { ...x.chip, t: padTo(x.chip.t, 4) }, { t: " " },
@@ -202,7 +245,7 @@ export function yieldRows(space: ExplorationSpace, ap: Approaches, width: number
   })
   if (fits < active.length && rows.length < room) rows.push({ key: "y-more", parts: [{ t: "     " + fit(`${active.length - fits} more with tries in the last quarter`, Math.max(1, width - 5)), tone: "faint" }] })
   if (tail === 2) rows.push({ key: "y-gap", parts: [{ t: "" }] })
-  if (tail) rows.push({ key: "y-idle", parts: [{ t: "     " + fit(idleSaid, Math.max(1, width - 5)), tone: "faint" }] })
+  if (tail) rows.push({ key: "y-idle", parts: [{ t: "     " + fit(idleLine, Math.max(1, width - 5)), tone: "faint" }] })
   return rows
 }
 

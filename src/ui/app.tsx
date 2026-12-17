@@ -20,7 +20,7 @@ import { BOLD, clock, crop, cropStart, LineInput, pad } from "./primitives"
 import { limitsLine, windowsOf } from "../core/limits"
 import { useOutside, type Terminal } from "./outside"
 import { basename } from "node:path"
-import { messageRows, modeEscape, MODE_SAID, statusHints, statusInfo } from "./status-text"
+import { allowancesSaid, messageRows, modeEscape, MODE_SAID, statusHints, statusInfo } from "./status-text"
 import { wrapLine } from "./request-text"
 import { unsentDrafts } from "./memory"
 import { TabBar, WorkspaceView } from "./workspace-view"
@@ -354,14 +354,14 @@ function StatusBar({ width, height, mode, toast }: { width: number; height: numb
   const focus = pane?.content.type === "session" ? app.lab.session(pane.content.sessionId)?.record : pane?.content.type === "new" ? app.lab.defaultTarget(pane.content.target) : undefined
   const inFocus = focus?.provider
   const allowances = [...app.lab.providers.values()].flatMap(p => { const line = limitsLine(p.name, windowsOf(app.lab.limits.get(p.id), p.id === inFocus ? focus?.model : undefined), now, ms => clock(ms, now)); return line ? [{ id: p.id, ...line }] : [] })
-  const allowance = allowances.find(a => a.urgent) ?? allowances.find(a => a.id === inFocus) ?? allowances[0]
-  let pressing = allowance?.urgent ? allowance.text : undefined
+  const { urgent: allowance, calm } = allowancesSaid(allowances, inFocus)
+  let pressing = allowance?.text
   const parts = {
     dir: tildify(tab.cwd), panes: n > 1 ? `${n} panes${hidden ? ` (${hidden} hidden)` : ""}` : undefined,
     zoom: tab.zoomed ? { long: `maximized (${chordLabel(k.leader)} z restores)`, short: "maximized" } : undefined,
     mode: permission !== "ask" ? MODE_SAID[permission] : undefined,
-    limit: allowance && !allowance.urgent ? allowance.text : undefined,
-    limitShort: allowance && !allowance.urgent ? allowance.short : undefined,
+    limit: calm?.text,
+    limitShort: calm?.short,
   }
   const info = [pressing, statusInfo(Infinity, parts)].filter(Boolean).join("  ·  ")
   const inTerminal = !app.overlay && app.workspace.focused?.content.type === "terminal"

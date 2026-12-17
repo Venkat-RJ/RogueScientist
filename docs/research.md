@@ -1689,6 +1689,14 @@ machine.
   fetches them before the command starts.
 - What the command writes comes back the same way, and the job's folder in
   that repository is deleted when the job has ended.
+- Hugging Face takes 320 commits an hour to that repository. A job makes at
+  most three: its inputs, what it wrote together with its result, and the
+  removal of its folder. A job that wrote nothing sends nothing back, and
+  the last line of its console says what it came to. Refused for the rate,
+  a commit waits as long as Hugging Face says and is sent again, while the
+  job's time lasts; a wait past the job's end fails the job, in Hugging
+  Face's words. In run sr2 (December 17), with four commits a job, 25 of
+  120 jobs failed while sending back what they wrote.
 - The image needs Python 3 for this.
 - To fetch and return the files, the container receives your Hub token as a
   job secret, and the review dialog says so. The command itself is started

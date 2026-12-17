@@ -605,6 +605,28 @@ describe("native adapter helpers", () => {
     expect(antigravityUsed({ inputTokens: 900, outputTokens: 10, cachedReadTokens: 700, cachedWriteTokens: 150 })).toEqual({ input: 900, cached: 700, written: 150, output: 10 })
     for (const none of [undefined, null, {}, "text", { inputTokens: "many" }, { inputTokens: 0, outputTokens: 0 }, { inputTokens: -5 }]) expect(antigravityUsed(none)).toBeUndefined()
   })
+  test("Antigravity is started with the home this window runs on and the conversation it serves, so the commands its tools run reach this run", async () => {
+    // run sr2 (2026-12-17): agy got no ROGUESCIENTIST_HOME, and every command of an Antigravity lead opened ~/.roguescientist
+    const bin = tempDir(), cwd = tempDir(), home = tempDir(), dump = join(bin, "env.txt")
+    writeFileSync(join(bin, "agy"), `#!/bin/sh\nif [ "$1" = acp ]; then env > "${dump}"; fi\nexit 1\n`, { mode: 0o755 })
+    const keep = { PATH: process.env.PATH, ROGUESCIENTIST_HOME: process.env.ROGUESCIENTIST_HOME, ROGUESCIENTIST_SESSION_ID: process.env.ROGUESCIENTIST_SESSION_ID, GEMINI_API_KEY: process.env.GEMINI_API_KEY, ROGUESCIENTIST_EMBED_KEY: process.env.ROGUESCIENTIST_EMBED_KEY }
+    Object.assign(process.env, { PATH: `${bin}:${keep.PATH}`, ROGUESCIENTIST_HOME: home, ROGUESCIENTIST_SESSION_ID: "s-parent", GEMINI_API_KEY: "secret-1", ROGUESCIENTIST_EMBED_KEY: "secret-2" })
+    const { antigravityProvider } = await import("../src/providers/antigravity")
+    const session = antigravityProvider.open({ sessionId: "s-lead", cwd, permissionMode: "allow-all" })
+    try {
+      await session.send("hello").catch(() => {})
+      await until(() => existsSync(dump) && readFileSync(dump, "utf8").includes("PATH="), 5000)
+      const got = Object.fromEntries(readFileSync(dump, "utf8").split("\n").map(l => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]))
+      expect(got.ROGUESCIENTIST_HOME).toBe(home)
+      expect(got.ROGUESCIENTIST_SESSION_ID).toBe("s-lead") // its own, not the one of a program it was started from
+      expect(got.GEMINI_API_KEY).toBeUndefined() // a key of the person's is still not handed to it
+      expect(got.ROGUESCIENTIST_EMBED_KEY).toBeUndefined()
+    } finally {
+      await session.close?.()
+      for (const [k, v] of Object.entries(keep)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    }
+  })
+
   test("Codex shell wrappers are unwrapped for display", () => {
     expect(unwrapShell(`/bin/zsh -lc 'ls -la'`)).toBe("ls -la")
     expect(unwrapShell("git status")).toBe("git status")

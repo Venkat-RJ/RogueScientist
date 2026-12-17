@@ -1476,6 +1476,48 @@ by GPT via Codex.
 
 ## Known bugs
 
+- **Six faults seen in run sr2 (Santa 2026, a Gemini lead through
+  Antigravity, December 17), repaired in the checkout and not yet seen in a
+  run:**
+  - **Antigravity's commands read another home.** Antigravity was started
+    with no `ROGUESCIENTIST_HOME` and no conversation id, so every
+    `roguescientist` command of the lead opened `~/.roguescientist`: it was
+    told "No goal is open", refused the survey and the allotting of compute
+    ("Only the conversation that leads work in the Laboratory allots
+    compute"), read the machines of that home, and kept 16 job records
+    there. Now `googleEnv` gives it the window's home, the settings every
+    other agent's commands get and its own conversation id, and no key
+    (`tests/adapters.test.ts`).
+  - **The bar hid the lead's allowance.** Once Codex reached its limit, the
+    status line said only Codex for the rest of the run, and the Gemini
+    windows of the lead in focus were not shown. Now the allowance of the
+    agent in focus is said beside another's reached limit
+    (`allowancesSaid`, `tests/ui-components.test.tsx`).
+  - **The Ideas pane said "none yet"** beside 120 ideas said by the research
+    paths, which are no rows there since each path took its own up. Now
+    the edge says "none waiting", and the pane counts those ideas and
+    points to the Analytics page (`tests/ideas-pane.test.ts`).
+  - **Three counts of approaches on the Analytics page.** The head said 32,
+    Information yield "33 approaches had no tries" (it counted the lead's
+    merges as one), and Model territory "1 of 18 approaches" (only those
+    with a try). Now the idle line is of the head's number, and Model
+    territory names its own: on a later copy of the run, "29 of 36
+    approaches had no tries" and "Of the 14 approaches the agents tried"
+    (`tests/space.test.ts`).
+  - **Information yield near empty.** It counted only scored tries made
+    here: 17 of the 19 tries of the last quarter had no score, and the one
+    score was from outside. Now a try counts with a score or without ("no
+    score in 17 tries"), and the results from outside are a line of their
+    own (`tests/space.test.ts`). What the lead reads with
+    `roguescientist lines` still counts scored tries only.
+  - **Hugging Face refused 25 of 120 jobs.** Four commits a job to
+    `roguescientist-jobs`, about 120 jobs in 95 minutes, went past Hugging
+    Face's 320 commits an hour; the jobs failed while sending back what
+    they wrote. Now a job makes at most three, and a refused commit waits
+    the time Hugging Face names while the job's time lasts
+    (`tests/hf-job_test.py`). Not run against the real Hub. The other 6
+    failed jobs of the run were the agent's code that did not compile.
+
 - **Five faults in how a result is measured and whose a job is, reproduced
   on December 16: the first two are repaired, three are not.** A review
   reproduced each with a small script on throwaway data, and each was

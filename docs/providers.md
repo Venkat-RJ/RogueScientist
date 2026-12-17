@@ -116,6 +116,12 @@ can be, of NVIDIA and of other makers.
 | Model endpoints, Codex-backed GPT and Claude-backed models | Rogue Scientist executes the tool calls |
 | Antigravity | It uses its own tools and reports calls and permission requests to Rogue Scientist |
 
+Antigravity is started with the home the window runs on
+(`ROGUESCIENTIST_HOME`), the Rogue Scientist settings every other agent's
+commands get, and the id of the conversation it serves, so the
+`roguescientist` commands its own tools run read the same run as the
+window. No key is passed on (`googleEnv` in `src/providers/antigravity.ts`).
+
 `F3` can change the Gemini model between turns. Moving a started
 conversation between Antigravity and another provider opens a handoff with
 a summary for you to review.

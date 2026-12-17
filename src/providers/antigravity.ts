@@ -9,7 +9,7 @@ import type { AgentEvent, AgentSession, Availability, ModelInfo, OpenOptions, Pe
 import { antigravityLimit, antigravityUsage } from "../core/limits"
 import { CLIENT_INFO, Emitter, reportUnread } from "./emitter"
 import { asText, list, num, obj, str } from "../core/json"
-import { endChild, ownFirst, readLines, requireCwd } from "../core/process"
+import { endChild, ownFirst, readLines, requireCwd, toolEnv } from "../core/process"
 
 type Json = Record<string, any>
 const KIND: Record<string, ToolKind> = { read: "read", edit: "edit", delete: "edit", move: "edit", search: "search", execute: "exec", think: "think", fetch: "fetch", other: "other", switch_mode: "other" }
@@ -101,7 +101,7 @@ class AntigravitySession implements AgentSession {
     if (!path) throw new Error("Antigravity CLI (agy) is unavailable")
     const cmd = [path, "acp"]
     this.em.emit({ type: "raw", direction: "out", data: `spawn ${cmd.join(" ")}` })
-    const proc = Bun.spawn(cmd, { cwd: this.dir, env: googleEnv(), stdin: "pipe", stdout: "pipe", stderr: "pipe" })
+    const proc = Bun.spawn(cmd, { cwd: this.dir, env: googleEnv(this.opts.sessionId), stdin: "pipe", stdout: "pipe", stderr: "pipe" })
     this.proc = proc
     let lastErr = ""
     void readLines(proc.stdout as any, line => this.onLine(line))
@@ -331,12 +331,22 @@ class AntigravitySession implements AgentSession {
 
 const run = promisify(execFile)
 
-function googleEnv(): NodeJS.ProcessEnv {
+/**
+ * What Antigravity runs with. Its own tools run the commands of Rogue Scientist, which read the home this window runs
+ * on (ROGUESCIENTIST_HOME) and the conversation they are run for, as every other agent's do. Without them each command
+ * of an Antigravity lead opened ~/.roguescientist: on a run with a home of its own it found no goal, was refused the
+ * survey and the allotting of compute, read another home's machines and kept its jobs there (run sr2, 2026-12-17).
+ * Of Rogue Scientist's own variables it gets those its tools pass on (toolEnv: none that looks like a key), and a
+ * conversation id only its own.
+ */
+export function googleEnv(sessionId?: string): NodeJS.ProcessEnv {
   // "roguescientist" on its path is this one, the copy of the code agents' commands run (core/pin.ts)
   const env: NodeJS.ProcessEnv = { HOME: homedir(), PATH: ownFirst(localClientSearchPath()) }
   for (const key of ["USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) {
     if (process.env[key]) env[key] = process.env[key]
   }
+  for (const [key, value] of Object.entries(toolEnv())) if (key.startsWith("ROGUESCIENTIST_") && key !== "ROGUESCIENTIST_SESSION_ID") env[key] = value
+  if (sessionId) env.ROGUESCIENTIST_SESSION_ID = sessionId
   return env
 }
 

@@ -376,7 +376,7 @@ export function AnalyticsPane({ sessionId, width, height }: { sessionId: string;
   const record = <box width={colW} flexShrink={0} minHeight={0}>
     {boxed("steps", stepsH, colW, "How the best was reached", stepsSaid(space, stepsH - 2), steps.map(r => rowView(r, rowsW)))}
     {charts}
-    {boxed("yield", yieldH, colW, "Information yield", "score gains in the last quarter of attempts", yieldRows(space, ap, rowsW, yieldH - 2).map(r => rowView(r, rowsW)))}
+    {boxed("yield", yieldH, colW, "Information yield", "tries and gains in the last quarter", yieldRows(space, ap, rowsW, yieldH - 2).map(r => rowView(r, rowsW)))}
     {boxed("territory", terrH, colW, "Model territory", "where each maker's tries landed on the map", <box flexDirection="row" gap={2} flexGrow={1} minHeight={0}>
       <box width={picCols} height={picRows} flexShrink={0}><Picture draw={(w, h, f) => drawTerritory(space, territories, w, h, f, bg)} id={`terr:${picCols}x${picRows}:${c.name}:${space.points.length}:${textSig}`} width={picCols} height={picRows} /></box>
       <box flexGrow={1} minHeight={0} overflow="hidden">{territoryRows(territories, ap, legendW).map(r => rowView(r, legendW))}</box>

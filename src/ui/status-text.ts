@@ -42,6 +42,19 @@ export const MODE_HELP: Record<PermissionMode, string> = {
 /** How the status bar names the mode of the conversation in focus. `ask` is the quiet one and is not named. */
 export const MODE_SAID: Record<PermissionMode, string> = { "allow-all": "allow-all: agents do not ask", ask: "ask", "accept-edits": "accept-edits", "read-only": "read-only" }
 
+/**
+ * Which allowances the status bar says. A limit reached or nearly reached, of any agent, is `urgent`: it comes first
+ * and is kept in every width. `calm` is the allowance of the agent in focus (or, with no agent in focus, the first
+ * known) when it is not that one: a limit of another agent no longer puts it off the bar. On run sr2 (2026-12-17)
+ * "GPT via Codex limit reached" stood there for hours, while the Gemini lead's own windows were said nowhere.
+ */
+export function allowancesSaid<A extends { id: string; urgent: boolean }>(all: A[], inFocus: string | undefined): { urgent?: A; calm?: A } {
+  const urgent = all.find(a => a.urgent && a.id === inFocus) ?? all.find(a => a.urgent)
+  const own = all.find(a => a.id === inFocus)
+  const calm = own ? (own.urgent ? undefined : own) : urgent ? undefined : all[0]
+  return { ...(urgent ? { urgent } : {}), ...(calm ? { calm } : {}) }
+}
+
 export function statusInfo(room: number, p: { dir: string; panes?: string; zoom?: { long: string; short: string }; mode?: string; limit?: string; limitShort?: string }): string {
   const join = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(SEP)
   const forms = [

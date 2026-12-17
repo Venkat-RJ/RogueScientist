@@ -55,10 +55,22 @@ describe("the Ideas pane", () => {
     expect(v.lines.length).toBe(1500)
   })
   test("before any idea and when none waits, the pane says so", () => {
-    expect(text(ideasView([], 100))).toEqual(["What the other models and the agent think of is listed here until it is tried or set aside."])
-    expect(ideasView([], 100).head).toBe("none yet")
+    expect(text(ideasView([], 100))).toEqual(["Listed here: what a view from outside names, or the agent adds, until it is tried or set aside."])
+    expect(ideasView([], 100).head).toBe("none waiting")
     const done = directionsOf([all[0]!], [{ path: "prime-birth", from: "Prime-birth skeleton" }])
     expect(text(ideasView(done, 60))).toEqual(["No idea is waiting."])
     expect(ideasView(done, 60).head).toBe("0 waiting · 1 answered")
+  })
+  test("a run whose research paths said ideas is not shown as a run with none, and nothing said is cut", () => {
+    // a live run, 2026-12-17: no view from outside had answered, the paths had said 120 ideas, and the pane read
+    // "none yet" with its one sentence cut at the width of the column
+    const v = ideasView([], 65, { said: 120 })
+    expect(v.head).not.toBe("none yet")
+    const said = text(v).map(row => row.trim()).join(" ")
+    expect(said).toBe("Listed here: what a view from outside names, or the agent adds, until it is tried or set aside. The research paths said 120 ideas as they took them up. They are on the Analytics page.")
+    expect(v.lines.every(l => l.parts.map(p => p.t).join("").length <= 65)).toBe(true)
+    // where ideas wait, they are the rows, and the count of those said is not added
+    expect(text(ideasView(rows, 60, { nameOf, said: 120 })).join("\n")).not.toContain("research paths said")
+    expect(text(ideasView([], 65, { said: 1 })).join(" ")).toContain("said 1 idea as")
   })
 })
