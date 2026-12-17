@@ -6,13 +6,18 @@ it. It is the same for a person and for an agent.
 
 ## Before a change
 
-1. Read [AGENTS.md](AGENTS.md). It names what to read, the rules, how to
+1. Read [docs/philosophy.md](docs/philosophy.md) first (read only for
+   agents; maintained by Venkat).
+2. Read [AGENTS.md](AGENTS.md). It names what to read, the rules, how to
    run and check a change, and where the code is.
-2. Read "What a change has to keep" below before changing how the product
+3. Read "What a change has to keep" below before changing how the product
    behaves or looks. Most of it was decided after something else was built
    and judged wrong.
-3. Look in [docs/known-issues.md](docs/known-issues.md): what you want to
-   repair may be written there, with what was already tried.
+4. Check open [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues)
+   (`gh issue list --state open`): what you want to repair may already be
+   tracked there. File only legitimate, reproduced issues or concrete
+   findings from real runs, and keep fixed issues open until verified in a
+   live run.
 
 ## Set up
 
@@ -138,9 +143,11 @@ under the same licence.
 
 ## Reporting a fault
 
-Say what you did, what you saw and what you expected, with the version
-(`roguescientist --version`), the terminal and its size. `~/.roguescientist/logs/roguescientist.log` holds
-internal errors. Leave out keys, tokens and anything of a conversation you
-would not show a stranger. Something that lets a file, a reply or a job get
-past the permission mode goes to [SECURITY.md](SECURITY.md) and not to a
-public issue.
+File only legitimate, reproduced issues on
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) (check
+open issues first). Say what you did, what you saw and what you expected,
+with the version (`roguescientist --version`), the terminal and its size.
+`~/.roguescientist/logs/roguescientist.log` holds internal errors. Leave out
+keys, tokens and anything of a conversation you would not show a stranger.
+Something that lets a file, a reply or a job get past the permission mode
+goes to [SECURITY.md](SECURITY.md) and not to a public issue.

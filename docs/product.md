@@ -1,10 +1,11 @@
 # Product specification
 
 What Rogue Scientist is, who it is for, what it has to do, and how to tell
-whether it does. How the code is laid out is in
+whether it does. For why it was started and the principles it keeps, see
+[philosophy.md](philosophy.md). How the code is laid out is in
 [architecture.md](architecture.md).
 
-Last brought up to date on 2026-12-10.
+Last brought up to date on 2026-12-17.
 
 ## In one paragraph
 
@@ -198,7 +199,7 @@ that restart. [Cache measurements](testing.md#what-codex-reads-from-its-cache-de
 Over the longer Squares run, about 94% of the recorded gain came from three
 rows described as merges of published layouts. The layouts were not
 independently checked for that attribution. The run does not establish
-faster time to a score. [Run accounting](known-issues.md#research-with-several-models)
+faster time to a score.
 
 ## Limits
 
@@ -210,10 +211,11 @@ faster time to a score. [Run accounting](known-issues.md#research-with-several-m
 
 ## Not there yet
 
-See [known-issues.md](known-issues.md). In short: the score reached is
-behind published results; a result from outside is told from one made here
-only where its row says so; restarting Rogue Scientist ends the paths at work; nothing draws
-which idea grew from which.
+Open faults, research-behavior gaps, and changes awaiting a live run are
+tracked in [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
+In short: the score reached is still behind published results on hard
+benchmarks; a result from outside is told from one made here only where its
+row says so; and nothing yet draws which idea grew from which.
 
 ## Words
 

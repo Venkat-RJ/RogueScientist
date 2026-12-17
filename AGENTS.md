@@ -13,15 +13,18 @@ maintainers' own record and is not part of this repository.
 
 ## Read in this order
 
-1. [docs/product.md](docs/product.md): what Rogue Scientist is, for whom, and
+1. [docs/philosophy.md](docs/philosophy.md): why Rogue Scientist was started,
+   its core bet, and the principles every change must keep. Five minutes.
+2. [docs/product.md](docs/product.md): what Rogue Scientist is, for whom, and
    how to tell whether it works. Ten minutes.
-2. [CONTRIBUTING.md](CONTRIBUTING.md): what a change has to keep.
-3. [docs/research.md](docs/research.md): how a research run goes, command by
+3. [CONTRIBUTING.md](CONTRIBUTING.md): what a change has to keep.
+4. [docs/research.md](docs/research.md): how a research run goes, command by
    command.
-4. [docs/architecture.md](docs/architecture.md): how the code fits together.
-5. [docs/known-issues.md](docs/known-issues.md): what is not good enough and
-   what has never been seen in a real run.
-6. [docs/testing.md](docs/testing.md): the test files and the record of
+5. [docs/architecture.md](docs/architecture.md): how the code fits together.
+6. Open [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues)
+   (`gh issue list --state open`): legit open faults, research-behavior loops,
+   and fixes awaiting a live run.
+7. [docs/testing.md](docs/testing.md): the test files and the record of
    live checks.
 
 Every page, by what it answers, is in the
@@ -45,6 +48,8 @@ Every page, by what it answers, is in the
 
 **The product**
 
+- [docs/philosophy.md](docs/philosophy.md) is read only for agents. It may
+  be edited only by Venkat, or when Venkat explicitly asks for a change.
 - Rogue Scientist is the tool, the lead is the AI. Rogue Scientist states
   facts, returns results and refuses what is out of order. It gives no
   advice.
@@ -65,6 +70,23 @@ Every page, by what it answers, is in the
   log", "agent", "Remove". `Ctrl+G` is the "menu", `Ctrl+P` is "commands".
   "Sub agents" and "research paths", not "helpers", on the screen.
 - Plain sentences. A row says what a thing is and how it stands.
+
+**Issues (GitHub Issues)**
+
+- Track open work on [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues),
+  not in a markdown backlog file in the repository. Do not reintroduce a
+  known-issues markdown file.
+- Check `gh issue list --state open` before starting work or opening an
+  issue, so duplicates are not filed.
+- File only legitimate, verified issues: a reproduced fault (`fault` or `bug`),
+  a confirmed behavioral loop from a real run with concrete evidence, or a
+  clear capability change (`idea` or `enhancement`). Never file speculative
+  guesses, trivial nitpicks, or mock-only hypotheses.
+- Do not close an issue when a fix only passes tests: keep it open until a
+  real agent has proven it in a real run, then close it with the live-run
+  evidence.
+- Never put personal data, home paths, tokens, or private conversation
+  contents into a GitHub issue.
 
 ## How to run it
 

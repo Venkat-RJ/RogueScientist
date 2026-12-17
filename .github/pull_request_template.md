@@ -24,11 +24,12 @@ The command you ran, and a capture where the screen changed.
 - [ ] No em dash, and the interface's fixed words
 - [ ] A redesign of a pane was shown as a mockup and agreed first
 
-**Documents**
+**Documents and issues**
 
 - [ ] A change to how the product behaves says its reason above
 - [ ] No document disagrees with the code after this change
 - [ ] A fault from a real run is written in docs/testing.md
+- [ ] Linked GitHub Issue updated (keep open if only held by tests; close only after a live run confirms it)
 
 **Keys and personal data**
 

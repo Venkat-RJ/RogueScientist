@@ -347,8 +347,7 @@ What is sent, and to whom:
 
 The Codex client can also include global user instructions.
 
-More on these: [Codex settings notes](known-issues.md#behaviour-to-know-about)
-and [Compute accounts](compute.md#accounts-and-spending).
+More on compute accounts: [Compute accounts](compute.md#accounts-and-spending).
 
 ## Endpoints
 

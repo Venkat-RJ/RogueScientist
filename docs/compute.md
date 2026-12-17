@@ -52,7 +52,6 @@ credit are reviewed through the Compute pane.
 > Hugging Face job is stopped at its time limit, the worker may have no
 > chance to collect the files the job wrote. Arrange for the command to
 > finish before its deadline if you need those files.
-> [Observed timeout behavior](known-issues.md#behaviour-to-know-about)
 
 [Connect Kaggle](research.md#kaggle) · [Run a Hugging Face job](research.md#run-on-hugging-face-compute)
 

@@ -309,7 +309,7 @@ describe("interface end to end", () => {
     ], "100x32")
     // At 100 columns two panes are too narrow for frames and have bars: this holds the two shapes there. In a frame
     // (52 columns or more) the pane with the keyboard has a lighter edge and no shape, and its reply field no bar
-    //: that is a colour only, said in docs/known-issues.md.
+    //: that is a colour only (see GitHub Issues).
     /** The two halves of a row of the split screen. */
     const halves = (screen: string, has: string) => { const row = screen.split("\n").find(l => l.includes("│") && l.includes(has)) ?? ""; const at = row.indexOf("│"); return [row.slice(0, at), row.slice(at + 1)] }
     // one pane: there is nothing to tell apart, so nothing is added

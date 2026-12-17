@@ -38,7 +38,9 @@ __pycache__/
 .roguescientist-compute/
 .roguescientist/
 .roguescientist-research/
-# the same under the names from before 2026-12-10
+
+# local preview copy of run.gif for site/index.html (AGENTS.md)
+site/images/run.gif
 
 # Claude Code's own settings and worktrees for this project
 .claude/

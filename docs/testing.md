@@ -433,7 +433,7 @@ the code does (`probes.ts` and `artifact.ts`; they assert nothing, and are
 kept with the review outside the repository). Each finding was read against
 the code and the record of decisions. Sixteen were plain faults and are
 cured. Four touch what the person decided and are in
-[known issues](known-issues.md#known-bugs).
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 The two scripts were run before any change, where they gave the review's own
 lines one for one, and again after each of three stages. What they print now,
@@ -942,7 +942,7 @@ Face credit for two of the minds) and 5.8 million on the earlier code
 
 One pair of runs, with different paths and a different length each: it
 shows what Rogue Scientist said, and compares nothing about the research.
-What is open is in [known issues](known-issues.md).
+What is open is in [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 **A third run, on the code as pushed.** Titanic from one sentence on a
 fresh clone, a fresh home and a folder with the three files of the
@@ -1009,7 +1009,7 @@ what a reviewer is given, of a check that is out and of a lead that keeps
 its decision after an objection print what they printed before. Five
 faults it reproduced in how a result is measured and whose a job is were
 reproduced again and are not repaired: they are in
-[known issues](known-issues.md) under "Known bugs". Neither repair has
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) under "Known bugs". Neither repair has
 been seen in a run.
 
 **Whether evidence can end a goal or verify a file, the same day.** The
@@ -1222,7 +1222,7 @@ pseudo-terminal of its own (`headless.py`), with `TERM_PROGRAM=ghostty`.
   - Claude's command keeps only the first 2,048 characters of a reply it
     cannot read; the log called the cut the fault ("Unterminated string") and
     Claude was told its quotes were wrong. Both now say only the start came
-    through (see [known issues](known-issues.md));
+    through (see [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues));
   - restored on new code, the lead ran `research prepare` through the launcher
     of the copy before, by the path in its history. A copy's launcher now hands
     a command to the copy the window runs (`code/.current`).
@@ -1237,7 +1237,7 @@ pseudo-terminal of its own (`headless.py`), with `TERM_PROGRAM=ghostty`.
   one clean sand of training scores 52 where the mean is 37.8) and that the
   paths disagree seven-fold on how coarse the clean test sands are.
   From 04:25:45 to 09:02:03 every `roguescientist` command of every agent
-  waited with the screen locked (see [known issues](known-issues.md)); the
+  waited with the screen locked (see [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues)); the
   lead prepared one Kaggle file before it, which waits in the Inbox, and
   stopped at 05:16 to wait for the person. Seen and repaired, each with a
   test that fails without it:
@@ -1481,7 +1481,7 @@ after the first moved the hidden score by nothing, and the whole night
 stands 0.0007 to 0.0025 above one default model. The lead's holdout said
 0.828 for all of them: the year costs every model about 0.02, and a
 holdout of rows of 2023 with columns taken out cannot see that. See
-[known-issues.md](known-issues.md).
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 What it used of a plan: Opus was sent 85.0 million tokens in 13
 conversations, 81.2 million of them read from the cache and 3.8 million
@@ -1583,7 +1583,7 @@ moment when only the survey and the views stand under it, a request
 written as tags inside an answer, a command as bare text, the message
 after a restart with a survey cut, and text of the command that is JSON
 after all. Each is held by its test. What was seen and is not fixed is in
-[known-issues.md](known-issues.md).
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 The whole suite with these changes: 1,458 pass, 0 fail, 86 files.
 
@@ -1635,7 +1635,7 @@ run of 4,166 jobs, under "The speed of a long run" below, is still the
 only one of the gain.
 
 Two things seen in the run that the change did not cause, both now in
-[known issues](known-issues.md): the card of the views said "answered in
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues): the card of the views said "answered in
 5s" of a model whose service had refused with a usage limit, and after the
 restart the Sub agents pane no longer said which services were at their
 limit.
@@ -1657,7 +1657,7 @@ Checked by the type check and by `tests/directions.test.ts`,
 `tests/agent-helpers.test.ts`. Not checked: the sentence as it
 is said with a request for paths and with a plateau (`src/boot.ts`), which
 no test reaches, and no agent has read it in a real run yet. What the
-record of that run showed is in [known issues](known-issues.md).
+record of that run showed is in [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 ### A result from outside counts, December 12
 
@@ -2150,7 +2150,7 @@ survey on another agent than Claude, and how much of a plan a survey uses.
 
 Built after reading the record of a real run that had gained a little
 every hour for fourteen hours with no standstill said ("A run that gains
-a little every hour" in [known issues](known-issues.md)).
+a little every hour" in [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues)).
 
 Replayed over the records of four real runs, each with the ledger of its
 own home copied aside, in steps of ten minutes:
@@ -2375,7 +2375,7 @@ research paths on GPT and Claude models, four hours on the clock.
   request was confirmed in the Research library and Kaggle scored it:
   public 0.83471, private 0.83678 (the announced prizes: 0.83747, 0.83667,
   0.83642). What the way there showed is in
-  [known issues](known-issues.md).
+  [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 - The unrestricted model sent, and the run closed at the person's word
   (from 10:24 the same morning). Told to freeze the model and prepare its
@@ -2396,7 +2396,7 @@ research paths on GPT and Claude models, four hours on the clock.
   files and to no other. Told that what goes public is read by a
   stranger, it wrote the unrestricted one again as 750 lines of plain
   Python that trains from the competition data. What this showed is in
-  [known issues](known-issues.md).
+  [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 ### Directions from minds outside, December 10
 
@@ -2584,7 +2584,7 @@ Each run was watched from its screen and from its run database.
 
 The best score from Rogue Scientist's own search was 22.83 after 1 hour 20 minutes,
 from a grid baseline of 28.94. What these runs did not show is listed in
-[known-issues.md](known-issues.md#research-with-several-models).
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 ### The order of turns and the tree, December 8
 
@@ -2605,7 +2605,7 @@ of each run, read from the run database:
 
 The work became wider and the lead led. The score at 12 minutes did not
 become better: one run each is no measure of that, and it is the first open
-item in [known-issues.md](known-issues.md#research-with-several-models).
+item in [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 The later run was stopped at 147 experiments, 117 of them by the paths, with
 a best of 23.61.
 
@@ -2970,7 +2970,7 @@ What is left, of the time while a reply arrives: about a quarter is the
 terminal library laying out and painting a frame, about a tenth is its
 Markdown taking the reply as it grows, and React's development build makes
 an error object for every element it is handed (see
-[known issues](known-issues.md) for why the production build is not used).
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) for why the production build is not used).
 None of those is Rogue Scientist's own code.
 
 What was not measured: a real agent in a live run, a window of another

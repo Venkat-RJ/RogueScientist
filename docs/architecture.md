@@ -153,7 +153,8 @@ each other:
   it stays where it was written and is never sorted in among later entries.
 
 What a second process shows of a turn it does not run comes from the store,
-read at most twice a second. The limits of this are in known-issues.md.
+read at most twice a second. Open faults and edge cases are tracked in
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 A write that fails (a database that is read-only or full) never loses a
 prompt or a turn: the conversation says it is not being saved, Rogue Scientist tries

@@ -120,10 +120,12 @@ Agents act without asking by default. To change that, see
 
 ## Learn more
 
+- [Philosophy](docs/philosophy.md): why Rogue Scientist was started and the principles it keeps
 - [Workspace](docs/workspace.md): the panes, keys and commands
 - [Research](docs/research.md) and [Compute](docs/compute.md): how a run goes, and where its jobs run
 - [Providers](docs/providers.md) and [Configuration](docs/configuration.md): models and settings
 - [Contributing](CONTRIBUTING.md) and [Architecture](docs/architecture.md): working on the code
+- [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues): open faults, ideas and changes awaiting a live run
 - [Every page](docs/README.md) of the documentation
 
 ## Licence

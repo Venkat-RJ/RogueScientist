@@ -18,8 +18,9 @@ to do.
 
 | Page | What it answers |
 | --- | --- |
+| [Philosophy](philosophy.md) | Why Rogue Scientist was started, its core bet, and the principles every change must keep |
 | [Product](product.md) | What Rogue Scientist is, who it is for, and how to tell whether it works |
-| [Known issues](known-issues.md) | What is not good enough yet and what has never been seen in a real run |
+| [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) | Open faults, research-behavior findings, ideas, and fixes awaiting a live run |
 
 ## Work on it
 
