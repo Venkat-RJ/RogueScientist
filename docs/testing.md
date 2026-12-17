@@ -30,12 +30,13 @@ checks and the full test suite on Apple Silicon for every pull request.
 ## Automated tests
 
 ```sh
-bun run check                                                                  # TypeScript type check
-bun test tests/layers.test.ts tests/words.test.ts tests/doc-paths.test.ts      # 30 ms structural guards
-bun test tests/NAME.test.ts                                                    # targeted test file
-pytest tests/hf-job_test.py                                                    # Hugging Face job worker tests
-bun tools/test-times.ts                                                        # full suite + per-file timing vs history
-bun test                                                                       # full suite directly
+bun run check                   # TypeScript type check
+bun run test:guards             # 30 ms structural guards (layers, words, doc-paths)
+bun test tests/NAME.test.ts     # targeted test file
+bun run test:fast               # all non-E2E tests (94 files, compact dots output)
+bun run test:e2e                # PTY end-to-end tests only
+bun run test:py                 # Hugging Face Python worker tests via uv + pytest
+bun run test:times              # full suite (compact dots; add --verbose for every line) + timing summary
 ```
 
 - **Do not edit `src/` while end-to-end tests or captures run.** E2E tests

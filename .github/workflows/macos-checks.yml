@@ -1,6 +1,8 @@
 name: macOS checks
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -43,6 +45,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Check types
         run: bun run check
+      - name: Run Python worker tests
+        run: bun run test:py
       # the runner has a fifth of the cores the waits of the tests were timed on
       # run through tools/test-times.ts, which runs bun test as it is and writes how long each file and the longest
       # tests took to the page of the run. It ends as bun test ended, and never fails a run for its time
