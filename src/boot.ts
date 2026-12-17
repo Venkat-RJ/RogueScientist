@@ -1,6 +1,6 @@
 import { loadConfig, updateConfig, type ConfigWrite, type SaveResult } from "./config/config"
 import { Lab } from "./core/lab"
-import type { Space } from "./core/types"
+import type { LiveSession } from "./core/session-types"
 import { Collab } from "./collab/runner"
 import { Helpers } from "./collab/helpers"
 import { ORCHESTRATE } from "./collab/prompts"
@@ -18,10 +18,11 @@ import { Store } from "./store/db"
 import { Workspace } from "./workspace/workspace"
 import { panesOf, place, type Pane } from "./workspace/layout"
 import { hasDelegates } from "./core/handoff"
-import { BLOCKS_HINT, LAB_HINT, REPLY_HINT, SWITCHED_TO_GENERAL, SWITCHED_TO_LAB, latestBoard, latestBrief } from "./core/blocks"
+import { LAB_HINT, REPLY_HINT, latestBoard, latestBrief } from "./core/blocks"
 import { computeCharts } from "./board/compute-scores"
 import { Feed } from "./board/feed"
 import { ComputeService } from "./compute/service"
+import { colabRates } from "./compute/colab"
 import { idleSaid, leftNow, standFacts } from "./collab/left"
 import { computeMap, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince, type MachineNow, type UsageSample } from "./compute/now"
 import { watchUsage, type MachineUsage } from "./compute/usage"
@@ -30,7 +31,7 @@ import { mkdirSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { boardProblems, dataFiles, feedbackText, refusedBlocks, refusedBoards, seenHint } from "./board/feedback"
 import { boardFacts, layoutProblems, tooShort } from "./board/seen"
-import { helperScoreHint, triedHere } from "./board/memory"
+import { helperScoreHint, SCORE_HINT, triedHere } from "./board/memory"
 import { KEEP_OPENING, Keeper, broughtIn, keeping, kept, type Kept } from "./board/keep"
 import { bestScore, deadlineOf, goalOfBrief } from "./board/goal"
 import { gainSaid, hearsNow, sameStand, standStep, toldFor, type StoodTold } from "./board/stood"
@@ -67,12 +68,10 @@ import { searchRoutes } from "./prior/search"
  * a command of the person's, and which fields of a row the command takes. Without the fields, a best row can be one
  * the judge cannot run on at all.
  */
-/**
- * How an experiment with a score is run and checked here. It used to reach only a model whose prompt read like a
- * competition ("solve" and a Kaggle address), put in by that model's adapter. Now every agent that leads in the
- * Laboratory knows it from its start, whatever the person wrote and whichever company's agent it is.
- */
-const SCORED_HINT = `Where the work has a score, this is how an experiment is run and checked here:\n${experimentSkill}`
+/** The first words a conversation moved into the Laboratory is told; what follows them is written when they are sent. */
+export const INTO_LAB = "Rogue Scientist: the person has put this conversation in Laboratory mode."
+/** What holds of sub agents for a conversation told at its start the rules of General mode for helpers. */
+export const HELPERS_FROM_HERE = "Where what follows about sub agents and research paths differs from what this conversation was told before, what follows holds."
 
 export function judgeHint(cwd: string): string | undefined {
   const judge = judgeFor(cwd)
@@ -99,7 +98,11 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
   const jobsHaveUsed = (since: number, span?: string) => { try { const jobs = compute.listJobs(); return [jobsUsed(jobs, since, Date.now(), availableParallelism(), span), ranWhere(jobs, machines, since, Date.now(), span)].filter(Boolean).join(" ") || undefined } catch { return undefined } }
   /** The connected machines that run nothing now, and that the person requires them at work: said wherever an agent decides what runs next (compute/now.ts). */
   const idleNow = () => { try { return standsIdle(compute.listJobs(), machines, machineNowIs()) } catch { return undefined } }
-  const computeMapNow = () => { const now = machineNowIs(); return computeMap(machines, compute.listRuntimes(), now, Date.now(), (() => { try { return compute.hfHeld() } catch { return 0 } })()) || (now ? nowLine(now) : undefined) }
+  const computeMapNow = () => {
+    const now = machineNowIs()
+    const colab = (() => { try { return { held: compute.colabHeld(), rates: colabRates() } } catch { return undefined } })()
+    return computeMap(machines, compute.listRuntimes(), now, Date.now(), (() => { try { return compute.hfHeld() } catch { return 0 } })(), colab) || (now ? nowLine(now) : undefined)
+  }
   const loaded = loadConfig()
   // the fence round agents' programs (core/sandbox.ts) is read from the environment, which the commands they run inherit
   if (!loaded.config.sandbox) process.env.ROGUESCIENTIST_SANDBOX = "off"
@@ -108,7 +111,12 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
   const discovery: Discovery = new Discovery(store, () => process.env.ROGUESCIENTIST_SIM_STANDINS === "1", process.env.ROGUESCIENTIST_DISCOVERY === "off" ? [] : undefined, () => lab.bus.emitSoon("discovery", 120))
   // the copy of the code agents' commands run, where the interface made one (core/pin.ts)
   const launcher = join(OWN_BIN, "roguescientist")
-  const computeHint = `For experiments, Rogue Scientist Compute is available to every agent. Run '${launcher.replaceAll("'", "'\\''")}' compute --help. Several experiments of one idea go in one command: compute batch --name "the idea" --vary KEY=A,B,C -- COMMAND {KEY} starts one job for each value at once (or different commands, separated by :::), waits for them and prints one table of how each ended and its score. A submission can carry --operation-id NAME, a name of yours for it: when the reply to a submission is lost, send it again with the same name and it is the same job, not a second one; a job you mean to run again gets a new name. Use the same launcher with research --help for Kaggle competition discovery, pinned Hugging Face models and datasets, and research evidence. Use research prepare for submissions or publication and leave confirmation to the person in Laboratory: say that it is prepared, and do not wait for it or stop the work for it. Never call an external submission or upload directly without their explicit approval. Before a scored trial, check compute resources: it lists every machine that is connected (this computer, and Kaggle, Colab and Hugging Face where they are signed in), what each has, what it costs, and which of them are yours to start by yourself. Those are all compute to plan with, not this computer alone. Decide whether another model would materially help. Record why you chose the model or stayed solo and why the machine fits using compute submit --decision PLAN.json; see compute --help. Compare against a completed baseline from this project with the same metric and workload, and keep failed or tied trials. Discover hardware with compute resources --json, see the machines held elsewhere with compute runtimes --json, and use compute submit, wait, logs and artifacts to run and inspect a job. A job names its machine with --runtime (local, kaggle, hf, or the ID that compute allocate printed for Colab); a machine that compute resources does not call yours to start is the person's to approve in Laboratory > Compute. For live board data, point the board to the submitted job's project-relative metricsPath and write JSON Lines to ROGUESCIENTIST_METRICS_FILE.`
+  const computeHint = `## Rogue Scientist commands
+Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See compute --help for jobs and research --help for data, evidence and releases.
+- compute resources lists machines, costs and permission to start. Stay within the allowed resources. Paid jobs require the person's approval.
+- Run experiments with compute submit --runtime ID. For scored comparisons use --decision PLAN.json with a completed baseline job and reasons for the model and machine choices. Retry a lost submission with the same --operation-id NAME to avoid duplicate jobs.
+- compute batch --runtime ID --name "idea" --vary KEY=A,B,C -- COMMAND {KEY} runs variants in parallel and returns one table. Wait for submitted jobs with wait_for_job (ids is an array of job IDs) when available, otherwise use roguescientist compute wait with the job IDs.
+- Write JSON lines to ROGUESCIENTIST_METRICS_FILE. Use research prepare for delivery. Never submit or upload externally without the person’s explicit approval. Continue other work while approval is pending.`
   const lab: Lab = new Lab({
     store, config: loaded, providers: buildProviders(loaded.config),
     sharedInstructions: [computeHint, process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1" && "Experiment compute is restricted to the local CPU. Do not use a GPU or any remote execution service."].filter(Boolean).join("\n"),
@@ -175,11 +183,17 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     // agent in a conversation with a person is told so, after whatever else it is told. A helper and a workflow
     // step answer another agent, and a headless run prints text, so neither is told.
     const told = lab.instructionsFor
+    // Entering Laboratory mid-conversation needs the same research rules as starting there.
+    const leadInstructions = (id: string, cwd: string, history?: string) => [
+      LAB_HINT, SCORE_HINT, experimentSkill, KNOWN_OF_THE_LEAD,
+      ...(helpers?.enabled ? [ORCHESTRATE, computeMapNow()] : []),
+      seenHint(boardDir(id)), lookups(machines), history, judgeHint(cwd),
+    ].filter(Boolean).join("\n\n")
     // What an agent was told about earlier work is what it builds on, so the person sees it too: a line in the
     // conversation and the whole of it in the activity log, each time it is told something new.
     const historyTold = new Map<string, string>()
     lab.instructionsFor = s => {
-      // a helper is told only where its asker's score is kept; a workflow step and a headless run nothing
+      // a helper gets the shared ledger rules and history; a workflow step and a headless run nothing
       const asker = s.record.parentId ? lab.session(s.record.parentId)?.record.cwd ?? s.record.cwd : undefined
       // In Laboratory mode an agent is told how work that is followed is shown: the board, the score, the brief, what
       // was tried here before and who judges it. In General mode only that a reply can hold a table or a chart.
@@ -190,22 +204,35 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
       // whether sub agents can see the other attempts and the history of attempts too).
       const history = s.record.runId || !inLab ? undefined : triedHere(asker ?? s.record.cwd)
       const own = s.record.runId ? undefined : asker ? [helperScoreHint(asker), history].filter(Boolean).join("\n\n") || undefined
-        : inLab ? [`${BLOCKS_HINT}\n${seenHint(boardDir(s.record.id))}`, LAB_HINT, SCORED_HINT, KNOWN_OF_THE_LEAD, lab.config.helpers === "off" ? undefined : [ORCHESTRATE, computeMapNow()].filter(Boolean).join("\n\n"), lookups(machines) || undefined, history, judgeHint(s.record.cwd)].filter(Boolean).join("\n\n")
+        : inLab ? leadInstructions(s.record.id, s.record.cwd, history)
         : REPLY_HINT
-      if (history && historyTold.get(s.record.id) !== history) {
-        historyTold.set(s.record.id, history)
-        const id = s.record.id, agent = lab.providers.get(s.record.provider)?.name ?? "The agent"
-        const files = history.split("\n").filter(l => l.startsWith("- ")), first = files[0]!.slice(2)
-        const line = files.length > 1
-          ? `${agent} was told what was tried here before, from ${files.length} score files. The newest: ${first} The whole of it is in the activity log.`
-          : `${agent} was told what was tried here before: ${first} The whole of it is in the activity log.`
-        // after the connection is made: what is added to the conversation while it is being made belongs to the one before
-        queueMicrotask(() => {
-          lab.addNotice(id, "info", line)
-          try { store.logEvent({ sessionId: id, type: "instructions.history", source: "roguescientist", summary: line, data: { text: history } }); lab.bus.emitSoon("events", 150) } catch { /* the line in the conversation says it */ }
-        })
-      }
+      if (history) historySaid(s, history)
       return [told?.(s), own].filter(x => x?.trim()).join("\n\n") || undefined
+    }
+    function historySaid(s: LiveSession, history: string) {
+      if (historyTold.get(s.record.id) === history) return
+      historyTold.set(s.record.id, history)
+      const id = s.record.id, agent = lab.providers.get(s.record.provider)?.name ?? "The agent"
+      const files = history.split("\n").filter(l => l.startsWith("- ")), first = files[0]!.slice(2)
+      const line = files.length > 1
+        ? `${agent} was told what was tried here before, from ${files.length} score files. The newest: ${first} The whole of it is in the activity log.`
+        : `${agent} was told what was tried here before: ${first} The whole of it is in the activity log.`
+      // after the connection is made: what is added to the conversation while it is being made belongs to the one before
+      queueMicrotask(() => {
+        lab.addNotice(id, "info", line)
+        try { store.logEvent({ sessionId: id, type: "instructions.history", source: "roguescientist", summary: line, data: { text: history } }); lab.bus.emitSoon("events", 150) } catch { /* the line in the conversation says it */ }
+      })
+    }
+    // A conversation that had started and is moved into the Laboratory is told what a lead is told, with the person's
+    // next message. It is written when that message goes (Lab.modeNoteNow), so what was tried here and the machines are
+    // as they stand then, and the person sees that it was told what was tried here, as when an agent starts in the
+    // Laboratory (a review: it was written when the person moved it, perhaps an hour before, and was not said). At its
+    // start it was told the rules of General mode for helpers ("at most 4 per request"), which differ.
+    lab.modeNoteNow = (s, kept) => {
+      if (kept !== INTO_LAB || lab.spaceOf(s) !== "laboratory") return kept
+      const history = triedHere(s.record.cwd)
+      if (history) historySaid(s, history)
+      return [INTO_LAB, helpers?.enabled ? HELPERS_FROM_HERE : undefined, leadInstructions(s.record.id, s.record.cwd, history)].filter(Boolean).join("\n\n")
     }
     // A directory last worked in as a study opens as one: the first tab takes the mode of the directory's latest
     // conversation, when it has one. A tab made after that is in the mode the config names.
@@ -220,11 +247,14 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     const shows = (p: Pane) => (p.content.type === "session" ? p.content.sessionId : undefined)
     // A conversation shown in a Laboratory tab works in Laboratory mode, however it came to be there (started in it,
     // picked up from the list, moved in). One that has started already is told with the person's next message.
-    const toldOfMode = (space: Space) => () => (space === "laboratory" ? SWITCHED_TO_LAB : SWITCHED_TO_GENERAL)
     const intoLab = () => {
       for (const tab of ws.state.tabs) {
         if (ws.spaceOf(tab) !== "laboratory") continue
-        for (const p of ws.allPanes(tab)) { const id = shows(p); if (id && lab.session(id)?.record.space !== "laboratory") lab.setSpace(id, "laboratory", toldOfMode("laboratory")) }
+        for (const p of ws.allPanes(tab)) {
+          const id = shows(p)
+          if (!id || lab.session(id)?.record.space === "laboratory") continue
+          lab.setSpace(id, "laboratory", () => INTO_LAB)
+        }
       }
     }
     lab.bus.subscribe("workspace", intoLab)
@@ -450,8 +480,9 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
     if (helpers) helpers.endJobs = async ids => {
       const ended = new Set(ids)
       const below = (at: string | undefined) => { const seen = new Set<string>(); for (; at && !seen.has(at); at = lab.store.session(at)?.parentId ?? undefined) { if (ended.has(at)) return true; seen.add(at) } return false }
-      const mine = compute.listJobs().filter(j => (j.status === "running" || j.status === "queued") && below(j.sessionId))
-      const stopped = await Promise.all(mine.map(j => compute.stop(j.id).then(() => 1, () => 0)))
+      // the Colab machines they took are given back with their jobs: a machine is paid for while it is held
+      const { jobs: mine, machines } = compute.heldBy(below)
+      const stopped = await Promise.all([...mine.map(j => compute.stop(j.id, "goal").then(() => 1, () => 0)), ...machines.map(r => compute.release(r.id).then(() => 0, () => 0))])
       return stopped.reduce<number>((a, b) => a + b, 0)
     }
     // what this computer is doing is said with each "go on": the agent decides from it how much to run side by side (compute/now.ts)

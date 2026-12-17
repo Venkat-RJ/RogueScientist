@@ -8,7 +8,8 @@ import { delegatesInItems, delegateWhy, hasDelegates, itemDelegates, normalizeDe
 import { runCli } from "../src/cli"
 import { ComputeService } from "../src/compute/service"
 import { pathEndedKey, setShare } from "../src/compute/share"
-import { TOOLS } from "../src/providers/tools"
+import { TOOLS, waitIds } from "../src/providers/tools"
+import { decodeStructured, InvalidReplyFormat } from "../src/providers/cli-reply"
 import { ModelSession } from "../src/providers/openai"
 import { codexModelArgs, decodeCodexReply } from "../src/providers/codex-model"
 import { Helpers } from "../src/collab/helpers"
@@ -141,6 +142,52 @@ describe("roguescientist score add", () => {
   })
 })
 
+test("CLI replies unwrap only an unambiguous extra arguments object, before permissions", async () => {
+  const command = TOOLS.find(t => t.name === "run_command")!
+  const decode = (args: unknown, tool = command) => {
+    const reply = decodeStructured({ calls: [{ tool: tool.name, arguments: args }] }, [tool], "Claude")
+    return JSON.parse(reply.calls[0]!.function.arguments)
+  }
+  const inner = { command: "printf hello" }
+  const wrapped = { arguments: JSON.stringify(inner) }
+  expect(decode(wrapped)).toEqual(inner)
+  expect(decode(JSON.stringify(wrapped))).toEqual(inner)
+  expect(decode({ ...wrapped, command: "pwd" }).command).toBe("pwd")
+  expect(decode(wrapped, { ...command, parameters: { properties: { arguments: { type: "string" } } } })).toEqual(wrapped)
+  for (const text of ["printf hello", '["pwd"]', "null", "{"]) {
+    expect(() => decode({ arguments: text })).toThrow(InvalidReplyFormat)
+  }
+  const cwd = tempDir()
+  for (const args of [{}, { command: "  " }, { command: ["pwd"] }, { command: null }]) {
+    const result = await command.run(args, cwd, new AbortController().signal)
+    expect(result).toEqual({ ok: false, output: 'run_command requires a non-empty "command" string.' })
+  }
+})
+
+test("a wrapped shell request shows the decoded command for approval and can be denied", async () => {
+  const cwd = tempDir(), command = "touch should-not-exist"
+  let requested = false, denied = false, detail: string | undefined
+  const session = new ModelSession({ cwd, model: "test", permissionMode: "ask" },
+    { name: "Mock", base_url: "local-cli" }, 3, "mock", undefined, async () => [], async req => {
+      if (requested) return { text: "Done", calls: [] }
+      requested = true
+      return decodeStructured({ calls: [{ tool: "run_command", arguments: { arguments: JSON.stringify({ command }) } }] }, req.tools, "Claude")
+    })
+  session.subscribe(event => {
+    if (event.type === "permission") {
+      detail = event.request.detail
+      void session.respondPermission(event.request.id, "deny")
+    }
+    if (event.type === "tool-end") denied = event.status === "denied"
+  })
+  try {
+    await session.send("check the request")
+    await until(() => denied, 2000)
+    expect(detail).toBe(command)
+    expect(await Bun.file(join(cwd, "should-not-exist")).exists()).toBe(false)
+  } finally { await session.close() }
+})
+
 describe("wait_for_job tool", () => {
   test("suspends until local compute job completes and returns status, logs, metrics, and artifacts", async () => {
     const prevHome = process.env.ROGUESCIENTIST_HOME
@@ -163,6 +210,14 @@ describe("wait_for_job tool", () => {
       expect(res.output).toContain("epoch 1 ok")
       expect(res.output).toContain('"score":0.91')
       expect(res.output).toContain("out.txt")
+      // A CLI can encode the array a second time, even inside a structured tool call.
+      for (const ids of [JSON.stringify([job.id, job.id]), job.id]) {
+        const input = { ids, seconds: "120", any: "false" }
+        expect(waitTool.title(input)).toBe(`Wait for ${job.id}`)
+        const waited = await waitTool.run(input, project, new AbortController().signal)
+        expect(waited.ok).toBe(true)
+        expect(waited.output).toEqual(res.output)
+      }
     } finally {
       if (prevHome === undefined) delete process.env.ROGUESCIENTIST_HOME
       else process.env.ROGUESCIENTIST_HOME = prevHome
@@ -183,7 +238,11 @@ describe("wait_for_job tool", () => {
       const res = await waitTool.run({ ids: [fast.id, slow.id], any: true }, project, new AbortController().signal)
       expect(Date.now() - started).toBeLessThan(6000)
       expect(res.output).toContain(`${fast.id} (fast, local): completed`)
-      await svc.stop(slow.id)
+      try {
+        const encoded = await waitTool.run({ ids: JSON.stringify([fast.id, slow.id]), any: "true", seconds: "9" }, project, new AbortController().signal)
+        expect(encoded.output).toContain(`${slow.id} (slow, local):`)
+        expect(Date.now() - started).toBeLessThan(6000)
+      } finally { await svc.stop(slow.id) }
     } finally {
       if (prevHome === undefined) delete process.env.ROGUESCIENTIST_HOME
       else process.env.ROGUESCIENTIST_HOME = prevHome
@@ -228,6 +287,24 @@ describe("wait_for_job tool", () => {
     const waitTool = TOOLS.find(t => t.name === "wait_for_job")!
     expect((await waitTool.run({ ids: [] }, tempDir("rs-wait-empty-"), new AbortController().signal)).ok).toBe(false)
     expect((await waitTool.run({ ids: ["job-doesnotexist0000"] }, tempDir("rs-wait-miss-"), new AbortController().signal)).ok).toBe(false)
+    const cwd = tempDir()
+    for (const ids of ["[]", {}, [null], [""], [], " , ", 3]) {
+      const result = await waitTool.run({ ids }, cwd, new AbortController().signal)
+      expect(result.output).toContain('non-empty "ids" array')
+    }
+    // an entry that is no id is left out, and the rest is looked up
+    for (const ids of ['["job-x"', ["job-x", 3], ["job-x", ""]]) {
+      const result = await waitTool.run({ ids }, cwd, new AbortController().signal)
+      expect(result.ok).toBe(false); expect(result.output).not.toContain('non-empty "ids" array'); expect(result.output).toContain("job-x")
+    }
+  })
+  test("ids written plainly, as a JSON string, or beside an entry that is no id are read as the ids they name", () => {
+    expect(waitIds("job-a, job-b")).toEqual(["job-a", "job-b"])
+    expect(waitIds("job-a job-b,job-c")).toEqual(["job-a", "job-b", "job-c"])
+    expect(waitIds('"job-a"')).toEqual(["job-a"])
+    expect(waitIds('["job-a", "job-b"]')).toEqual(["job-a", "job-b"])
+    expect(waitIds(["job-a", 3, "", null, " job-b ", "job-a"])).toEqual(["job-a", "job-b"])
+    expect(TOOLS.find(t => t.name === "wait_for_job")!.title({ ids: "job-a, job-b" })).toBe("Wait for job-a, job-b")
   })
 })
 

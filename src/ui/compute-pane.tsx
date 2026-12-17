@@ -410,7 +410,7 @@ function ComputeWorkspace({ service, cwd, width, height, first, firstJob, onBack
   const stop = () => {
     if (!job || !activeJob(job) || operation.current) return
     app.confirm({ title: "Stop " + job.name + "?", body: "This requests cancellation of the compute job. A Colab runtime can be released separately.", confirm: "Stop job", danger: true,
-      onConfirm: () => run("Stopping job", async () => { await service.stop(job.id) }) })
+      onConfirm: () => run("Stopping job", async () => { await service.stop(job.id, "person") }) })
   }
   const recover = () => {
     if (!recoverId) return

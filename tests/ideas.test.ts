@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { closeTo, ideaWords, saidNotRun, semanticClosest } from "../src/collab/ideas"
+import { addIdea, closeTo, ideaWords, pathIdeasCount, saidNotRun, semanticClosest } from "../src/collab/ideas"
 import { normalizeVector } from "../src/providers/embed"
 import { readScore, rowFacts, rowSaid } from "../src/board/score"
 import { rowHash } from "../src/board/row-identity"
@@ -161,3 +161,17 @@ test("the ideas command says how each close row stands, in words and as JSON, an
     expect(all.rows.find((r: { n: number }) => r.n === 5)).toMatchObject({ score: null, counts: false, failed: true })
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }, 60_000)
+
+test("the ideas the research paths said are counted under the lead, without the lead's own, for the lead and for a path", () => {
+  const home = mkdtempSync(join(tmpdir(), "roguescientist-ideas-count-"))
+  const store = new Store(join(home, "roguescientist.db"))
+  try {
+    const session = (id: string, more: Record<string, unknown> = {}) => ({ id, title: id, provider: "sim", cwd: home, origin: "roguescientist", status: "working", createdAt: Date.now(), updatedAt: Date.now(), ...more }) as any
+    store.saveSession(session("lead", { space: "laboratory" }))
+    store.saveSession(session("path", { parentId: "lead" }))
+    for (let n = 0; n < 5; n++) addIdea(store, "lead", { from: "lead", path: "", text: `the lead's own idea ${n}`, at: n })
+    for (let n = 0; n < 3; n++) addIdea(store, "lead", { from: "path", path: "one", text: `a path's idea ${n}`, at: 10 + n })
+    expect(pathIdeasCount(store, "lead")).toBe(3)
+    expect(pathIdeasCount(store, "path")).toBe(3)
+  } finally { store.close(); rmSync(home, { recursive: true, force: true }) }
+})

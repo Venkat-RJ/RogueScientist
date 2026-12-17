@@ -1,7 +1,8 @@
 import { writeSync } from "node:fs"
 import { stripVTControlCharacters } from "node:util"
 import { expandHome } from "../store/paths"
-import { ComputeService } from "../compute/service"
+import { ComputeService, money } from "../compute/service"
+import { colabRates } from "../compute/colab"
 import { chooseMachine } from "../compute/choose"
 import { briefOwed } from "../compute/before-job"
 import { coresOf, jobUsed, machineNow, nowLine, standsIdle } from "../compute/now"
@@ -31,8 +32,9 @@ export const COMPUTE_HELP = `roguescientist compute <command> [options]
   shares                              (the agent that leads) what each path was given, what it runs, and what was asked
   prices                              the machines Hugging Face Jobs offers and what each costs by the hour
   credit                              the Hugging Face credit on the account now, as Hugging Face reports it
-  allocate --minutes N [--accelerator cpu|t4]
-                                      take Colab's free machine (only on an account with no paid units)
+  allocate --minutes N [--accelerator cpu|t4|l4|g4|h100|a100|v5e1|v6e1]
+                                      take a Colab machine: with units on the account, any of these
+                                      within them; with none, cpu, or t4 when one is free
   logs ID                             read the latest 32 KiB of job output
   artifacts ID                        list retrieved files and their local paths
   stop ID                             request job cancellation
@@ -64,8 +66,9 @@ helpers (participating helper IDs or []), modelReason, machineReason, baseline (
 job ID in this project), and direction ("min" or "max"). Emit the same local score metric
 as the baseline. Status JSON and the job's Decision view retain the choice and result.
 Write live JSON Lines metrics to ROGUESCIENTIST_METRICS_FILE and put files to retrieve
-in ROGUESCIENTIST_ARTIFACT_DIR. ROGUESCIENTIST_JOB_ID is the job's own id. A Colab machine that uses paid units is approved in Laboratory Compute;
-the free one, on an account with no paid units, is taken with allocate.
+in ROGUESCIENTIST_ARTIFACT_DIR. ROGUESCIENTIST_JOB_ID is the job's own id. A Colab machine is taken with allocate. On an account
+with compute units it uses them: what it uses an hour is measured as it comes, and one that does not fit
+the units free beside the machines held now is given back at once.
 
 Wait returns 0 for completed, 1 for failed, cancelled or disconnected, and 3
 when the wait expires and the job is still queued or running. With several IDs
@@ -243,7 +246,7 @@ export async function runComputeCli(args: string[]): Promise<number> {
     const project = cwd ? expandHome(cwd) : process.cwd()
     const emit = <T>(data: T, view: (value: T) => string) => print(json ? JSON.stringify(data, null, 2) + "\n" : view(data))
     const leaseLine = (lease: ReturnType<ComputeService["runtime"]>) =>
-      `${lease.id}\t${lease.status}\t${lease.accelerator}\t${new Date(lease.deadlineAt).toISOString()}${lease.error ? "\n" + lease.error : ""}\n`
+      `${lease.id}\t${lease.status}\t${lease.accelerator}\t${new Date(lease.deadlineAt).toISOString()}${lease.error ? "\n" + lease.error : lease.unitsPerHour !== undefined ? `\nUses ${money(lease.unitsPerHour)} units an hour, measured as it came.` : ""}\n`
     const service = new ComputeService()
     whyFailed = job => service.whyFailed(job)
     // the machines that run nothing now, said where an agent reads what its jobs did: in the middle of a long turn this
@@ -268,7 +271,14 @@ export async function runComputeCli(args: string[]): Promise<number> {
       }
     }
     switch (command) {
-      case "resources":
+      case "resources": {
+        // Colab's units are said as Hugging Face's credit is: what is on the account, what the machines held now hold of it, what each kind was measured to use
+        const onUnits = (balance: number) => {
+          let held = 0
+          try { held = service.colabHeld() } catch { /* said without it */ }
+          const rates = Object.entries(colabRates())
+          return `${money(balance)} units are on the account${held ? `, and the Colab machines held now hold ${money(held)} of them` : ""}. Yours to take machines within them: roguescientist compute allocate --accelerator NAME --minutes N prints an ID, and submit --runtime ID sends a job to it. What a machine uses an hour is measured as it comes${rates.length ? ` (so far, in units an hour: ${rates.map(([name, rate]) => `${name} ${money(rate)}`).join(", ")})` : ""}, and one that does not fit the units free is given back at once.`
+        }
         emit(await service.discover(project, opt("provider")), resources => resources.map(resource => {
           const hardware = [
             resource.cpuCount !== undefined ? `${resource.cpuCount} CPU cores` : undefined,
@@ -282,14 +292,16 @@ export async function runComputeCli(args: string[]): Promise<number> {
           // what an agent may do there by itself is said with the machine: a list that only names it reads as "not mine to use"
           const yours = resource.status !== "available" ? undefined
             : resource.id === "colab" && resource.balanceUnits === 0 ? "No paid units, so only Colab's free machine is there and it costs nothing. Yours to take: roguescientist compute allocate --accelerator cpu --minutes N (or t4 for a GPU when one is free) prints an ID, and submit --runtime ID sends a job to it."
+            : resource.id === "colab" && resource.balanceUnits !== undefined && resource.balanceUnits > 0 ? onUnits(resource.balanceUnits)
             : resource.id === "hf" && resource.billingMode === "prepaid" && resource.creditUsd !== undefined ? `${usd(resource.creditUsd)} of credit is on the account. Yours to start within it: submit --runtime hf --flavor NAME --image IMAGE --minutes N. roguescientist compute prices lists the machines.`
             : resource.id === "kaggle" ? "Costs nothing. Yours to start: submit --runtime kaggle."
             : undefined
           return [`${resource.label} · ${resource.status}`, hardware, accelerators, resource.message, yours].filter(Boolean).join("\n")
         }).join("\n\n") + "\n")
         return 0
+      }
       case "jobs": emit(service.listJobs(cwd ? project : undefined), jobs => jobs.map(jobLine).join("")); return 0
-      case "runtimes": emit(service.listRuntimes(), leases => leases.map(leaseLine).join("") || "No Colab machine is held now. On an account with no paid units, roguescientist compute allocate --accelerator cpu --minutes N takes the free one.\n"); return 0
+      case "runtimes": emit(service.listRuntimes(), leases => leases.map(leaseLine).join("") || "No Colab machine is held now. roguescientist compute allocate --accelerator NAME --minutes N takes one.\n"); return 0
       case "status":
         if (id.startsWith("job-")) { const job = service.job(id); emit(job, jobLine); const used = jobUsed(job); if (used) process.stderr.write(safe(used) + "\n") }
         else emit(service.runtime(id), leaseLine)
@@ -494,8 +506,8 @@ export async function runComputeCli(args: string[]): Promise<number> {
         return 0
       }
       case "allocate": {
-        // A machine on Colab is the person's to approve, except the one that costs nothing: with no paid units on
-        // the account there is only Colab's free machine, and nothing can be charged for it.
+        // A machine on Colab an agent takes by itself: on an account with units, any machine Colab offers, within the
+        // units (the person's word, 2026-12-17: as Hugging Face's prepaid credit); with none, Colab's free machine.
         const minutes = numberOption(opt("minutes"), "minutes")
         // how long a machine may be held is Colab's to say, not a number fixed here
         if (!minutes || !Number.isSafeInteger(minutes) || minutes < 1) throw new InvalidCommand("Say how long the machine is wanted with --minutes, as a whole number of at least 1.")
@@ -516,9 +528,9 @@ export async function runComputeCli(args: string[]): Promise<number> {
         const [colab] = await service.discover(project, "colab")
         try {
           if (!colab || colab.status !== "available") throw new Error("Google Colab is not signed in here. The person connects it in Laboratory → Compute.")
-          if (colab.balanceUnits !== 0) throw new Error(`This Colab account has paid compute units (${colab.balanceUnits ?? "an unknown number"} left), and a machine would use them. The person approves a Colab machine in Laboratory → Compute. Nothing was started.`)
-          if (accelerator !== "cpu" && accelerator !== "t4") throw new Error("Without paid units Colab has a processor machine (cpu) and, when one is free, a T4 GPU (t4). Nothing was started.")
-          const lease = await service.allocate(accelerator, minutes)
+          // with units, any machine Colab offers, within them (allocateOnUnits); with none, only what Colab gives for nothing
+          if (colab.balanceUnits === 0 && accelerator !== "cpu" && accelerator !== "t4") throw new Error("Without paid units Colab has a processor machine (cpu) and, when one is free, a T4 GPU (t4). Nothing was started.")
+          const lease = colab.balanceUnits === 0 ? await service.allocate(accelerator, minutes) : await service.allocateOnUnits(accelerator, minutes)
           emit(lease, leaseLine)
           return lease.status === "ready" ? 0 : lease.status === "failed" ? 1 : 3
         } catch (error) {
@@ -548,7 +560,8 @@ export async function runComputeCli(args: string[]): Promise<number> {
       case "logs": emit(service.logs(id), logs => logs); return 0
       case "artifacts": emit(service.artifacts(id), files => files.map(file => `${file.size}\t${file.absolutePath}\n`).join("")); return 0
       case "stop": {
-        const job = await service.stop(id)
+        // an agent's command carries its conversation; the command typed in the person's own terminal does not
+        const job = await service.stop(id, process.env.ROGUESCIENTIST_SESSION_ID ? "agent" : "person")
         emit(job, jobLine)
         return job.status === "queued" || job.status === "running" || job.status === "disconnected" ? 3 : 0
       }

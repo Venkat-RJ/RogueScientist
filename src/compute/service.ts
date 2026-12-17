@@ -2,16 +2,17 @@ import { createHash, randomUUID } from "node:crypto"
 import {
   closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { rogueScientistHome } from "../store/paths"
 import { trialDecision } from "./trial"
 import { programMissing, scriptNotSent } from "./before-job"
 import { failureReason } from "./reason"
 import { HF_INPUT_BYTES, hfCredits, hfHardware, hfQuote } from "./hf"
+import { colabAccelerators, colabRates, colabUsage } from "./colab"
 import { providers } from "./providers"
 import { KAGGLE_INPUT_BYTES } from "./kaggle"
 import { atomically, childPath, failure, readState, records, requestStop, spawnWorker, stateId, workerAlive, writeState } from "./state"
-import type { HfApproval, ComputeArtifact, ComputeJob, ComputeRequest, ComputeResource, ComputeRuntime } from "./types"
+import type { HfApproval, ComputeArtifact, ComputeJob, ComputeRequest, ComputeResource, ComputeRuntime, StoppedBy } from "./types"
 
 const newId = (kind: string) => `${kind}-${randomUUID().replaceAll("-", "").slice(0, 16)}`
 export const activeJob = (job: ComputeJob) => job.status === "queued" || job.status === "running"
@@ -71,6 +72,9 @@ function bytesUnder(path: string): number {
     return readdirSync(path).reduce((sum, name) => sum + bytesUnder(join(path, name)), 0)
   } catch { return 0 }
 }
+
+/** The conversation that takes a Colab machine, where an agent takes it: the end of its goal gives the machine back (boot.ts, endJobs). */
+const tookIt = (): { sessionId?: string } => (process.env.ROGUESCIENTIST_SESSION_ID ? { sessionId: process.env.ROGUESCIENTIST_SESSION_ID } : {})
 
 export class ComputeService {
   constructor(readonly root = join(rogueScientistHome(), "compute")) {}
@@ -172,9 +176,15 @@ export class ComputeService {
     return rows
   }
 
+  /**
+   * The jobs, or those of one project: sent from its folder or from a folder inside it. A job sent from a folder inside
+   * the project is that project's: a lead ran `cd lead/hf1 && roguescientist compute submit`, its Hugging Face job ran
+   * on 8 processors, and the Compute pane of the project said nothing of it, so the person saw no Hugging Face job
+   * (a live run, 2026-12-17).
+   */
   listJobs(project?: string): ComputeJob[] {
     const cwd = project ? realpathSync(project) : undefined
-    return this.listed<ComputeJob>("jobs", settledJob, (id, stored) => this.jobAsItStands(id, stored), job => !cwd || job.project === cwd)
+    return this.listed<ComputeJob>("jobs", settledJob, (id, stored) => this.jobAsItStands(id, stored), job => !cwd || job.project === cwd || job.project.startsWith(cwd.endsWith(sep) ? cwd : cwd + sep))
   }
   /** Goes up whenever a record of a job was written, came or went: what is made from the jobs is made again only then. A worker that was lost writes nothing, so what a job that runs is said to be is not in it. */
   jobsVersion(): number { return records<ComputeJob>(join(this.root, "jobs"), settledJob).version }
@@ -194,19 +204,95 @@ export class ComputeService {
     return this.listed<ComputeRuntime>("runtimes", runtime => !liveLease(runtime), (id, stored) => this.runtimeAsItStands(id, stored))
   }
 
-  /** Called by the user confirmation in Laboratory. The agent CLI only uses already approved leases. */
+  /** Called by the person's approval in Laboratory, and by an agent on an account with no units (Colab's free machine). On units an agent's machine is allocateOnUnits. */
   async allocate(accelerator: string, minutes: number, maxUnits?: number): Promise<ComputeRuntime> {
     if (process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1") throw new Error("This run is restricted to the local CPU.")
     if (maxUnits !== undefined) throw new Error("Colab cannot enforce a compute-unit cap. No allocation was made.")
     if (typeof accelerator !== "string" || !/^[a-z0-9][a-z0-9-]{0,29}$/i.test(accelerator)) throw new Error("Choose an accelerator shown for Colab.")
     const id = newId("roguescientist"), directory = this.directory("runtimes", id)
-    const lease: ComputeRuntime = { id, provider: "colab", accelerator, status: "allocating", createdAt: Date.now(), deadlineAt: expiration(minutes) }
+    const lease: ComputeRuntime = { id, provider: "colab", accelerator, status: "allocating", createdAt: Date.now(), deadlineAt: expiration(minutes), ...tookIt() }
     atomically(this.root, () => {
       mkdirSync(directory, { recursive: true, mode: 0o700 })
       writeState(join(directory, "record.json"), lease)
       spawnWorker(this.root, "lease", id, join(directory, "worker.json"))
     })
     return this.waitFor(() => this.runtime(id), value => value.status !== "allocating", Math.min(60_000, lease.deadlineAt - Date.now()))
+  }
+
+  /**
+   * What the Colab machines held now can still use, in units: each to the end of its time, at what it was measured to
+   * use an hour (one not measured yet, at what its kind used when one was last taken). The account's balance does not
+   * hold what a machine will use, so the rest of its time stays set aside until it is given back, as hfHeld.
+   */
+  colabHeld(except?: string, at = Date.now()): number {
+    const rates = colabRates()
+    return this.listRuntimes().reduce((sum, lease) => {
+      if (lease.provider !== "colab" || lease.id === except || !liveLease(lease)) return sum
+      const rate = lease.unitsPerHour ?? rates[lease.accelerator] ?? 0
+      return sum + rate * Math.max(0, lease.deadlineAt - at) / 3_600_000
+    }, 0)
+  }
+
+  /**
+   * A Colab machine an agent takes by itself on an account with compute units: any machine Colab offers, within the
+   * units on the account (the person's word, 2026-12-17: the same as Hugging Face's prepaid credit). Colab says no rate
+   * for a machine before it is taken, so what it uses is measured as it comes, from the change in the account's rate
+   * (colab.ts), and one that does not fit the units free is given back at once (unitsOver, asked by the lease worker).
+   * Where a machine of its kind was measured before, one that would not fit is refused before Colab is asked.
+   */
+  async allocateOnUnits(accelerator: string, minutes: number): Promise<ComputeRuntime> {
+    if (process.env.ROGUESCIENTIST_LOCAL_CPU_ONLY === "1") throw new Error("This run is restricted to the local CPU.")
+    const kind = typeof accelerator === "string" ? accelerator.toLowerCase() : ""
+    if (!colabAccelerators.includes(kind)) throw new Error(`Colab offers ${colabAccelerators.join(", ")}. Nothing was started.`)
+    const deadlineAt = expiration(minutes)
+    // asked of Colab now, not remembered: what is on the account is the most its machines may use
+    const account = await colabUsage().catch(() => undefined)
+    if (!account) throw new Error("Colab did not report the account's units just now, so what a machine may use is not known. Nothing was started.")
+    const rates = colabRates(), known = rates[kind]
+    const id = newId("roguescientist"), directory = this.directory("runtimes", id)
+    const lease: ComputeRuntime = { id, provider: "colab", accelerator: kind, status: "allocating", createdAt: Date.now(), deadlineAt, withinUnits: true, ...tookIt() }
+    atomically(this.root, () => {
+      // two machines coming at once would each read the other's part of the change in the account's rate
+      const coming = this.listRuntimes().find(other => other.provider === "colab" && other.status === "allocating")
+      if (coming) throw new Error(`Colab machine ${coming.id} (${coming.accelerator}) is being taken now. What a machine uses is read from the change in the account's usage rate while it comes, so one is taken at a time. Nothing was started. roguescientist compute status ${coming.id} says when it is there.`)
+      const held = this.colabHeld(), free = Math.max(0, account.balanceUnits - held)
+      const most = known === undefined ? undefined : known * (deadlineAt - Date.now()) / 3_600_000
+      if (most !== undefined && most > free) {
+        throw new Error(`A Colab ${kind} machine used ${money(known!)} units an hour when one was last taken, so ${minutes} minutes of it would hold ${money(most)} units, and ${money(free)} of the account's ${money(account.balanceUnits)} units are free${held ? ` (the Colab machines held now hold ${money(held)})` : ""}. Nothing was started. Measured so far, in units an hour: ${Object.entries(rates).map(([name, rate]) => `${name} ${money(rate)}`).join(", ")}.`)
+      }
+      mkdirSync(directory, { recursive: true, mode: 0o700 })
+      writeState(join(directory, "record.json"), lease)
+      spawnWorker(this.root, "lease", id, join(directory, "worker.json"))
+    })
+    const now = await this.waitFor(() => this.runtime(id), value => value.status !== "allocating", Math.min(60_000, deadlineAt - Date.now()))
+    // a machine that did not come, or did not fit, is being given back: it is said as it ends
+    return now.status === "releasing" && now.error && !now.allocatedAt ? this.waitFor(() => this.runtime(id), value => value.status === "released" || value.status === "failed", 15_000) : now
+  }
+
+  /**
+   * Whether an agent's machine that has come fits the units free beside the machines held now, and what is said when
+   * it does not. Asked by the lease worker inside the coordination lock, with the account's units read before the
+   * machine came, so that two agents cannot spend the same units.
+   */
+  unitsOver(lease: ComputeRuntime, balance: number, at = Date.now()): string | undefined {
+    const rate = lease.unitsPerHour
+    if (rate === undefined || !(rate > 0)) return "What this machine uses an hour was not measured, so it is not known whether it fits the units on the account. It is given back at once."
+    const held = this.colabHeld(lease.id, at), free = Math.max(0, balance - held)
+    const most = rate * Math.max(0, lease.deadlineAt - at) / 3_600_000
+    if (most <= free) return undefined
+    const used = rate * Math.max(0, at - lease.createdAt) / 3_600_000
+    return `This Colab ${lease.accelerator} machine uses ${money(rate)} units an hour, measured as it came, so the ${Math.round((lease.deadlineAt - at) / 60_000)} minutes left of its time would hold ${money(most)} units, and ${money(free)} of the account's ${money(balance)} units are free${held ? ` (the Colab machines held now hold ${money(held)})` : ""}. It is given back at once, having used about ${money(used)} units.`
+  }
+
+  /**
+   * What conversations still hold, by `theirs` (whether a conversation is one of them): their jobs that wait or run,
+   * and the Colab machines they took that are still held. The end of a goal stops the one and gives back the other.
+   */
+  heldBy(theirs: (sessionId?: string) => boolean): { jobs: ComputeJob[]; machines: ComputeRuntime[] } {
+    return {
+      jobs: this.listJobs().filter(job => (job.status === "running" || job.status === "queued") && theirs(job.sessionId)),
+      machines: this.listRuntimes().filter(lease => liveLease(lease) && lease.status !== "releasing" && !!lease.sessionId && theirs(lease.sessionId)),
+    }
   }
 
   async release(id: string): Promise<ComputeRuntime> {
@@ -380,12 +466,13 @@ export class ComputeService {
     })
   }
 
-  async stop(id: string): Promise<ComputeJob> {
+  /** Stops a job, with who asks: the row of the job says it once it has stopped. */
+  async stop(id: string, by?: StoppedBy): Promise<ComputeJob> {
     atomically(this.root, () => {
       const job = this.job(id)
       if (!activeJob(job) && job.status !== "disconnected") return
       const dir = this.directory("jobs", id)
-      requestStop(dir)
+      requestStop(dir, by)
       if (!this.alive("jobs", id)) spawnWorker(this.root, "job", id, join(dir, "worker.json"), true)
     })
     return this.waitFor(() => this.job(id), value => !activeJob(value), 5000)

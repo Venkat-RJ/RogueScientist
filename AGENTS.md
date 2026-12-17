@@ -29,6 +29,6 @@ See [docs/product.md](docs/product.md), [CONTRIBUTING.md](CONTRIBUTING.md), and 
 ## Commands
 - Sim run: `ROGUESCIENTIST_HOME=$(mktemp -d /tmp/rs-sim.XXXXXX) ROGUESCIENTIST_PROVIDERS=sim ROGUESCIENTIST_DISCOVERY=off bin/roguescientist`
 - Fast guards (run first): `bun run check && bun test tests/layers.test.ts tests/words.test.ts tests/doc-paths.test.ts`
-- Targeted tests: `bun test tests/NAME.test.ts` / `pytest tests/hf-job_test.py`
+- Targeted tests: `bun test tests/NAME.test.ts` / `bun run test:py`
 - UI captures: `bun tools/sim-*.ts` or `bun tools/shot.ts` (inspect every changed size)
 - Full suite (before commit): `bun tools/test-times.ts`

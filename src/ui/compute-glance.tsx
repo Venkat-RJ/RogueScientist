@@ -10,7 +10,7 @@ import { availableParallelism } from "node:os"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { ComputeService } from "../compute/service"
-import type { ComputeJob, ComputeResource, ComputeRuntime } from "../compute/types"
+import type { ComputeJob, ComputeResource, ComputeRuntime, StoppedBy } from "../compute/types"
 import { coresOf, coresUsed } from "../compute/now"
 import { watchUsage, type MachineUsage } from "../compute/usage"
 import { plain, useActive, useKeys, useTheme } from "./context"
@@ -39,6 +39,24 @@ const limit = (ms: number) => ms < 60_000 ? Math.round(ms / 1000) + "s" : ms < 3
 export const computeHeadlines = new Map<string, string>()
 
 /** What the pane's bar says about the project's jobs, so the state is read without looking into the pane. */
+/**
+ * Why a job stopped, as its row says it: with the word "stopped" where the row has room, and shorter where it is
+ * narrow. Every stop read "stopped" alike, and the person could not tell their own Ctrl+C, the end of a goal and an
+ * agent's choice apart (2026-12-18).
+ */
+const STOPPED_SAYS: Record<StoppedBy, [string, string]> = {
+  goal: ["stopped: goal ended", "goal ended"],
+  agent: ["stopped by agent", "agent stopped"],
+  person: ["stopped by you", "you stopped"],
+  quit: ["stopped at quit", "you quit"],
+  time: ["stopped: time limit", "time limit"],
+  machine: ["stopped: machine gone", "machine gone"],
+}
+export function stoppedSays(job: Pick<ComputeJob, "stoppedBy">, room: number): string {
+  const said = job.stoppedBy ? STOPPED_SAYS[job.stoppedBy] : undefined
+  return !said ? "stopped" : said[0].length <= room ? said[0] : said[1].length <= room ? said[1] : "stopped"
+}
+
 export function computeHeadline(jobs: ComputeJob[]): string {
   const running = jobs.filter(active)
   if (!running.length) return "nothing running"
@@ -264,7 +282,7 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
     const there = where ? coresUsed(job) : undefined
     // said as the bar said it while the job ran, a share of that machine: "Kaggle · 50% CPU · 1m 30s"
     const share = where && job.usage?.gpuPercent !== undefined ? Math.round(job.usage.gpuPercent) + "% GPU · " : there?.of ? Math.round(Math.min(100, 100 * there.used / there.of)) + "% CPU · " : ""
-    return ok ? (where ? (where + " · " + share + took).length <= CAP ? where + " · " + share + took : share ? share + took : where + " · " + took : cores + took) : bad ? "failed" + (took ? " in " + took : "") : job.status === "disconnected" ? "lost contact" : "stopped"
+    return ok ? (where ? (where + " · " + share + took).length <= CAP ? where + " · " + share + took : share ? share + took : where + " · " + took : cores + took) : bad ? "failed" + (took ? " in " + took : "") : job.status === "disconnected" ? "lost contact" : stoppedSays(job, CAP)
   }
   const tookOf = (job: ComputeJob) => job.usage?.elapsedMs ?? (job.startedAt === undefined || job.endedAt === undefined ? undefined : job.endedAt - job.startedAt)
   /** What a row of several runs says at its right: what they all say, or from the shortest to the longest of them. */

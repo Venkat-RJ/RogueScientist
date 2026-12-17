@@ -56,12 +56,17 @@ export function triedHere(cwd: string): string | undefined {
     // a row that does not count is always said, so that nobody builds on it: the latest three, when not said above
     const outs = rows.filter(r => r.out && !last.includes(r)), named = outs.slice(-3)
     const shown = [...best, ...last, ...named]
-    const [topText, baseText, ...texts] = preciseAll([top?.score, baseline, ...shown.map(r => r.score)])
+    const outside = ranked.find(r => r.outside)
+    const [topText, baseText, ownText, outsideText, ...texts] = preciseAll([top?.score, baseline, read.own?.score, outside?.score, ...shown.map(r => r.score)])
+    const label = top?.outside ? " from outside" : outside ? " made here" : ""
+    const other = !outside ? "" : top?.outside
+      ? `. Best made here: ${ownText || "none yet"}`
+      : `. Best from outside: ${outsideText}`
     const beaten = baseline === undefined || !top ? "" : better(top.score, baseline) ? `, which beats the baseline of ${baseText} by ${precise(lower ? baseline - top.score : top.score - baseline)}` : `, and the baseline of ${baseText} was not beaten`
     const failed = !read.failed ? "" : read.failed === read.tried ? ` ${read.tried === 1 ? "It failed: its score is" : "All of them failed: their scores are"} NaN or infinite.` : ` ${precise(read.failed)} of them failed: ${read.failed === 1 ? "its score is" : "their scores are"} NaN or infinite.`
     // one that gave no score did not fail, and is not said to have: a row with a note and no score is a trial that gave none
     const none = !read.unscored ? "" : read.unscored === read.tried ? ` ${read.tried === 1 ? "It has" : "None of them has a"}${read.tried === 1 ? " no" : ""} score.` : ` ${precise(read.unscored)} of them ${read.unscored === 1 ? "has" : "have"} no score.`
-    out.push(`- ${f.name}, last written ${day(f.mtime)}: ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}${name ? ` at "${name}"` : ""}, ${lower ? "lower" : "higher"} is better.${none}${failed} ${top ? `The best is ${topText}${beaten}.` : "None has a score that counts."}`)
+    out.push(`- ${f.name}, last written ${day(f.mtime)}: ${precise(read.tried)} ${read.tried === 1 ? "attempt" : "attempts"}${name ? ` at "${name}"` : ""}, ${lower ? "lower" : "higher"} is better.${none}${failed} ${top ? `The best is ${topText}${label}${beaten}${other}.` : "None has a score that counts."}`)
     const said = (r: Tried) => `row ${precise(r.n)}: ${r.none ? "no score" : texts[shown.indexOf(r)]}${r.note ? `, ${r.note}` : ""}${r.out ? ` (${outWords(r.out)})` : r.outside ? ` (${outsideWords(r.outside)})` : ""}`
     if (best.some(r => r.note)) out.push(`  ${best.length === 1 ? "The best attempt" : "The best attempts"}: ${best.map(said).join("; ")}.`)
     // where the best came from, as Rogue Scientist saw it written: which conversation and turn, and where the code it ran is kept
@@ -72,9 +77,9 @@ export function triedHere(cwd: string): string | undefined {
     if (detail && !rows.some(r => r.note)) out.push("  No row says what it tried (there is no note in them).")
   }
   if (!out.length) return undefined
-  // Only the score files are protected: told to "leave the other files as they are", Codex took it for every file of
-  // the experiment, ran its search as an inline script and left RESULT.md saying the old best (Experiment 018)
-  return [`What was tried in this directory before, by the score files in ${cwd}:`, ...out, `Read them before you choose what to try, so that you build on what is there and do not try again what they say did not help. Go on appending your own attempts to ${SCORE_FILE}: never rewrite or remove a row of it, and never move it away or begin it again. It is one record of every attempt made here, and a new way of measuring is said in the rows you append ("name", "baseline", and a note that says what changed). Leave the files of earlier names (roguescientist-score-*.jsonl) as they are. The experiment's other files, its programs and its results, are yours to change as the task asks. A row that turns out wrong is taken back by appending {"retracts": N, "note": "why"}, N being its row number in the file, counted from 1: it then no longer counts toward the best.`].join("\n")
+  return [`What was tried in this directory before, by the score files in ${cwd}:`, ...out,
+    "Leave archived roguescientist-score-*.jsonl files intact. Other project files can change as the task requires.",
+  ].join("\n")
 }
 
 /**
@@ -100,7 +105,9 @@ export function addedByOthers(cwd: string, after: number, mine: string): { upTo:
   // a row of another measure neither failed nor was taken back: it is a number of something else. Nor did a note
   // with no score fail: counted here as failed, a path's note of what it observed read as a failed attempt
   const failed = added.filter(r => (r.out && r.out.by !== "measure") || (!r.out && !r.none && !Number.isFinite(r.score))).length
-  return { upTo, line: `Since your last compute command, ${precise(added.length)} ${added.length === 1 ? "attempt was" : "attempts were"} added to ${SCORE_FILE} by others${failed ? ` (${precise(failed)} failed or ${failed === 1 ? "does" : "do"} not count)` : ""}.${said.length ? ` The best new one of each: ${said.join("; ")}.` : ""}${read.best ? ` The best of all attempts is ${precise(read.best.score)}.` : ""}` }
+  const [best, own] = preciseAll([read.best?.score, read.own?.score])
+  const origin = read.best?.outside ? ` from outside. Best made here: ${own || "none yet"}` : ""
+  return { upTo, line: `Since your last compute command, ${precise(added.length)} ${added.length === 1 ? "attempt was" : "attempts were"} added to ${SCORE_FILE} by others${failed ? ` (${precise(failed)} failed or ${failed === 1 ? "does" : "do"} not count)` : ""}.${said.length ? ` The best new one of each: ${said.join("; ")}.` : ""}${read.best ? ` The best of all attempts is ${best}${origin}.` : ""}` }
 }
 
 /**
@@ -131,8 +138,22 @@ export function pathNews(project: string, sessionId: string | undefined, opts: {
   return lines
 }
 
-/** What a helper is told about the score its asker keeps, when there is one: where it is and how to add to it. */
+/** The same provenance rules apply to the lead and everyone writing to its ledger. */
+const SCORE_RULES = `Record every attempt, including worse results. Give each a short --note describing the idea and outcome. Omit --score for unchanged files or no measurement. Use --score nan for a failed check. Use --extra JSON for diagnostics and judge fields.
+Never rewrite, move or restart the ledger. Correct a row with --retracts N --note "why" (rows start at 1).
+You may build on prior work. Label a checked external result held here with --origin outside --source "where". It counts toward the best. A copy or merge of external files stays external. For your own work derived from it, describe the change and source in the note. A reported number alone gets --origin reference --source "where" and never counts.`
+
+export const SCORE_HINT = `## Score ledger
+Use roguescientist score add in the project root for locked, validated appends to ${SCORE_FILE}. See roguescientist help score.
+For the first measurement use --score VALUE --baseline VALUE --goal min --name METRIC --noise N --note "baseline". Use --goal max when higher is better.
+Noise is the threshold for a real gain. Account for repeated runs and, on sampled data, variation of the paired difference on the same cases. Zero is only for exact, unsampled measures.
+Keep the same --name and compare on the same workload. A new measure needs its own name, baseline, noise and reason. For multiple cases record the aggregate. In a long search record new bests and the final outcome.
+${SCORE_RULES}`
+
+/** A helper may be working outside the directory in which the ledger lives. */
 export function helperScoreHint(askerCwd: string): string | undefined {
   try { const st = statSync(join(askerCwd, SCORE_FILE)); if (!st.isFile() || st.size === 0) return undefined } catch { return undefined }
-  return `The conversation that asked for you keeps the score of its experiment in ${join(askerCwd, SCORE_FILE)}: one JSON line for every attempt, which Rogue Scientist draws for the person as it grows. If your task has you try something and measure it by that score, append one line for each of your attempts in the form of the lines already there, with a "note" that says in a few words what you tried. Only append: never rewrite the file or remove a line. A line that turns out wrong is taken back with a line of its own, {"retracts": N, "note": "why"}, N being its row number in the file, counted from 1. An attempt that changed nothing (what there is to score is a file that was scored already) gets its note and no "score": the number is in the record already, and the check is not run again for it. What others have found (a published solution, a file of someone else's, public code) is knowledge like any other: take it, start from it and build on it. A result from outside that you hold and have checked as you check your own gets "origin": "outside" and "source": "where it is from" in its line: it counts like every attempt, and Rogue Scientist says beside it that it is from outside. What you made from it by work of your own is an attempt like any other, and its note says what it was made from. A number that was only reported, of which you hold nothing (a score on a leaderboard), gets "origin": "reference" and "source" instead: it is shown beside the work and is no result here.`
+  return `## Shared score ledger
+The lead keeps the score of its experiment in ${join(askerCwd, SCORE_FILE)}. If measuring that score, use roguescientist score add from the project root (or --cwd DIR) with the same metric name.
+${SCORE_RULES}`
 }

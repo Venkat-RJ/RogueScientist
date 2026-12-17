@@ -19,7 +19,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { arch, cpus, platform, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { SHOWN, against, keptOf, markdown, readKept, readReport, said, waitedSaid } from "./test-times-kit"
+import { SHOWN, against, keptOf, markdown, namesTargets, readKept, readReport, said, waitedSaid } from "./test-times-kit"
 
 const ROOT = resolve(import.meta.dir, "..")
 const RECORD = join(ROOT, ".test-times", "record.jsonl")
@@ -34,14 +34,7 @@ if (args[0] === "--waited") {
 }
 const part = pass.some(a => a === "-t" || a === "--only" || a.startsWith("--test-name-pattern"))
 const onGitHub = process.env.GITHUB_ACTIONS === "true"
-// flags whose next token is a value, not a test path (e.g. `--timeout 30000` in macos-checks.yml)
-const TAKES_VAL = new Set(["-t", "--test-name-pattern", "--timeout", "--bail", "--preload", "--rerun-each", "--concurrency", "--max-concurrency", "--seed", "--path-ignore-patterns", "--reporter", "--reporter-outfile", "--coverage-dir", "--coverage-reporter"])
-let hasTargets = false
-for (let i = 0; i < pass.length; i++) {
-  const a = pass[i]!
-  if (TAKES_VAL.has(a)) { i++; continue }
-  if (!a.startsWith("-")) { hasTargets = true; break }
-}
+const hasTargets = namesTargets(pass)
 const hasDots = pass.some(a => a === "--dots" || a === "--reporter=dots")
 const dots = !verbose && !hasTargets && !hasDots ? ["--dots"] : []
 

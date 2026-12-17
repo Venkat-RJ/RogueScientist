@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { entries, forgetSeen, records, seenState, writeState } from "../src/compute/state"
 import { ComputeService } from "../src/compute/service"
@@ -66,6 +66,24 @@ test("the list of jobs follows the records on disk, and a row handed out is the 
   rmSync(join(root, "jobs", "job-b"), { recursive: true })
   expect(service.listJobs().map(j => j.id)).toEqual(["job-d", "job-c", "job-a"])
   expect(service.job("job-a").status).toBe("cancelled")
+})
+
+test("the jobs of a project are those sent from its folder and from folders inside it, and no others", () => {
+  // a lead sent a Hugging Face job from lead/hf1 inside the project, and the Compute pane of the project did not list it (a live run, 2026-12-17)
+  const root = tempDir(), service = new ComputeService(join(root, "home"))
+  const project = join(root, "santa"), inside = join(project, "lead", "hf1"), beside = join(root, "santa-2"), elsewhere = join(root, "other")
+  for (const dir of [inside, beside, elsewhere]) mkdirSync(dir, { recursive: true })
+  const record = (id: string, folder: string, createdAt: number) => {
+    mkdirSync(join(root, "home", "jobs", id), { recursive: true })
+    writeState(join(root, "home", "jobs", id, "record.json"), { id, project: realpathSync(folder), status: "completed", createdAt, provider: "local" })
+  }
+  record("job-here", project, 1)
+  record("job-inside", inside, 2)
+  record("job-beside", beside, 3)
+  record("job-elsewhere", elsewhere, 4)
+  expect(service.listJobs(project).map(j => j.id)).toEqual(["job-inside", "job-here"])
+  expect(service.listJobs(inside).map(j => j.id)).toEqual(["job-inside"])
+  expect(service.listJobs().length).toBe(4)
 })
 
 /** A record written as another process writes it: a new file in the place of the old one, which this process is told nothing about. */
@@ -135,3 +153,31 @@ test("the list of jobs sees a job that ended elsewhere, one recovered elsewhere,
   expect(service.listJobs().map(j => `${j.id} ${j.status}`)).toEqual(["job-again completed", "job-lost completed", "job-done completed"])
   expect(service.jobsVersion()).toBeGreaterThan(stood)
 })
+
+test("what the conversations of a goal still hold: their jobs that wait or run and the Colab machines they took that are still held", () => {
+  // at the end of a goal the jobs of its paths were stopped and an L4 one of them took stood held at 2.73 units an hour
+  // with nothing on it (a live run, 2026-12-17): a machine now carries the conversation that took it
+  const root = tempDir(), service = new ComputeService(root), at = Date.now()
+  const job = (id: string, sessionId: string | undefined, status: string) => {
+    mkdirSync(join(root, "jobs", id), { recursive: true })
+    writeState(join(root, "jobs", id, "record.json"), { id, project: "/p", status, createdAt: at, provider: "kaggle", ...(sessionId ? { sessionId } : {}) })
+    // this test's own process stands for the worker that watches it
+    if (status === "queued") writeFileSync(join(root, "jobs", id, "worker.json"), JSON.stringify({ pid: process.pid, at }))
+  }
+  const machine = (id: string, sessionId: string | undefined, status: string, worker = true) => {
+    mkdirSync(join(root, "runtimes", id), { recursive: true })
+    writeState(join(root, "runtimes", id, "record.json"), { id, provider: "colab", accelerator: "l4", status, createdAt: at, deadlineAt: at + 3_600_000, ...(sessionId ? { sessionId } : {}) })
+    if (worker) writeFileSync(join(root, "runtimes", id, "worker.json"), JSON.stringify({ pid: process.pid, at }))
+  }
+  job("job-path", "s-path", "queued"); job("job-path-done", "s-path", "completed"); job("job-lead", "s-lead", "queued")
+  machine("rs-path", "s-path", "ready"); machine("rs-path-gone", "s-path", "released"); machine("rs-path-going", "s-path", "releasing")
+  machine("rs-lead", "s-lead", "ready"); machine("rs-person", undefined, "ready")
+  // one whose worker was lost while it was being given back still holds the machine, and is given back again
+  machine("rs-path-lost", "s-path", "releasing", false)
+  const held = service.heldBy(id => id === "s-path")
+  expect(held.jobs.map(j => j.id)).toEqual(["job-path"])
+  expect(held.machines.map(m => m.id).sort()).toEqual(["rs-path", "rs-path-lost"])
+  // a machine the person took has no conversation on it and is no goal's to give back
+  expect(service.heldBy(() => true).machines.map(m => m.id).sort()).toEqual(["rs-lead", "rs-path", "rs-path-lost"])
+})
+

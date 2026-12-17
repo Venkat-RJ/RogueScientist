@@ -291,15 +291,15 @@ describe("helpers on request", () => {
     expect(PATH_MINUTES).toBe(60)
     expect(parseDelegates('<roguescientist-delegate agent="codex" path="long" minutes="240">Try it.</roguescientist-delegate>')[0]!.minutes).toBe(60)
     expect(parseDelegates('<roguescientist-delegate agent="codex" path="short" minutes="59">Try it.</roguescientist-delegate>')[0]!.minutes).toBe(59)
-    expect(ORCHESTRATE).toContain("Every path has 60 minutes and Rogue Scientist ends it then, with what it brought: minutes gives a path less time, never more")
+    expect(ORCHESTRATE).toContain("Each path has 60 minutes at most. A shorter budget is optional.")
     expect(parseDelegates('<roguescientist-delegate agent="codex" effort="very hard">Try it.</roguescientist-delegate>')).toEqual([{ agent: "codex", model: undefined, task: "Try it." }])
-    expect(ORCHESTRATE).toContain('add effort="LEVEL" to its request (low, medium, high, xhigh, max)')
+    expect(ORCHESTRATE).toContain('For Codex or Claude, effort can be low, medium, high, xhigh or max.')
     // what begins a turn of the one that leads is said as the code does it: the report a path ends with, never what
     // it reports while it goes on working, which is read with roguescientist paths (an outside review, 2026-12-15)
-    expect(ORCHESTRATE).toContain("What a path reports while it goes on working is kept in the record and begins no turn: roguescientist paths reads it. The report a path ends with comes to you when it ends, while the others go on")
+    expect(ORCHESTRATE).toContain("Intermediate reports stay in the record without starting a turn. Its final report reaches you when it ends.")
     expect(ORCHESTRATE).not.toContain("comes to you when it is written")
     expect(pathOf("↳ contact-lp · Try the linear program")).toBe("contact-lp"); expect(pathOf("↳ Try the linear program")).toBeUndefined()
-    expect(ORCHESTRATE).toContain('path="short-name" minutes="N"'); expect(ORCHESTRATE).toContain("yours to choose each time, from all that are listed for you, and Rogue Scientist prefers none"); expect(ORCHESTRATE).not.toMatch(/light, fast model|heavy one/)
+    expect(ORCHESTRATE).toContain('path="short-name" minutes="N"'); expect(ORCHESTRATE).toContain("Each model is yours to choose, including different models from one provider."); expect(ORCHESTRATE).not.toMatch(/light, fast model|heavy one/)
     const t = await setup()
     t.helpers.machine = () => "This Mac now: 3% of its 15 processor cores busy, 16.9 of 24.0 GB memory in use, no job running here."
     const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead" })
@@ -308,13 +308,14 @@ describe("helpers on request", () => {
     const [kid] = t.children(lead)
     expect(kid!.title).toBe("↳ anneal · say hello")
     const brief = (t.lab.session(kid!.id)!.items.find(i => i.kind === "user") as { text: string }).text
-    expect(brief).toContain("Known of models at research, and true of you"); expect(brief).toContain("countering it is yours")
-    expect(brief).toContain('yours is named "anneal"'); expect(brief).toContain('Add "path": "anneal" to every row you append to the score file')
+    expect(brief).toContain("Models often make the same first guess"); expect(brief).toContain("countering it is yours")
+    expect(brief).toContain('## Research path anneal'); expect(brief).toContain('roguescientist score add --path anneal --note "what changed" for every attempt')
+    expect(brief).not.toContain("roguescientist goal")
     expect(brief).toContain("This Mac now: 3% of its 15 processor cores busy"); expect(brief).toContain("You have about 15 minutes: Rogue Scientist ends your work then")
     expect(brief.endsWith("\n\nTask:\nsay hello")).toBe(true)
     // what a sub agent could not know: whose session a scored trial names, and that its first reply without a tool ends its work
     expect(brief).toContain(`"session" is "${lead.record.id}" (the conversation that leads this research) and "helpers" is ["${kid!.id}"] (you).`)
-    expect(brief).toContain("the first reply of yours that asks for none ends it")
+    expect(brief).toContain("The first reply without tools ends it.")
     // it hears its task and nothing after it: its reply is its report, and Rogue Scientist does not ask whether it meant it
     const told = t.lab.session(kid!.id)!.items.filter(i => i.kind === "user").map(i => (i as { text: string }).text)
     expect(told).toHaveLength(1)
@@ -444,7 +445,7 @@ describe("helpers on request", () => {
     const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
     const brief = (ask: Record<string, unknown>) => (t.helpers as unknown as { brief(lead: unknown, ask: unknown, id: string): string }).brief(lead, ask, "child-1")
     const path = { agent: "codex", task: "Find what limits accuracy on unseen households.", path: "amber", minutes: 60 }
-    const once = "So do the work of the path, and reply when it is done or your time is nearly up."
+    const once = "Report the result when done or nearly out of time."
     const done = "When you are done, reply with the result in a form the other agent can use directly."
     // a path while no goal is open ends with its one reply, and a helper with no path is a single task: as they were
     expect(brief(path)).toContain(once); expect(brief(path)).toContain(done)
@@ -454,13 +455,19 @@ describe("helpers on request", () => {
     kept.set(lead.record.id, { since: Date.now(), until: Date.now() + 3_600_000, turns: 50, asked: 1, still: 0, failed: 0, idle: 0, cut: 0, objective: "the best held-out accuracy" })
     try {
       const going = brief(path)
-      expect(going).toContain("So write when you have learned something, not when you have run out: a turn in which you run nothing ends your path.")
-      expect(going).toContain("A turn of yours lasts for as long as you ask for tools: your first reply that asks for none ends the turn and is your report of it.")
+      expect(going).toContain("Report new findings as you learn them. While the goal is open your path continues after reports. A turn that runs nothing can end it.")
+      expect(going).toContain("Your first reply without tool requests ends this turn and records your report for Sim Claude.")
       for (const not of [once, done, "nothing you name there as a next step is done afterwards"]) expect(going).not.toContain(not)
       // its hour is still said, and that Rogue Scientist ends it then
       expect(going).toContain("You have about 60 minutes: Rogue Scientist ends your work then, so reply with where it stands before that.")
       // it is given the problem as its task and no method: the approach is its own, and what reads like its idea is its to judge
       expect(going).toContain("Choose your own approach within the task")
+      expect(going).toContain("roguescientist ideas")
+      expect(going).toContain("roguescientist compute batch")
+      expect(going).toContain("roguescientist score add --path amber")
+      expect(going).toContain("Distinguish a failed test from evidence against an idea.")
+      expect(going).not.toContain("give each to a sub agent")
+      expect(going.length).toBeLessThan(2800)
       expect(going).toContain("Whether yours is the same experiment or another is yours to judge.")
       expect(going).not.toContain("so that no two of you run the same experiment"); expect(going).not.toContain("take a different one")
       expect(going).toEndWith("\n\nTask:\nFind what limits accuracy on unseen households.")
@@ -470,8 +477,13 @@ describe("helpers on request", () => {
     expect(ORCHESTRATE).toContain("You decide what deserves further work. When evidence changes your understanding, update the brief with what changed and why")
     expect(ORCHESTRATE).toContain("A result can matter for the cases it explains even when its overall score is lower.")
     for (const not of ["so that no two run the same experiment", "do not run the same experiment twice", "is not started. The same holds while the best score stands still", "When the paths report, compare what they reached"]) expect(ORCHESTRATE).not.toContain(not)
+    expect(ORCHESTRATE).toContain("Use delegate_paths when offered")
+    expect(ORCHESTRATE).toContain("Start wide with fast, light models. Bring in stronger models when the evidence warrants it.")
+    expect(ORCHESTRATE).toContain("Leave the approach to the path. Give it no score to beat.")
+    expect(ORCHESTRATE).toContain("A single path can run many jobs at once.")
+    expect(ORCHESTRATE).toContain("Keep all connected free machines working on the goal.")
     // and what it needs to act is all still there: the request, the commands, the time and the compute
-    for (const has of ['<roguescientist-delegate agent="ID" model="NAME" path="short-name" minutes="N" compute="MACHINES">', "roguescientist path end NAME", "roguescientist paths says in a line how every path stands", 'roguescientist directions aside NAME "why"', 'A request whose from="NAME" names no row is not started.', "roguescientist compute allot PATH MACHINES", 'roguescientist survey "what to look for"', 'roguescientist think AGENT "question"']) expect(ORCHESTRATE).toContain(has)
+    for (const has of ['<roguescientist-delegate agent="ID" model="NAME" path="short-name" minutes="N" compute="MACHINES">', "roguescientist path end NAME", "Read findings with roguescientist paths, roguescientist path NAME", 'roguescientist directions aside NAME "why"', 'Use from="NAME" for a path taking one up. Unknown names are refused.', "roguescientist compute allot PATH MACHINES", 'roguescientist survey "what to look for"', 'roguescientist think AGENT "question"']) expect(ORCHESTRATE).toContain(has)
   })
   test("a path of an open goal goes on after each report until the one that leads ends it, and a path that ran nothing ends with its answer", async () => {
     const t = await setup({ permission_mode: "allow-all" })
@@ -490,8 +502,8 @@ describe("helpers on request", () => {
       const climb = t.children(lead).find(k => k.title.startsWith("↳ climb"))!
       // it was told so at its start, and asked each time in the same words, with what is left of its time
       const asked = t.lab.session(climb.id)!.items.filter(i => i.kind === "user").map(i => (i as { text: string }).text)
-      expect(asked[0]).toContain("Your path does not end with its first result. What you report is kept in the record, where Sim Claude reads it when it chooses: it is sent to nobody")
-      expect(asked[1]).toStartWith("Your report is kept in the record, where Sim Claude, which leads, reads it when it chooses: it was sent to nobody, and nobody answers it. The goal is still open, so your path goes on: about 60 of its 60 minutes are left, and Rogue Scientist ends it then. Take your next idea: what you now most want to know about this problem")
+      expect(asked[0]).toContain("records your report for Sim Claude. Report new findings as you learn them. While the goal is open your path continues after reports.")
+      expect(asked[1]).toStartWith("Your report is kept in the record for Sim Claude. No reply is expected. The goal is open. About 60 of your 60 minutes remain. What do you most want to know now?")
       expect(asked[1]).not.toContain("best score")
       // the path asked only for words ran nothing: it ended with its answer, and its end is said with what it did
       await until(() => all().includes('Path "words" (Sim Claude) has ended, 1 other path is still at work.'), 8000)

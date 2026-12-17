@@ -169,7 +169,9 @@ function yieldItems(space: ExplorationSpace, ap: Approaches): { active: YieldIte
   const item = (members: readonly number[], origin: "here" | "outside", o: Pick<YieldItem, "key" | "chip" | "name"> & Partial<YieldItem>): YieldItem => {
     const y = lately(space, members, from, origin)
     let tries = 0
-    for (const i of members) { const p = space.points[i]!; if (i >= from && p.kind === "attempt" && !!p.outside === (origin === "outside")) tries++ }
+    // a failed try is a try; a row taken back, measured another way or disproved is not one here: said as "no score in
+    // 1 try", a try whose score was taken back read as false (a review, 2026-12-17)
+    for (const i of members) { const p = space.points[i]!; if (i >= from && p.kind === "attempt" && !!p.outside === (origin === "outside") && (!p.excluded || p.excludedWhy === "failed")) tries++ }
     return { ...o, tries, scored: y.tries, gain: y.gain, ...(y.baselineOnly ? { baselineOnly: true } : {}) }
   }
   const lines: YieldItem[] = []

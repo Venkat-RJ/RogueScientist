@@ -21,6 +21,10 @@ describe("the fence round agents' commands", () => {
     // what is read and the network are not named: they stay as they are
     expect(p).not.toMatch(/network|file-read/)
     expect(writable([cwd])).toContain(join(homedir(), ".cache"))
+    // the Colab command writes its log and settings in its own folder and stops where it cannot: fenced, every agent's
+    // compute allocate was refused as "not signed in" while the Compute pane said Colab was ready (a live run, 2026-12-17)
+    expect(writable([cwd]).some(p => p.endsWith(join(".config", "colab-cli")))).toBe(true)
+    expect(p).toContain(join(".config", "colab-cli"))
     // the setting turns it off, and a program inside the fence is not wrapped again (sandbox-exec cannot nest)
     process.env.ROGUESCIENTIST_SANDBOX = "off"
     expect(fenced()).toBe(false); expect(sandboxed(["ls"], [cwd])).toEqual(["ls"]); expect(fenceWords()).toStartWith("off")

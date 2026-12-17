@@ -25,9 +25,11 @@ MARK = "ROGUESCIENTIST_RESULT "
 # what it wrote, what it reported, and the removal of its folder: four a job), and 25 of 120 jobs of a live run, about
 # 120 jobs in 95 minutes, failed while sending back what they wrote, with "429 Too Many Requests ... You have exceeded
 # the rate limit for repository commit creation (320 per hour). You can retry this action in about 1 hour."
-# (2026-12-17). What a job wrote and what it reports now go in one commit, and a job that wrote nothing sends none;
-# a commit refused for the rate waits as long as Hugging Face says and is sent again, while the job's time lasts.
-# These three run here and in the container (BOOT), which is given their source.
+# (2026-12-17). What a job wrote and what it reports now go in one commit, and a job that wrote nothing sends none.
+# Here, the inputs refused for the rate wait as long as Hugging Face says and are sent again, while the job's time
+# lasts: waiting here costs nothing. In the container a refused commit is not waited for, since its machine is paid by
+# the minute: the job ends at once and says what was not sent back, in Hugging Face's words, with the wait it named.
+# named_wait, hub_words and lasting run here and in the container (BOOT), which is given their source.
 def named_wait(error):
     """How long Hugging Face says to wait before a request it refused for the rate of requests (429) may be sent
     again, in seconds: from its headers (Retry-After, or a "ratelimit" with nothing left), else from its words. None
@@ -59,27 +61,40 @@ def hub_words(error):
     return limit.group(0) if limit else said[-300:]
 
 
+def lasting(seconds):
+    """A length of time in words: minutes from one minute on, seconds below."""
+    return "about %d min" % round(seconds / 60) if seconds >= 60 else "%d s" % seconds
+
+
 def committed(send, deadline, say, sleep=time.sleep):
-    """Sends one commit. Refused for the rate of commits with a time named, it waits that long and sends it again,
-    while the job's time (deadline, in seconds since 1970) lasts. A time named past it ends the wait, said so."""
+    """Sends one commit from this computer. Refused for the rate of commits with a time named, it waits that long and
+    sends it again, while the job's time (deadline, in seconds since 1970) lasts. A time named past it ends the wait,
+    said so. A time of nothing, or one shorter than the last wait, is not taken as it is: the wait is at least a
+    second, and twice the last at each refusal of the same commit, so that a refusal that names no time is not sent
+    again at once, over and over (a Retry-After of 0 did that). `sleep` is where a stop is seen, before each send."""
+    least, refused = 1.0, 0
     while True:
         try:
             return send()
         except Exception as error:
-            wait = named_wait(error)
-            if wait is None:
+            named = named_wait(error)
+            if named is None:
                 raise
-            lasting = "about %d min" % round(wait / 60) if wait >= 60 else "%d s" % wait
+            refused += 1
+            wait = max(named, least)
+            least = wait * 2
             if time.time() + wait >= deadline:
                 left = max(0, deadline - time.time())
-                raise RuntimeError("Hugging Face refused a commit to the staging repository: " + hub_words(error) + " That is " + lasting + ", past the end of this job's time (" + ("about %d min" % round(left / 60) if left >= 60 else "%d s" % left) + " from now), so it is not sent again.") from None
-            say("Hugging Face refused a commit to the staging repository: " + hub_words(error) + " Waiting " + lasting + ", as it says, then sending it again.")
+                raise RuntimeError("Hugging Face refused a commit to the staging repository: " + hub_words(error) + " That is " + lasting(wait) + ", past the end of this job's time (" + lasting(left) + " from now), so it is not sent again.") from None
+            said = ("Waiting " + lasting(wait) + ", as it says, then sending it again." if wait == named else
+                    "Waiting " + lasting(wait) + ", not the " + lasting(named) + " it names, since it refused this commit " + ("once" if refused == 1 else "%d times" % refused) + ", then sending it again.")
+            say("Hugging Face refused a commit to the staging repository: " + hub_words(error) + " " + said)
             sleep(wait)
 
 
 # What runs in the container in place of the command: it fetches the files, runs the command among them, and sends
 # back what the command wrote. The command itself does not get the account's token.
-BOOT = "import re, time\nMARK = " + repr(MARK) + "\n" + "\n".join(inspect.getsource(part) for part in (named_wait, hub_words, committed)) + r'''
+BOOT = "import re, time\nMARK = " + repr(MARK) + "\n" + "\n".join(inspect.getsource(part) for part in (named_wait, hub_words, lasting)) + r'''
 import json, os, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 job = json.loads(os.environ["ROGUESCIENTIST_JOB"])
@@ -125,17 +140,20 @@ with tarfile.open(root / "outputs.tar", "w") as out:
         out.add(path, arcname=name)
         result["outputs"].append(name)
 # What it wrote and what it reports go back in one commit. A job that wrote nothing sends none. Either way the last
-# line of its console says what it came to (MARK), and the worker reads it there.
+# line of its console says what it came to (MARK), and the worker reads it there. A commit refused is not waited for
+# here: this machine is paid by the minute, and a job that had ended its work in 20 minutes waited an hour of it for
+# Hugging Face's "in about 1 hour" (a review, 2026-12-17). The job ends at once and says what was not sent back.
 if result["outputs"]:
     from huggingface_hub import CommitOperationAdd
     changes = [CommitOperationAdd(path_in_repo=job["id"] + "/outputs.tar", path_or_fileobj=str(root / "outputs.tar")),
                CommitOperationAdd(path_in_repo=job["id"] + "/result.json", path_or_fileobj=json.dumps(result).encode())]
     try:
-        committed(lambda: api.create_commit(job["repo"], operations=changes, commit_message=job["id"], repo_type="dataset"),
-                  job.get("deadline") or float("inf"), lambda text: print(text, flush=True))
+        api.create_commit(job["repo"], operations=changes, commit_message=job["id"], repo_type="dataset")
     except Exception as error:
-        result = dict(result, outputs=[], missing=result["outputs"] + result["missing"],
-                      error="What the job wrote was not sent back. " + (str(error) if isinstance(error, RuntimeError) else hub_words(error)))
+        named = named_wait(error)
+        error = ("Not sent back: " + ", ".join(result["outputs"]) + ". Hugging Face refused the commit to the staging repository: " + hub_words(error)
+                 + ("" if named is None else " It names a wait of " + lasting(named) + ". The job ended rather than keep its paid machine waiting."))
+        result = dict(result, outputs=[], missing=result["outputs"] + result["missing"], error=error)
 print(MARK + json.dumps(result), flush=True)
 sys.exit(run.returncode or (1 if result["missing"] else 0))
 '''
@@ -167,17 +185,22 @@ def note(job, text):
         log.write(text + "\n")
 
 
-def stage(api, directory, job, repo, files, outputs, pause=time.sleep):
-    """Send the job's files ahead of it. Returns the command to run in the container and what goes with it."""
+def stage(api, directory, job, repo, files, outputs, pause=time.sleep, sweeping=None):
+    """Send the job's files ahead of it, after the folders of ended jobs are swept where that is due (sweeping).
+    Returns the command to run in the container and what goes with it."""
     import tarfile
 
     def resting(seconds):
-        # a wait Hugging Face asked for ends where the job is stopped
-        while seconds > 0:
+        # a wait Hugging Face asked for ends where the job is stopped, and a stop is looked for before each send again,
+        # however short the wait
+        while True:
             if (directory / "stop").exists():
                 raise Stopped()
-            pause(min(3, seconds))
-            seconds -= 3
+            if seconds <= 0:
+                return
+            step = min(3, seconds)
+            pause(step)
+            seconds -= step
     if sum(file.stat().st_size for file in files) > INPUT_BYTES:
         raise ValueError("Hugging Face Jobs take at most %d MiB of declared inputs with a job." % (INPUT_BYTES // 1048576))
     token = getattr(api, "token", None)
@@ -191,6 +214,8 @@ def stage(api, directory, job, repo, files, outputs, pause=time.sleep):
         info = api.dataset_info(repo)
         if not getattr(info, "private", False):
             raise ValueError("Refusing to stage job files in public Hugging Face dataset repository: " + repo)
+    if sweeping:
+        sweeping()
     if files:
         pack = directory / "hf-inputs.tar.gz"
         with tarfile.open(pack, "w:gz", compresslevel=1) as out:
@@ -204,8 +229,7 @@ def stage(api, directory, job, repo, files, outputs, pause=time.sleep):
                 pack.unlink(missing_ok=True)
             except Exception:
                 pass
-    request = dict(repo=repo, id=job["id"], argv=job["argv"], outputs=outputs, inputs=bool(files), outputLimit=OUTPUT_BYTES,
-                   deadline=job["deadlineAt"] / 1000)
+    request = dict(repo=repo, id=job["id"], argv=job["argv"], outputs=outputs, inputs=bool(files), outputLimit=OUTPUT_BYTES)
     return ["python3", "-c", BOOT], dict(env={"ROGUESCIENTIST_JOB": json.dumps(request), "HF_HUB_DISABLE_PROGRESS_BARS": "1"}, secrets={"HF_TOKEN": token})
 
 
@@ -216,6 +240,92 @@ def unstage(api, job, repo):
     except Exception as error:
         if getattr(getattr(error, "response", None), "status_code", None) == 429:
             note(job, "The job's folder stays in " + repo + ": Hugging Face refused its removal. " + hub_words(error))
+
+
+# Hugging Face takes the removal of a job's folder as a commit like any other, and refuses it past 320 commits an hour
+# (unstage): 133 folders of ended jobs, 162 MB, stayed in an account's repository (2026-12-17). A sweep removes the
+# folders of every ended job in one commit. A job sweeps before its inputs are sent, at most once an hour in a home.
+SWEEP_EVERY = 3600
+# A folder changed within the hour stays: between a job's inputs and its start the job is on no list of the account,
+# and another worker may sweep then.
+SWEEP_QUIET = 3600
+FINAL = {"COMPLETED", "ERROR", "DELETED", "CANCELED", "CANCELLED"}
+
+
+def deletion(name):
+    """The removal of one folder, as a commit takes it."""
+    try:
+        from huggingface_hub import CommitOperationDelete
+    except ImportError:  # the stand-in Hub of the tests, which has no such library
+        from types import SimpleNamespace
+        return SimpleNamespace(path_in_repo=name + "/", is_folder=True)
+    return CommitOperationDelete(path_in_repo=name + "/", is_folder=True)
+
+
+def unfinished(api, namespace):
+    """The ids of the Rogue Scientist jobs of the account that have not ended, by the job each carries
+    (ROGUESCIENTIST_JOB); None where one that has not ended cannot be told apart, so that nothing of it is removed."""
+    names = set()
+    for info in api.list_jobs(namespace=namespace):
+        stage = getattr(getattr(info, "status", None), "stage", "")
+        if str(getattr(stage, "value", stage)).upper() in FINAL:
+            continue
+        carried = (getattr(info, "environment", None) or {}).get("ROGUESCIENTIST_JOB")
+        if carried is None:
+            continue  # a job of the account that Rogue Scientist did not start
+        try:
+            names.add(json.loads(carried)["id"])
+        except (ValueError, TypeError, KeyError):
+            return None
+    return names
+
+
+def sweep(api, repo, namespace, keep=(), now=None, say=print):
+    """
+    Removes, in one commit, the folders of the repository whose jobs have ended: no job of the account that has not
+    ended names it, it is not in keep, and it has not changed for an hour. Never raises: what Hugging Face said of a
+    refusal is said and returned, and the job that swept goes on. Returns what was removed and what stays.
+    """
+    now = time.time() if now is None else now
+    try:
+        busy = unfinished(api, namespace)
+        if busy is None:
+            said = "a job of the account that has not ended could not be told apart, so nothing was removed."
+            say("The folders of ended jobs stay in " + repo + " for now: " + said)
+            return dict(removed=[], kept=[], error=said)
+        ended, kept = [], []
+        for entry in api.list_repo_tree(repo, repo_type="dataset", expand=True):
+            if not hasattr(entry, "tree_id"):
+                continue  # a file, as .gitattributes
+            changed = getattr(getattr(entry, "last_commit", None), "date", None)
+            if entry.path in keep or entry.path in busy or changed is None or now - changed.timestamp() < SWEEP_QUIET:
+                kept.append(entry.path)
+            else:
+                ended.append(entry.path)
+        if ended:
+            api.create_commit(repo, operations=[deletion(name) for name in ended], repo_type="dataset",
+                              commit_message="Remove the folders of %d ended %s" % (len(ended), "job" if len(ended) == 1 else "jobs"))
+        return dict(removed=ended, kept=kept)
+    except Exception as error:
+        said = hub_words(error)
+        say("The folders of ended jobs stay in " + repo + " for now: " + said)
+        return dict(removed=[], kept=[], error=said)
+
+
+def sweep_due(marker, now):
+    """Whether this home has not swept for an hour. The time is written before the sweep, so that workers that start
+    together do not all sweep."""
+    try:
+        last = float(marker.read_text())
+    except (OSError, ValueError):
+        last = 0.0
+    if now - last < SWEEP_EVERY:
+        return False
+    try:
+        atomic_write(marker, str(now))
+    except OSError:
+        return False
+    return True
 
 
 def collect(api, directory, job, repo, said=""):
@@ -380,8 +490,20 @@ def execute(api, directory, recovering, pause=time.sleep):
         # The files go ahead of the job. Sending them starts nothing that is paid for, so a failure here is a plain one.
         command, extra = job["argv"], {}
         if staged:
+            waited = [0.0]
+
+            def waiting(step):
+                waited[0] += step
+                pause(step)
+            marker = directory.parent / ".hf-swept"
+
+            def sweeping():
+                if sweep_due(marker, time.time()):
+                    done = sweep(api, repo, namespace, keep=(job["id"],), say=lambda text: note(job, text))
+                    if done["removed"]:
+                        note(job, "Removed the folders of %d ended %s from %s, in one commit." % (len(done["removed"]), "job" if len(done["removed"]) == 1 else "jobs", repo))
             try:
-                command, extra = stage(api, directory, job, repo, files, outputs, pause)
+                command, extra = stage(api, directory, job, repo, files, outputs, waiting, sweeping)
             except Exception as error:
                 unstage(api, job, repo)
                 if isinstance(error, Stopped):
@@ -392,6 +514,21 @@ def execute(api, directory, recovering, pause=time.sleep):
             if seconds <= 0 or stop.exists():
                 unstage(api, job, repo)
                 return dict(status="cancelled")
+            if waited[0]:
+                # the price and the account were seen before the wait: they are looked at again before a paid machine
+                # starts, and the job starts with what is left of its time, said in its log
+                note(job, "Sending the inputs waited " + lasting(waited[0]) + " on Hugging Face. " + lasting(seconds) + " of the job's time remain.")
+                try:
+                    again = quote(api, config["flavor"])
+                except Exception:
+                    unstage(api, job, repo)
+                    raise
+                changed = ("the account is now " + again["namespace"] + ", not " + namespace if again["namespace"] != namespace else
+                           "the price of " + config["flavor"] + " is now " + str(again["microUsdPerMinute"]) + " micro-dollars a minute, above the " + str(config["microUsdPerMinute"]) + " approved"
+                           if again["microUsdPerMinute"] > config["microUsdPerMinute"] else None)
+                if changed:
+                    unstage(api, job, repo)
+                    return dict(status="cancelled", error="Not started: while its inputs waited on Hugging Face, " + changed + ".")
         # Persist intent before the remote write. An ambiguous dispatch is never repeated.
         atomic_write(receipt, json.dumps({"namespace": namespace, "name": job["id"]}))
         remote = api.run_job(image=config["image"], command=command, flavor=config["flavor"],
@@ -467,6 +604,10 @@ def main():
         return credits(api)
     if os.environ.get("NODE_ENV") == "test":
         raise ValueError("Live Hugging Face Jobs are disabled during tests.")
+    if sys.argv[1] == "sweep":
+        # the folders of ended jobs, removed now: what was removed and what stays, or what Hugging Face said
+        namespace = api.whoami()["name"]
+        return sweep(api, namespace + "/" + STAGE_REPO, namespace, say=lambda text: None)
     directory = Path(sys.argv[2])
     try:
         return execute(api, directory, sys.argv[1] == "recover")

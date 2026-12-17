@@ -31,7 +31,7 @@
     "test:guards": "bun test tests/layers.test.ts tests/words.test.ts tests/doc-paths.test.ts",
     "test:fast": "bun test --dots --path-ignore-patterns='**/*e2e.test.ts' tests/",
     "test:e2e": "bun test tests/e2e.test.ts tests/workspace-e2e.test.ts tests/two-windows-e2e.test.ts",
-    "test:py": "uv run --with pytest pytest tests/hf-job_test.py",
+    "test:py": "uv run --with pytest pytest tests/hf-job_test.py tests/kaggle-job_test.py",
     "test:times": "bun tools/test-times.ts",
     "shots": "bun tools/shots.ts",
     "gallery": "bun tools/gallery.tsx"

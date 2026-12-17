@@ -16,8 +16,24 @@ const accelerators = [
   ...["T4", "L4", "G4", "H100", "A100"].map(label => ({ id: label.toLowerCase(), label })),
   ...["v5e1", "v6e1"].map(id => ({ id, label: `TPU ${id}` })),
 ]
+/** The machines Colab offers, by the name `allocate --accelerator` takes. */
+export const colabAccelerators = accelerators.map(accelerator => accelerator.id)
 const authRequired = "Connect Google Colab using the official CLI’s Google sign-in."
 const configPath = () => process.env.ROGUESCIENTIST_COLAB_STATE || join(rogueScientistHome(), "compute", "colab", "sessions.json")
+
+/**
+ * What each kind of Colab machine was measured to use, in units an hour, the last time one was taken on units. Colab's
+ * command says no rate for a machine before it is taken, only the account's rate at the moment (usage): the change in
+ * that rate while a machine comes is the machine's, and it is kept here for the next time one is asked for.
+ */
+const ratesPath = () => `${configPath()}.rates.json`
+export function colabRates(): Record<string, number> {
+  try { return readState<Record<string, number>>(ratesPath()) ?? {} } catch { return {} }
+}
+function keepRate(accelerator: string, unitsPerHour: number) {
+  mkdirSync(dirname(ratesPath()), { recursive: true, mode: 0o700 })
+  writeState(ratesPath(), { ...colabRates(), [accelerator]: unitsPerHour })
+}
 
 class ColabConnectError extends Error {}
 
@@ -27,6 +43,10 @@ function colabCommand(): string | undefined {
 }
 
 function colabArguments(): [string, ...string[]] {
+  // Under the tests only a double runs. A lease worker started from inside a test process does not see what the test
+  // set in process.env (Bun gives a child the environment the process began with), and one reached the person's own
+  // Colab account and took a T4 for under a minute (2026-12-17). NODE_ENV does reach it.
+  if (process.env.NODE_ENV === "test" && !process.env.ROGUESCIENTIST_COLAB_COMMAND) throw new Error("Live Google Colab is disabled during tests: name a double with ROGUESCIENTIST_COLAB_COMMAND.")
   const executable = colabCommand()
   if (!executable) throw new Error(`Install Google’s Colab CLI with ${setup}.`)
   const config = configPath()
@@ -104,6 +124,7 @@ async function call(args: string[], timeout = 25_000): Promise<string> {
 // that (it was cut at 120 s, the moment of its first look), the machine can come with nobody to write its name down.
 const NEW_MS = 10 * 60_000
 
+export const colabUsage = () => usage()
 async function usage(): Promise<{ balanceUnits: number; unitsPerHour: number }> {
   const stdout = await call(["usage"])
   const balanceUnits = Number(/^Current balance: (\d+(?:\.\d+)?) compute units$/m.exec(stdout)?.[1])
@@ -396,15 +417,19 @@ export const colabProvider: ComputeProvider = {
     const proc = Bun.spawn([...args, "usage"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" })
     if (await proc.exited !== 0) throw new Error("Google Colab authorization did not complete.")
   },
-  async allocate(runtime: ComputeRuntime): Promise<ComputeHardware> {
+  async allocate(runtime: ComputeRuntime): Promise<ComputeHardware & { unitsPerHour?: number; balanceUnits?: number }> {
     stateId(runtime.id)
     if (runtime.maxUnits !== undefined) throw new Error("Google Colab does not enforce a per-runtime compute-unit cap.")
     if (Date.now() >= runtime.deadlineAt) throw new Error("The approved Colab runtime lease has expired.")
     const accelerator = runtime.accelerator.toLowerCase()
     if (!accelerators.some(entry => entry.id === accelerator)) throw new Error(`Unsupported Colab accelerator ${accelerator}.`)
+    // An agent's machine on units: the account's rate is read before the request and again once the machine is
+    // there, and the change is what this machine uses (the person's word, 2026-12-17: as Hugging Face's credit).
+    const account = runtime.withinUnits ? await usage().catch(() => undefined) : undefined
+    if (runtime.withinUnits && !account) throw new Error("Colab did not report the account's usage rate just now, so what this machine would use is not known. Nothing was started.")
     // Without paid units Colab has its free machines: processors, and a T4 when one is free. Whether one is there
     // now is Colab's to say, at the request. Every other accelerator needs units.
-    if (accelerator !== "cpu" && accelerator !== "t4" && (await usage()).balanceUnits <= 0) throw new Error("Colab reported no paid compute units, and this accelerator needs them. Without units there is the processor machine and, when one is free, a T4.")
+    if (accelerator !== "cpu" && accelerator !== "t4" && (account ?? await usage()).balanceUnits <= 0) throw new Error("Colab reported no paid compute units, and this accelerator needs them. Without units there is the processor machine and, when one is free, a T4.")
     const variant = accelerator === "cpu" ? [] : [accelerator.startsWith("v") ? "--tpu" : "--gpu", accelerator]
     const before = await sessions()
     const receiptPath = allocationReceipt(runtime.id)
@@ -440,7 +465,14 @@ export const colabProvider: ComputeProvider = {
     writeState(receiptPath, { previousEndpoints: prior?.previousEndpoints ?? [...before.keys()], endpoint } satisfies AllocationReceipt)
     const hardware = await remote<ComputeHardware>(runtime.id, { action: "hardware" })
     if (variant[0] === "--gpu" && !hardware.gpuName) throw new Error("The allocated Colab runtime did not report an NVIDIA GPU.")
-    return hardware
+    if (!account) return hardware
+    // read once the machine has answered: by then Colab counts it in the account's rate
+    const after = await usage().catch(() => undefined)
+    if (!after) throw new Error("Colab did not report the account's usage rate once this machine was there, so what it uses an hour is not known. It is given back at once.")
+    const unitsPerHour = Math.round((after.unitsPerHour - account.unitsPerHour) * 10_000) / 10_000
+    if (!(unitsPerHour > 0)) throw new Error(`Colab's usage rate read ${account.unitsPerHour} units an hour before this machine came and ${after.unitsPerHour} once it was there, so what it uses an hour is not known. It is given back at once.`)
+    keepRate(accelerator, unitsPerHour)
+    return { ...hardware, unitsPerHour, balanceUnits: account.balanceUnits }
   },
   async hasRuntime(runtime: ComputeRuntime) {
     stateId(runtime.id)

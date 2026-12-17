@@ -187,8 +187,11 @@ export function appendLog(path: string, text: string) {
   appendFileSync(path, text, { mode: 0o600 })
 }
 
-export function requestStop(directory: string) {
-  closeSync(openSync(join(directory, "stop"), "a", 0o600))
+/** Asks a worker to stop, with who asks where that is known: the first to ask is the one kept (the worker reads it, worker.ts). */
+export function requestStop(directory: string, by?: string) {
+  const file = join(directory, "stop")
+  if (by) { try { writeFileSync(file, by, { mode: 0o600, flag: "wx" }); return } catch { /* asked before: that ask stands */ } }
+  closeSync(openSync(file, "a", 0o600))
 }
 
 const pidStarts = new Map<number, { value: string | undefined; at: number }>()

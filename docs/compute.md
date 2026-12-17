@@ -22,6 +22,12 @@ has run. When the rows are more than the pane holds, its last line says
 "↓ more below" and the mouse wheel scrolls to the rest. Drag the edge of its
 frame to make it taller.
 
+Under **Last jobs**, a job that was stopped says why: "stopped: goal ended",
+"stopped by agent", "stopped by you", "stopped at quit", "stopped: time
+limit" or "stopped: machine gone" (its Colab machine was given back). A
+narrow pane says it shorter, as "goal ended". A job stopped before
+Rogue Scientist kept who stopped it says only "stopped".
+
 | View | What it shows |
 | --- | --- |
 | **Resources** | What each machine can run |
@@ -42,11 +48,11 @@ its last line. `roguescientist compute jobs` lists what runs, and
 | --- | --- |
 | This Mac | This computer |
 | Kaggle | The connected account's free quota |
-| Google Colab | Free runtimes, on accounts without paid units |
+| Google Colab | The compute units on the account, or its free runtimes on an account without units. Rogue Scientist measures what a machine uses an hour as it comes, and gives back one that does not fit the units free |
 | Hugging Face | Prepaid credit, on eligible accounts. Rogue Scientist quotes the job's cost limit from the price it can see and the time requested |
 
-Paid Colab leases and Hugging Face jobs outside the route for prepaid
-credit are reviewed through the Compute pane.
+Hugging Face jobs outside the route for prepaid credit are reviewed
+through the Compute pane. The person can also take a Colab machine there.
 
 > **A job stopped at its time limit can lose its files.** When a Kaggle or
 > Hugging Face job is stopped at its time limit, the worker may have no
@@ -152,13 +158,16 @@ uv tool install --python 3.12 google-colab-cli==0.8.1
    time limit.
 3. In **Runtimes**, select the ready lease and choose **Run job**.
 
-Agents can also submit with
+Agents take a machine themselves with
+`roguescientist compute allocate --accelerator NAME --minutes N`, which
+prints a lease ID, and submit with
 `roguescientist compute submit --runtime LEASE_ID`.
 
 - A lease runs one job at a time.
+- On an account with compute units, an agent may take any machine Colab
+  offers (`cpu`, `t4`, `l4`, `g4`, `h100`, `a100`, `v5e1`, `v6e1`) within
+  the units on the account.
 - An account with no paid units can request a free CPU or an available T4.
-- Other accelerators and leases that can use paid units go through the
-  choices and approval in **Resources**.
 
 ### See the result
 
@@ -170,8 +179,25 @@ runtime. When finished, choose **Release** in **Runtimes**.
 ### What it costs and who releases it
 
 Rogue Scientist displays the account's balance and aggregate burn rate.
-Colab provides no per-job charge or enforceable compute-unit or dollar
-ceiling here. Rogue Scientist:
+Colab provides no per-job charge, no rate for a machine before it is
+taken, and no enforceable compute-unit or dollar ceiling. So for a machine
+an agent takes on an account with units, Rogue Scientist works the cost
+out the way it does for Hugging Face's prepaid credit:
+
+| Step | What happens |
+| --- | --- |
+| Units held | Each Colab lease still held keeps back its rate times the time left to its deadline. The units free are the balance less that |
+| Before the request | Where a machine of that kind was measured before, the ask is refused when that rate times the minutes asked for is more than the units free |
+| As it comes | Colab's usage rate is read before the request and again once the machine answers. The difference is the machine's rate, kept with the lease and, for each kind, in `sessions.json.rates.json` beside Colab's state for the next time |
+| Once it is there | When the measured rate times the time left is more than the units free, the machine is given back at once, and the agent is told what it would hold and what it used. When the rate cannot be measured (Colab does not answer, or the rate reads no change), it is given back at once too |
+| One at a time | While one Colab machine is being taken, another ask is refused: a second machine coming at the same time would read in the first one's rate |
+| When the goal ends | A machine keeps the name of the conversation that took it. When a goal ends, the machines its research paths took are given back with their jobs |
+
+Both checks run inside the same coordination lock as the Hugging Face
+credit check, so two agents cannot spend the same units. The person's own
+allocation in **Resources** is unchanged: it is not checked against the
+units, and it counts in the units held at the rate measured for its kind,
+where one was. Rogue Scientist also:
 
 - rejects hard compute-unit caps;
 - makes no purchases;

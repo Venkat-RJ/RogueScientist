@@ -66,7 +66,7 @@ export function lookups(resources: ComputeResource[]): string {
 }
 
 const hoursWords = (n: number) => (Math.round(n * 10) / 10).toString()
-export function computeMap(resources: ComputeResource[], leases: ComputeRuntime[], now?: MachineNow, at = Date.now(), hfHeld = 0): string {
+export function computeMap(resources: ComputeResource[], leases: ComputeRuntime[], now?: MachineNow, at = Date.now(), hfHeld = 0, colab: { held: number; rates: Record<string, number> } = { held: 0, rates: {} }): string {
   const lines: string[] = []
   const gpusOf = (r: ComputeResource) => (r.accelerators ?? []).filter(a => a.id !== "cpu" && a.eligible !== false).map(a => a.label)
   for (const r of resources) {
@@ -94,10 +94,18 @@ export function computeMap(resources: ComputeResource[], leases: ComputeRuntime[
         lines.push(`- Hugging Face ${how}: ${what}, paid from credit that is already on the account and is all that can be spent there. Hugging Face reports ${usd(r.creditUsd)} of it now${ends}${hfHeld ? `; the jobs running there can still cost ${usd(hfHeld)}, so about ${usd(left)} is free` : ""}. A job that could cost more than that is not started. ${use} Yours to start when what it adds is worth what it takes from the credit: what is spent does not come back.`)
       }
     }
-    else if (r.id === "colab" && r.balanceUnits === 0) {
-      // no paid units: only what Colab gives for nothing is there, and that an agent may take by itself
+    else if (r.id === "colab") {
       const ready = held.map(l => `${l.accelerator} ${l.status === "ready" ? `ready until ${clockAt(l.deadlineAt)} (--runtime ${l.id})` : "being started"}`)
-      lines.push(`- ${r.label}: the account has no paid units, so only Colab's free machine is there and nothing can be charged. roguescientist compute allocate --accelerator cpu --minutes N gives one (--accelerator t4 asks for a GPU, which Colab gives when one is free), and --runtime ID then sends a job to it: one job at a time, files up to 64 MB, a few processor cores. roguescientist compute release ID gives it back.${ready.length ? ` Held now: ${ready.join(", ")}.` : ""}`)
+      const heldNow = ready.length ? ` Held now: ${ready.join(", ")}.` : ""
+      // no paid units: only what Colab gives for nothing is there, and that an agent may take by itself
+      if (r.balanceUnits === 0) lines.push(`- ${r.label}: the account has no paid units, so only Colab's free machine is there and nothing can be charged. roguescientist compute allocate --accelerator cpu --minutes N gives one (--accelerator t4 asks for a GPU, which Colab gives when one is free), and --runtime ID then sends a job to it: one job at a time, files up to 64 MB, a few processor cores. roguescientist compute release ID gives it back.${heldNow}`)
+      else if (r.balanceUnits === undefined) lines.push(`- ${r.label}: machines paid from the compute units on the account. Colab did not report how many are there just now, so a machine there is not yours to take until it does.${heldNow}`)
+      else {
+        // units on the account: any machine Colab offers is the agent's to take within them, as Hugging Face's credit (the person's word, 2026-12-17)
+        const units = (n: number) => (n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2))
+        const rates = Object.entries(colab.rates)
+        lines.push(`- ${r.label} (roguescientist compute allocate --accelerator NAME --minutes N, then --runtime ID): machines from processors to large GPUs${gpus.length ? ` (${gpus.join(", ")})` : ""}, paid from the compute units on the account, which are all that can be spent there. Colab reports ${units(r.balanceUnits)} units now${colab.held ? `; the machines held there can still use ${units(colab.held)}, so about ${units(Math.max(0, r.balanceUnits - colab.held))} are free` : ""}. Colab says no rate before a machine is taken: what one uses an hour is measured as it comes${rates.length ? ` (so far, in units an hour: ${rates.map(([name, rate]) => `${name} ${units(rate)}`).join(", ")})` : ""}, and one that does not fit the units free is given back at once. One job at a time on each machine, files up to 64 MB; roguescientist compute release ID gives it back. Yours to take when what it adds is worth what it takes from the units: what is spent does not come back.${heldNow}`)
+      }
     }
     else {
       const units = r.balanceUnits !== undefined ? `${Math.round(r.balanceUnits * 10) / 10} compute units left` : ""
@@ -194,11 +202,14 @@ export function jobsUsed(jobs: ComputeJob[], since: number, now = Date.now(), co
 }
 
 /**
- * The machines an agent may start a job on by itself: this computer, Kaggle, Colab while only its free machine is
- * there, and Hugging Face while it is paid from credit that is on the account (the same conditions as computeMap).
+ * The machines an agent may start a job on by itself: this computer, Kaggle, Colab (its free machine, or any within
+ * the units on the account), and Hugging Face while it is paid from credit that is on the account (the same
+ * conditions as computeMap).
  */
 export const openTo = (resources: ComputeResource[]) => resources.filter(r => r.status === "available"
-  && (r.id === "local" || r.id === "kaggle" || (r.id === "colab" && r.balanceUnits === 0) || (r.id === "hf" && r.billingMode === "prepaid" && (r.creditUsd ?? 0) > 0)))
+  && (r.id === "local" || r.id === "kaggle" || (r.id === "colab" && r.balanceUnits !== undefined && r.balanceUnits >= 0) || (r.id === "hf" && r.billingMode === "prepaid" && (r.creditUsd ?? 0) > 0)))
+/** A machine whose use is paid from what the person loaded: Hugging Face's credit, Colab's units. */
+const paidFrom = (r: ComputeResource) => (r.id === "hf" ? "credit" : r.id === "colab" && (r.balanceUnits ?? 0) > 0 ? "units" : undefined)
 
 /**
  * The connected machines that run nothing at this moment, and that the person requires them at work.
@@ -209,14 +220,14 @@ export const openTo = (resources: ComputeResource[]) => resources.filter(r => r.
  * (2026-12-07). So it is a requirement, told to the agent at its start, and this is the measurement it is held
  * against: said by the commands an agent asks (roguescientist goal, roguescientist compute now) and nowhere unasked. What each
  * machine is given is still the agent's to choose, and a machine that cannot take the work is named with the reason,
- * which the person then reads. Credit is money the person loaded: spending it stays a judgement, so Hugging Face is
- * named as idle and not as required.
+ * which the person then reads. Credit and units are what the person loaded: spending them stays a judgement, so
+ * Hugging Face, and Colab on an account with units, are named as idle and not as required.
  */
 export function standsIdle(jobs: ComputeJob[], resources: ComputeResource[], now?: MachineNow): string | undefined {
   const busy = new Set(jobs.filter(job => job.status === "running" || job.status === "queued").map(job => job.provider))
   const idle = openTo(resources).filter(r => r.id !== "local" && !busy.has(r.id))
   const name = (r: ComputeResource) => (r.id === "kaggle" ? "Kaggle" : r.id === "hf" ? "Hugging Face" : r.label)
-  const free = idle.filter(r => r.id !== "hf").map(name), credit = idle.some(r => r.id === "hf")
+  const free = idle.filter(r => !paidFrom(r)).map(name), credit = idle.filter(r => paidFrom(r)).map(r => `${name(r)}, paid from ${paidFrom(r)},`)
   // this computer with most of its cores free is idle compute too
   const here = now && now.cpu < 0.5 ? `${machineName()} has about ${Math.round(now.cores * (1 - now.cpu))} of its ${now.cores} processor cores free` : ""
   if (!free.length && !here) return undefined
@@ -225,7 +236,7 @@ export function standsIdle(jobs: ComputeJob[], resources: ComputeResource[], now
   const what = [here, away].filter(Boolean).join(", and ")
   // The fact and nothing more: that every free machine is to work is told to the agent once, at its start
   // (ORCHESTRATE). The person's rule: Rogue Scientist is the tool and the lead is the AI (2026-12-07).
-  return `Standing idle: ${what}.${credit ? " Hugging Face, paid from credit, runs no job either." : ""}`
+  return `Standing idle: ${what}.${credit.length ? ` ${credit.join(" and ")} ${credit.length === 1 ? "runs" : "run"} no job either.` : ""}`
 }
 
 /**
@@ -239,8 +250,8 @@ export function ranWhere(jobs: ComputeJob[], resources: ComputeResource[], since
   if (!mine.length) return undefined
   const name = (id: string) => (id === "local" ? machineName().replace(/^This/, "this") : id === "kaggle" ? "Kaggle" : id === "hf" ? "Hugging Face" : resources.find(r => r.id === id)?.label ?? id)
   const count = (id: string) => mine.filter(job => job.provider === id).length
-  // what an agent may start by itself: this computer, Kaggle, Colab while only its free machine is there, and Hugging
-  // Face while it is paid from credit that is on the account (the same conditions as computeMap)
+  // what an agent may start by itself: this computer, Kaggle, Colab (its free machine, or within its units), and
+  // Hugging Face while it is paid from credit that is on the account (the same conditions as computeMap)
   const open = openTo(resources).map(r => r.id)
   const ids = [...new Set([...open, ...mine.map(job => job.provider)])]
   if (ids.length < 2) return undefined

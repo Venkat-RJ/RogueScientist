@@ -14,9 +14,11 @@ Using "score add" acquires a lockfile so concurrent research paths never interle
 or corrupt rows, validates fields, and fills --path automatically inside a path.
 
 Examples
-  roguescientist score add --score 0.842 --goal max --name val_auc --noise 0.002 --note "baseline lightgbm"
+  roguescientist score add --score 0.842 --baseline 0.842 --goal max --name val_auc --noise 0.002 --note "baseline lightgbm"
   roguescientist score add --score 0.851 --note "added target encoding" --extra '{"model":"lgb_v2","preds":"out/p2.csv"}'
-  roguescientist score add --retracts 4 --note "leaked validation fold"
+  roguescientist score add --score 0.86 --origin outside --source "public notebook" --note "replayed locally"
+  roguescientist score add --note "No changed predictions"
+  roguescientist score add --retracts 2 --note "leaked validation fold"
 
 Options
   --score <N|nan|inf|-inf>   numeric score of the attempt
@@ -69,6 +71,7 @@ Usage
   roguescientist compute                    manage experiment resources and jobs
   roguescientist config [path|check]        show where the config file is, or validate it
   roguescientist help [command]             this text, or one command in full (the same as: roguescientist <command> --help)
+  roguescientist help blocks                optional reply and Board formats with examples
   roguescientist version                    print the version
 
 Options
@@ -164,7 +167,7 @@ agents were in turns, the tokens they sent and got back by model, the time its j
 Money is two figures: what was paid, and what the tokens come to at list price (what each service's paid API
 would charge, which a plan does not bill). The Spent pane shows the same while the research runs.
 `
-export const GOAL_HELP = `roguescientist goal [--json]
+export const GOAL_HELP = `roguescientist goal [--as SESSION] [--cwd DIR] [--json]
 
 Says how the goal of the conversation working in this directory stands: what it is,
 until when it is open and how much time is left, the best score and the attempts so
@@ -174,6 +177,8 @@ and have had no path yet. An agent kept at a goal asks
 this whenever it wants to know; Rogue Scientist does not say it unasked.
 
 Options
+  --as SESSION         show only this conversation's goal or its lead's goal
+  --cwd DIR            look for a goal in this directory or a parent directory
   --json               the same as one JSON object
 `
 export const STATUS_HELP = `roguescientist status [--json]

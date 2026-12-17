@@ -87,6 +87,13 @@ export class Lab {
   instructionsFor?: (s: LiveSession) => string | undefined
   /** Whether a session may delegate work to sub agents (set by Helpers). */
   canDelegate?: (s: LiveSession) => boolean
+  /**
+   * What a conversation that changed mode is told with the person's next message, written when that message goes from
+   * what was kept at the change (`kept`): what was tried here and the machines are as they stand then, not as they
+   * stood when the person moved it, which can be an hour before (boot.ts). Without it, what was kept is said as it is.
+   */
+  modeNoteNow?: (s: LiveSession, kept: string) => string
+
   /** Rogue Scientist's own questions to the person that are still unanswered, by session and request. */
   private questions = new Map<string, (optionId: string | undefined) => void>()
 
@@ -776,10 +783,11 @@ export class Lab {
       this.watchTurn(s)
       // what Rogue Scientist has to tell the agent since it started (a change of mode) goes in front of the person's words, once
       note = source === "user" ? this.takeModePreface(s) : undefined
+      const told = note && (this.modeNoteNow?.(s, note.text) ?? note.text)
       // The time goes first, outside the instructions (clockLine); a message of the person's that waited behind a
       // turn says when it was written, since "in an hour" means from then.
       const now = Date.now(), waited = source === "user" && opts.at !== undefined && now - opts.at >= 60_000 ? `The person wrote this at ${clockAt(opts.at)}.` : undefined
-      await conn.send([clockLine(now), catalogUpdate, note?.text, waited, text].filter(Boolean).join("\n\n"))
+      await conn.send([clockLine(now), catalogUpdate, told, waited, text].filter(Boolean).join("\n\n"))
       if (s.conn === conn) s.connCatalog = catalog
     } catch (err) {
       if (note) this.restoreModePreface(s, note)

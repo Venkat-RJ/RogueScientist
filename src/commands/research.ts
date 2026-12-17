@@ -359,17 +359,25 @@ export async function spentNow(json: boolean): Promise<number> {
     return 0
   } finally { store.close() }
 }
-export async function goalNow(json: boolean): Promise<number> {
+export async function goalNow(json: boolean, as?: string, cwd?: string): Promise<number> {
   const store = new Store()
   try {
     const real = (dir: string) => { try { return realpathSync(dir) } catch { return dir } }
-    const here = real(process.cwd()), now = Date.now(), own = process.env.ROGUESCIENTIST_SESSION_ID
-    // the conversation that leads the work in this directory: a sub agent works in the same one, and asks about its goal
-    const found = store.sessions(500).flatMap(r => {
-      if (r.parentId || r.runId) return []
+    const here = real(cwd ?? process.cwd()), now = Date.now()
+    const me = as ?? (cwd ? undefined : process.env.ROGUESCIENTIST_SESSION_ID)
+    const { leadOf } = await import("../collab/ideas")
+    const lead = me && leadOf(store, me)?.leadId
+    // A path may share its directory with other studies. An explicit session must never select a different one.
+    const pick = (rows: Array<ReturnType<Store["session"]>>, anywhere: boolean) => rows.flatMap(r => {
+      if (!r || r.parentId || r.runId) return []
       const k = store.get<KeptSaved | null>(`kept:${r.id}`, null), dir = real(r.cwd)
-      return k && k.until > now && (r.id === own || here === dir || here.startsWith(dir + sep)) ? [{ r, k }] : []
-    }).sort((a, b) => Number(b.r.id === own) - Number(a.r.id === own) || b.k.since - a.k.since)[0]
+      return k && k.until > now && (anywhere || here === dir || here.startsWith(dir + sep)) ? [{ r, k }] : []
+    }).sort((a, b) => b.k.since - a.k.since)[0]
+    let found = lead ? pick([store.session(lead)], !cwd) : undefined
+    // The conversation of the environment (not one named with --as) whose own lead keeps no goal: the goal of the work
+    // in this directory, as the help says. Until 2026-12-17 a General conversation in the folder of a Laboratory run was
+    // told that no goal was open there (a review).
+    if (!found && !as) found = pick(store.sessions(500), false)
     if (!found) {
       if (json) out(JSON.stringify({ goal: null }, null, 2) + "\n")
       else say('No goal is open for a conversation in this directory. The agent sets one in its brief ("goal"), or the person with /goal.')

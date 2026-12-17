@@ -32,6 +32,13 @@ const argsOf = (value: unknown, tool?: Tools[number]): Record<string, unknown> |
     try { v = JSON.parse(text) } catch { try { v = JSON.parse(lineBreaksEscaped(text)) } catch { v = /^\s*[{[]/.test(text) ? undefined : text } }
     if (typeof v === "string") { const only = onlyText(tool); v = only && v.trim() ? { [only]: v } : undefined }
   }
+  // Some Claude CLI replies wrap the whole object again in a single "arguments" field.
+  // Decode before displaying the permission request. Never extract commands from prose.
+  const fields = tool?.parameters?.properties
+  if (fields && typeof fields === "object" && !Object.hasOwn(fields, "arguments") &&
+      v && typeof v === "object" && Object.keys(v).length === 1 && "arguments" in v && typeof v.arguments === "string") {
+    try { v = JSON.parse(v.arguments) } catch { return undefined }
+  }
   return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined
 }
 /** The argument a tool must be given, where it must be given exactly one and that one is text. */

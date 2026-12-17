@@ -99,6 +99,31 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", onAbort, { once: true })
   })
 }
+/**
+ * The job ids of wait_for_job as a model sends them: an array, or a string that holds one (CLI models encode the array
+ * as JSON inside the arguments), a JSON string ('"job-a"'), or ids written plainly with commas or spaces between them.
+ * What is not a string, or is empty, is left out; only where nothing is left is the call refused. Until now
+ * "job-a, job-b" was looked up as one id that matched no job, and one empty entry refused the whole list (a review).
+ */
+export function waitIds(value: unknown): string[] {
+  const ids: string[] = []
+  const take = (v: unknown, depth: number): void => {
+    if (Array.isArray(v)) { for (const x of v) take(x, depth); return }
+    if (typeof v !== "string") return
+    const text = v.trim()
+    if (!text) return
+    if (depth < 2 && /^["[]/.test(text)) {
+      try { take(JSON.parse(text), depth + 1); return } catch { /* written plainly after all */ }
+    }
+    for (const word of text.split(/[\s,]+/)) {
+      const id = word.replace(/^[[\]"']+|[[\]"']+$/g, "")
+      if (id) ids.push(id)
+    }
+  }
+  take(value, 0)
+  return [...new Set(ids)]
+}
+
 function formatJobSummary(svc: ComputeService, job: ComputeJob): string {
   const elapsed = job.usage?.elapsedMs !== undefined ? `${Math.round(job.usage.elapsedMs / 1000)}s` : undefined
   const lines = [
@@ -279,10 +304,11 @@ export const TOOLS: ToolSpec[] = [
     parameters: obj({ command: str("Shell command") }, ["command"]),
     title: a => String(a?.command ?? "Run command").replace(/\s+/g, " ").slice(0, 120),
     async run(a, cwd, signal, sessionId) {
+      if (typeof a?.command !== "string" || !a.command.trim()) return { ok: false, output: 'run_command requires a non-empty "command" string.' }
       const env = toolEnv()
       if (sessionId) env.ROGUESCIENTIST_SESSION_ID = sessionId
       // inside the fence of core/sandbox.ts: writes in the project, Rogue Scientist's home, the temporary folders and the caches
-      const p = Bun.spawn(sandboxed(["/bin/sh", "-c", String(a.command)], [cwd]), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env, detached: true })
+      const p = Bun.spawn(sandboxed(["/bin/sh", "-c", a.command], [cwd]), { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", env, detached: true })
       let timedOut = false
       let force: ReturnType<typeof setTimeout> | undefined
       const stop = () => { killGroup(p.pid, "SIGTERM"); force ??= setTimeout(() => killGroup(p.pid, "SIGKILL"), 2000) }
@@ -323,18 +349,17 @@ export const TOOLS: ToolSpec[] = [
       any: { type: "boolean", description: "When true and waiting on multiple jobs, return as soon as any one job settles." },
     }, ["ids"]),
     title: a => {
-      const ids = Array.isArray(a?.ids) ? a.ids.map(String) : []
+      const ids = waitIds(a?.ids)
       return ids.length <= 2 ? `Wait for ${ids.join(", ") || "job"}` : `Wait for ${ids.length} jobs`
     },
     async run(a, cwd, signal, sessionId) {
-      const rawIds: unknown[] = Array.isArray(a?.ids) ? a.ids : []
-      const ids: string[] = [...new Set(rawIds.map(x => String(x ?? "").trim()).filter(Boolean))]
+      const ids = waitIds(a?.ids)
       if (!ids.length) return { ok: false, output: 'wait_for_job requires a non-empty "ids" array of compute job IDs.' }
       const seconds = a?.seconds !== undefined && a?.seconds !== null ? Number(a.seconds) : undefined
       if (seconds !== undefined && (!Number.isFinite(seconds) || seconds <= 0)) {
         return { ok: false, output: "seconds must be a positive number when provided." }
       }
-      const any = a?.any === true
+      const any = a.any === true || a.any === "true"
       const svc = new ComputeService()
       const readAll = () => ids.map(id => svc.job(id))
       let jobs: ComputeJob[]

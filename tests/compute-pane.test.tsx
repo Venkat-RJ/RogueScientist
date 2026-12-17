@@ -7,6 +7,7 @@ import { act, type ReactNode } from "react"
 import type { ComputeService } from "../src/compute/service"
 import type { ComputeJob, ComputeRequest, ComputeResource, ComputeRuntime } from "../src/compute/types"
 import { ComputePane } from "../src/ui/compute-pane"
+import { stoppedSays } from "../src/ui/compute-glance"
 import { AppContext, type App } from "../src/ui/context"
 
 async function draw(compute: Partial<ComputeService>, cwd: string, run: (view: {
@@ -170,6 +171,39 @@ test("the Decision tab shows the saved reasons and the measured change", async (
       expect(view.screen()).toContain("improved · local score 7 · improvement 2")
     })
   } finally { rmSync(cwd,{recursive:true,force:true}) }
+})
+
+test("a stopped job's row says why it stopped, and shorter where the row is narrow", () => {
+  // every stop read "stopped" alike, and the person could not tell their own Ctrl+C from a goal's end or an agent's choice (2026-12-18)
+  expect(stoppedSays({ stoppedBy: "goal" }, 31)).toBe("stopped: goal ended")
+  expect(stoppedSays({ stoppedBy: "agent" }, 22)).toBe("stopped by agent")
+  expect(stoppedSays({ stoppedBy: "person" }, 22)).toBe("stopped by you")
+  expect(stoppedSays({ stoppedBy: "quit" }, 22)).toBe("stopped at quit")
+  expect(stoppedSays({ stoppedBy: "time" }, 22)).toBe("stopped: time limit")
+  expect(stoppedSays({ stoppedBy: "machine" }, 22)).toBe("stopped: machine gone")
+  expect(stoppedSays({ stoppedBy: "goal" }, 14)).toBe("goal ended")
+  expect(stoppedSays({ stoppedBy: "agent" }, 14)).toBe("agent stopped")
+  // a stop whose asker is not known, as every job stopped before this was kept, says only that it stopped
+  expect(stoppedSays({}, 31)).toBe("stopped")
+})
+
+test("the last jobs say why each stopped job stopped", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "roguescientist-glance-stopped-"))
+  const now = Date.now()
+  const job = (id: string, name: string, more: Partial<ComputeJob>): ComputeJob => ({
+    id, name, provider: "local", runtimeId: "local", project: cwd, argv: ["python3", "x.py"], inputs: [], outputs: [], status: "cancelled", createdAt: now - 600_000,
+    startedAt: now - 300_000, endedAt: now - 200_000, metricsPath: join(cwd, "metrics.jsonl"), logPath: join(cwd, "log"), outputDir: cwd, ...more,
+  })
+  const jobs = [job("j3", "Walk the grid", { stoppedBy: "goal" }), job("j2", "Merge the runs", { stoppedBy: "agent" }), job("j1", "Old stop", {})]
+  try {
+    await draw({ discover: async () => [{ id: "local", label: "Apple Silicon Mac", status: "available", cpuCount: 10, memoryBytes: 16 * 2 ** 30 }], listJobs: () => jobs, listRuntimes: () => [], whyFailed: () => undefined }, cwd, async view => {
+      await view.step(() => Bun.sleep(300))
+      const screen = view.screen()
+      expect(screen).toContain("3 stopped")
+      expect(screen).toMatch(/Walk the grid\s+.*(stopped: goal ended|goal ended)/); expect(screen).toMatch(/Merge the runs\s+.*(stopped by agent|agent stopped)/)
+      expect(screen).toMatch(/Old stop\s+.*stopped/)
+    }, true)
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
 })
 
 test("compute opens on a glance: every machine in words, the job that runs with its bars, and the last jobs", async () => {

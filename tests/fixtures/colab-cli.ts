@@ -12,7 +12,12 @@ switch (command) {
       console.error("To authorize colab-cli, visit this URL in any browser: https://example.com/secret")
       process.exit(1)
     }
-    console.log(`Current balance: ${scenario.balance ?? "3.14"} compute units\nUsage rate: 0.00/hr\nActive assignments: 0`)
+    {
+      // the account's rate is what its machines use: a machine held adds the scenario's rate
+      const held = existsSync(configFile)
+      if (held && scenario.usageFailsHeld) { console.error("[colab] Error: the usage request failed."); process.exit(1) }
+      console.log(`Current balance: ${scenario.balance ?? "3.14"} compute units\nUsage rate: ${(held ? Number(scenario.rate ?? 0) : 0).toFixed(2)}/hr\nActive assignments: ${held ? 1 : 0}`)
+    }
     break
   case "sessions":
     if (existsSync(configFile)) console.log(`[${readFileSync(configFile, "utf8")}] roguescientist-test-vm | Hardware: T4 | Shape: Standard | Variant: GPU`)

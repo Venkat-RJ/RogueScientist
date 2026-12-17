@@ -41,11 +41,19 @@ export const insideFence = (env: NodeJS.ProcessEnv = process.env) => env.ROGUESC
 
 /** The caches of the tools agents use, where they write by themselves: models, packages, compiled code. */
 const CACHES = [".cache", "Library/Caches", ".bun/install/cache", ".npm"]
+/**
+ * Where a command Rogue Scientist runs for agents' compute keeps its own state, and stops at once if it cannot write.
+ * Google's Colab command writes its log, settings and history in ~/.config/colab-cli (its sign-in is in the keychain,
+ * not there). Fenced, it ended on "Operation not permitted" before asking Colab anything, and every agent's
+ * `compute allocate` was refused as "not signed in" while the Compute pane, outside the fence, said Colab was ready
+ * (a live run, 2026-12-17).
+ */
+const TOOL_STATE = [".config/colab-cli"]
 /** The folders a fenced program may write in, for the folders of its work: each once, as the system names it. */
 export function writable(dirs: string[]): string[] {
   const home = homedir()
   const own = process.env.ROGUESCIENTIST_HOME || join(home, ".roguescientist")
-  return [...new Set([...dirs, own, tmpdir(), "/private/tmp", "/private/var/folders", ...CACHES.map(c => join(home, c))].map(real))]
+  return [...new Set([...dirs, own, tmpdir(), "/private/tmp", "/private/var/folders", ...[...CACHES, ...TOOL_STATE].map(c => join(home, c))].map(real))]
 }
 
 /** The profile sandbox-exec is given: everything allowed but writing, and writing allowed in `writable` and to the devices a shell uses. */
@@ -73,7 +81,7 @@ export function sandboxed(argv: string[], dirs: string[]): string[] {
 /** One line for the result of a command that was refused a write by the fence: where writes are allowed. A fact. */
 export function fenceSaid(output: string, cwd: string): string | undefined {
   if (!fenced() || !/Operation not permitted/.test(output)) return undefined
-  return `Rogue Scientist runs commands with writes allowed only in ${real(cwd)}, its own home, the temporary folders and the caches (~/.cache, ~/Library/Caches): a write elsewhere is refused with "Operation not permitted".`
+  return `Rogue Scientist runs commands with writes allowed only in ${real(cwd)}, its own home, the temporary folders, the caches (~/.cache, ~/Library/Caches) and the Colab command's folder (~/.config/colab-cli): a write elsewhere is refused with "Operation not permitted".`
 }
 
 /** How the fence stands, in words for the status: where writes are allowed, or that nothing is fenced and why. */

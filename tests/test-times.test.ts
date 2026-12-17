@@ -1,6 +1,6 @@
 /** How long the tests take (tools/test-times-kit.ts): Bun's report of a run read, kept, and read against the earlier runs of the same machine. */
 import { describe, expect, test } from "bun:test"
-import { ENOUGH, against, againstSaid, headline, keptOf, markdown, readKept, readReport, said, secs, waitedSaid, type Kept } from "../tools/test-times-kit"
+import { ENOUGH, against, againstSaid, headline, keptOf, markdown, namesTargets, readKept, readReport, said, secs, waitedSaid, type Kept } from "../tools/test-times-kit"
 
 /** A report as Bun writes it: a suite for each file, suites inside for each describe, a case for each test. */
 const REPORT = `<?xml version="1.0" encoding="UTF-8"?>
@@ -103,4 +103,13 @@ describe("how long the tests take", () => {
     // what GitHub did not give is not made into a figure
     for (const [a, b] of [["", "2026-12-15T12:37:04Z"], ["2026-12-15T12:37:04Z", ""], ["2026-12-15T12:37:04Z", "2026-12-15T12:00:00Z"]]) expect(waitedSaid(a!, b!)).toBe("How long this run waited for a machine could not be read.")
   })
+})
+
+test("a test file after a bare --bail is a test to run, and the values of other options are not", () => {
+  expect(namesTargets(["--bail", "tests/space.test.ts"])).toBe(true)
+  expect(namesTargets(["--bail", "3", "tests/space.test.ts"])).toBe(true)
+  expect(namesTargets(["--bail=2"])).toBe(false)
+  expect(namesTargets(["--timeout", "30000"])).toBe(false)
+  expect(namesTargets(["-t", "goal", "--timeout", "30000", "tests/cli.test.ts"])).toBe(true)
+  expect(namesTargets([])).toBe(false)
 })

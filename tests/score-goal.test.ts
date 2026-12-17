@@ -23,7 +23,10 @@ test("a plan stays open until the scored run takes action or reports a blocker",
   let calls = 0
   const events = await observe(request, input => {
     calls++
-    if (calls === 1) expect(input.messages.at(-1)?.content).toContain("distinct accepted cases")
+    if (calls === 1) {
+      expect(input.messages.at(-1)?.content).toContain("distinct accepted cases")
+      expect(input.messages.at(-1)?.content).toContain("roguescientist score add")
+    }
     if (calls === 2) expect(input.messages.at(-1)?.content).toContain("next available tool action")
     return { text: calls === 1 ? "I'll generate a baseline." : "Blocked: the competition requires access to gated data.", calls: [] }
   })

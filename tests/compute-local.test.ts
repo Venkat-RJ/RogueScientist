@@ -169,6 +169,31 @@ test("a submission sent again under its operation id is the same job, and anothe
   } finally { await f.clean() }
 })
 
+test("a stopped job keeps who stopped it, the first to ask, and a stop that names nobody says nothing more", async () => {
+  // every stop read "stopped" alike in the Compute pane, and the person could not tell their own Ctrl+C from a goal's end or an agent's choice (2026-12-18)
+  const f = await fixture(["/bin/sh", "-c", "true"])
+  try {
+    const modulePath = new URL("../src/compute/service.ts", import.meta.url).href
+    const script = `
+      import { ComputeService } from ${JSON.stringify(modulePath)}
+      const service = new ComputeService()
+      const long = (name) => service.submit({ project: process.cwd(), runtimeId: "local", argv: ["/bin/sh", "-c", "sleep 30"], name })
+      const started = async (job) => { for (let i = 0; i < 80 && service.job(job.id).status !== "running"; i++) await Bun.sleep(50) }
+      const a = await long("by an agent"), b = await long("goal, then person"), c = await long("nobody named")
+      await Promise.all([a, b, c].map(started))
+      await service.stop(a.id, "agent")
+      await service.stop(b.id, "goal"); await service.stop(b.id, "person")
+      await service.stop(c.id)
+      const end = await Promise.all([a, b, c].map(job => service.wait(job.id, 8000)))
+      console.log(JSON.stringify(end.map(job => ({ status: job.status, by: job.stoppedBy ?? null }))))
+    `
+    const child = Bun.spawn([process.execPath, "-e", script], { cwd: f.ctx.inputDir, env: { ...process.env, ROGUESCIENTIST_HOME: f.ctx.jobDir, ROGUESCIENTIST_SESSION_ID: "" }, stdout: "pipe" })
+    const output = await new Response(child.stdout).text()
+    expect(await child.exited).toBe(0)
+    expect(JSON.parse(output)).toEqual([{ status: "cancelled", by: "agent" }, { status: "cancelled", by: "goal" }, { status: "cancelled", by: null }])
+  } finally { await f.clean() }
+}, 30_000)
+
 test("an output that is a folder stands for the files in it, and a missing output is said in plain words", async () => {
   const f = await fixture(["/bin/sh", "-c", "mkdir -p results/deep && printf a > results/one.csv && printf b > results/deep/two.csv"], ["results", "summary.json"])
   try {

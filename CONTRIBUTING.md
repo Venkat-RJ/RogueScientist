@@ -32,7 +32,7 @@ ROGUESCIENTIST_HOME=$(mktemp -d /tmp/rs-sim.XXXXXX) ROGUESCIENTIST_PROVIDERS=sim
 Run in order and stop at the first failure:
 
 1. **Types and fast guards:** `bun run check && bun test tests/layers.test.ts tests/words.test.ts tests/doc-paths.test.ts`
-2. **Targeted tests:** `bun test tests/NAME.test.ts` (and `pytest tests/hf-job_test.py` for Python worker changes)
+2. **Targeted tests:** `bun test tests/NAME.test.ts` (and `bun run test:py` for Python worker changes)
 3. **UI captures (when UI changes):** `bun tools/sim-*.ts` or `bun tools/shot.ts` (requires `python3 -m pip install pillow`; inspect captures at every changed size)
 4. **Full suite (before opening a PR):** `bun tools/test-times.ts` (do not edit `src/` while running)
 

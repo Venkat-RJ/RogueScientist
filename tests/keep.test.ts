@@ -936,7 +936,7 @@ describe("what the computer is doing now, for the agent that decides", () => {
     expect(map.split("\n")).toEqual([
       "Compute there is to plan with (roguescientist compute resources lists it again, roguescientist compute now says what this computer is doing):",
       `- ${mac} (the default, or --runtime local): 10 processor cores, 24.0 GB memory, no GPU. Costs nothing, holds the files, and a job starts at once. Now: 13% of its 10 processor cores busy, 17.2 of 24.0 GB memory in use, no job running here.`,
-      "- Google Colab: 12 compute units left. GPUs T4. no machine approved now: the person approves one in the Compute pane.",
+      "- Google Colab (roguescientist compute allocate --accelerator NAME --minutes N, then --runtime ID): machines from processors to large GPUs (T4), paid from the compute units on the account, which are all that can be spent there. Colab reports 12.00 units now. Colab says no rate before a machine is taken: what one uses an hour is measured as it comes, and one that does not fit the units free is given back at once. One job at a time on each machine, files up to 64 MB; roguescientist compute release ID gives it back. Yours to take when what it adds is worth what it takes from the units: what is spent does not come back.",
       "- Kaggle (--runtime kaggle): signed in and costs nothing. A machine apart from this one, processors only. The job's files are sent there (name them with --input, up to 1 GB) and what it writes comes back (--output). Data that Kaggle holds already need not be sent: --competition NAME attaches a competition's own files and --dataset OWNER/NAME a dataset, under /kaggle/input (the job's log begins with the path of each file). It has no network, so it has what Kaggle's Python image has. It starts in minutes, not seconds: it suits long runs beside the work here, not a quick try. roguescientist compute stop ends a job there by removing its notebook, so nothing of a stopped job comes back.",
       "- Hugging Face: paid. The person approves each job in the Compute pane, so it is not yours to start.",
       "- Elsewhere: not signed in, so not usable now.",
@@ -987,10 +987,17 @@ describe("what the computer is doing now, for the agent that decides", () => {
     expect(computeMap([{ id: "hf", label: "Hugging Face Jobs", status: "available", billingMode: "prepaid" }] as any, [], undefined, at))
       .toContain("Hugging Face did not report how much is there just now, so a job there is not yours to start until it does.")
     expect(map).toContain("- Google Colab: the account has no paid units, so only Colab's free machine is there and nothing can be charged. roguescientist compute allocate --accelerator cpu --minutes N gives one")
-    // an account that is billed afterwards, or one with paid units, stays the person's to approve
+    // an account that is billed afterwards stays the person's to approve
     const paid = computeMap([{ id: "hf", label: "Hugging Face Jobs", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 12 }] as any, [], undefined, at)
     expect(paid).toContain("- Hugging Face: paid. The person approves each job in the Compute pane, so it is not yours to start.")
-    expect(paid).toContain("12 compute units left"); expect(paid).toContain("the person approves one in the Compute pane")
+    // Colab's units are the agent's to take machines within, as Hugging Face's prepaid credit (the person's word, 2026-12-17):
+    // what is on the account, what the machines held keep back, and what each kind was measured to use
+    expect(paid).toContain("Colab reports 12.00 units now. Colab says no rate before a machine is taken")
+    expect(paid).not.toContain("the person approves one in the Compute pane")
+    const holding = computeMap([{ id: "colab", label: "Google Colab", status: "available", balanceUnits: 12 }] as any, [], undefined, at, 0, { held: 3.5, rates: { t4: 1.96 } })
+    expect(holding).toContain("Colab reports 12.00 units now; the machines held there can still use 3.50, so about 8.50 are free. Colab says no rate before a machine is taken: what one uses an hour is measured as it comes (so far, in units an hour: t4 1.96), and one that does not fit the units free is given back at once.")
+    // units that could not be read are said as that
+    expect(computeMap([{ id: "colab", label: "Google Colab", status: "available" }] as any, [], undefined, at)).toContain("Colab did not report how many are there just now, so a machine there is not yours to take until it does.")
   })
 
   test("an agent told only a problem's name is told where it can be looked up", () => {
@@ -1023,6 +1030,8 @@ describe("what the computer is doing now, for the agent that decides", () => {
     // Colab's free machine and Hugging Face's prepaid credit are the agent's to start too, so a round that left them unused is told so
     const free = [{ id: "local", status: "available" }, { id: "kaggle", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 0 }, { id: "hf", status: "available", billingMode: "prepaid", creditUsd: 5 }] as any
     expect(ranWhere([job("local"), job("local")], free, at, at + 100)).toBe(`Of the 2 jobs started in that time, all ran on ${mac}, none ran on Kaggle, none ran on Google Colab and none on Hugging Face.`)
+    // Colab with units on the account is the agent's to take machines on too
+    expect(ranWhere([job("local")], [{ id: "local", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 40 }] as any, at, at + 100)).toBe(`The one job started in that time ran on ${mac} and none on Google Colab.`)
     expect(ranWhere([job("local")], all.slice(0, 1), at, at + 100)).toBeUndefined()
     expect(ranWhere([], all, at, at + 100)).toBeUndefined()
   })
@@ -1037,10 +1046,14 @@ describe("what the computer is doing now, for the agent that decides", () => {
     // a job that ended does not count, and with every free machine at work nothing is said
     expect(standsIdle([job("kaggle", "completed"), job("colab")], free)).toStartWith("Standing idle: Kaggle runs no job now.")
     expect(standsIdle([job("kaggle"), job("colab")], free)).toBeUndefined()
-    // this computer with most of its cores free is idle compute too; a machine that is not the agent's to start is not named
+    // this computer with most of its cores free is idle compute too
     const mac = process.platform === "darwin" ? "This Mac" : "This computer"
     expect(standsIdle([job("kaggle"), job("colab")], free, { cpu: 0.2, cores: 15 } as any)).toBe(`Standing idle: ${mac} has about 12 of its 15 processor cores free. Hugging Face, paid from credit, runs no job either.`)
-    expect(standsIdle([], [{ id: "local", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 40 }] as any, { cpu: 0.9, cores: 15 } as any)).toBeUndefined()
+    // Colab's units are spent by judgement as the credit is: named beside what is idle, never as idle by itself
+    const units = [{ id: "local", status: "available" }, { id: "kaggle", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 40 }, { id: "hf", status: "available", billingMode: "prepaid", creditUsd: 5 }] as any
+    expect(standsIdle([], units)).toBe("Standing idle: Kaggle runs no job now. Google Colab, paid from units, and Hugging Face, paid from credit, run no job either.")
+    expect(standsIdle([], units.slice(0, 3), { cpu: 0.9, cores: 15 } as any)).toBe("Standing idle: Kaggle runs no job now. Google Colab, paid from units, runs no job either.")
+    expect(standsIdle([job("kaggle")], [{ id: "local", status: "available" }, { id: "colab", label: "Google Colab", status: "available", balanceUnits: 40 }] as any, { cpu: 0.9, cores: 15 } as any)).toBeUndefined()
   })
 })
 

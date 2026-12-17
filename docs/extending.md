@@ -40,8 +40,10 @@ A board panel is data in three places and a drawing in one.
 
 1. Add the variant to `Panel` in `src/core/blocks.ts` and its checks to
    `panel()` there. Every source goes through `source()`, which keeps it under
-   the conversation's directory. Add its form to `BLOCKS_HINT`, or no agent
-   will know it exists.
+   the conversation's directory. Add its form to `BLOCKS_HINT`: it is what
+   `roguescientist help blocks` prints, where an agent reads the forms of the
+   Board's panels. A lead is not given them at its start: the Laboratory hint
+   (`LAB_HINT`) only points it to that command.
 2. In `src/ui/kit/` (beside `plot.ts`, `runs.ts`, `cells.ts` and
    `score-view.ts`), write the pure function that turns the rows read for it
    into what is drawn. In `src/board/panels.ts`, name its columns in

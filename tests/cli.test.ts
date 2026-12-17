@@ -11,6 +11,8 @@ import { plain } from "../src/commands/output"
 import { dirKey } from "../src/board/provenance"
 import { DIRECTION_FORM } from "../src/board/directions"
 import { Database } from "bun:sqlite"
+import { Store } from "../src/store/db"
+import { BLOCKS_HINT } from "../src/core/blocks"
 import { roguescientist, fixture, launcher, sleep, spawn, stopAll, stored, terminal, turnRunning, until } from "./cli-helpers"
 
 afterEach(stopAll)
@@ -100,6 +102,75 @@ describe("reading the command line", () => {
 })
 
 describe("headless commands", () => {
+  test("help blocks gives the complete drawing reference without starting a session", async () => {
+    const fx = fixture()
+    const result = await roguescientist(fx, ["help", "blocks"])
+    expect(result.code).toBe(0)
+    expect(result.stdout.trim()).toBe(BLOCKS_HINT)
+    expect(result.stdout).toContain('"type":"heatmap"')
+    expect((await roguescientist(fx, ["help", "blocks", "extra"])).code).toBe(2)
+    expect(stored(fx).sessions).toHaveLength(0)
+  }, T)
+
+  test("score add and status label an imported best alongside what was made here", async () => {
+    const fx = fixture()
+    const score = async (...args: string[]) => {
+      const result = await roguescientist(fx, ["score", ...args])
+      expect(result.code).toBe(0)
+      return result.stdout
+    }
+    await score("add", "--goal", "min", "--name", "loss", "--score", "3", "--baseline", "3", "--noise", "0")
+    await score("add", "--score", "1", "--origin", "reference", "--source", "published claim")
+    expect(await score("add", "--score", "2", "--origin", "outside", "--source", "public file")).toContain("(new best, from outside: public file)")
+    const text = await score("status")
+    expect(text).toContain("best 2 (row 3, from outside: public file)")
+    expect(text).toContain("best made here: 3")
+    expect(JSON.parse(await score("status", "--json"))).toMatchObject({
+      best: { n: 3, score: 2, outside: { source: "public file" } }, own: { n: 1, score: 3 },
+    })
+  }, T)
+
+  test("goal resolves --as through the path's lead even with another goal in the same folder, and respects --cwd", async () => {
+    const fx = fixture()
+    const store = new Store(join(fx.env.ROGUESCIENTIST_HOME!, "roguescientist.db"))
+    const now = Date.now()
+    try {
+      for (const id of ["one", "two", "path"]) {
+        store.saveSession({ id, provider: "sim", title: id, cwd: fx.cwd, createdAt: now, updatedAt: now, origin: "roguescientist", status: "idle",
+          ...(id === "path" ? { parentId: "one" } : {}) })
+        if (id !== "path") store.set(`kept:${id}`, { objective: id, since: now - (id === "one" ? 200 : 100), until: now + 60000, turns: 20, asked: 0 })
+      }
+    } finally { store.close() }
+    const goal = async (...options: string[]) => {
+      const result = await roguescientist(fx, ["goal", "--json", ...options], { cwd: fx.home })
+      expect(result.code).toBe(0)
+      return JSON.parse(result.stdout).goal
+    }
+    expect(await goal("--as", "path")).toMatchObject({ sessionId: "one" })
+    expect(await goal("--cwd", fx.cwd)).toMatchObject({ sessionId: "two" })
+    expect(await goal("--as", "path", "--cwd", fx.cwd)).toMatchObject({ sessionId: "one" })
+    expect(await goal("--as", "missing", "--cwd", fx.cwd)).toBeNull()
+    expect(await goal("--as", "one", "--cwd", fx.home)).toBeNull()
+  }, T)
+
+  test("goal run by an agent whose own lead keeps none says the goal of the work in its directory, and --as stays to its own", async () => {
+    const fx = fixture()
+    const store = new Store(join(fx.env.ROGUESCIENTIST_HOME!, "roguescientist.db"))
+    const now = Date.now()
+    try {
+      for (const id of ["lab", "general"]) store.saveSession({ id, provider: "sim", title: id, cwd: fx.cwd, createdAt: now, updatedAt: now, origin: "roguescientist", status: "idle" })
+      store.set("kept:lab", { objective: "lab", since: now - 100, until: now + 60000, turns: 20, asked: 0 })
+    } finally { store.close() }
+    const goal = async (env: Record<string, string>, ...options: string[]) => {
+      const result = await roguescientist(fx, ["goal", "--json", ...options], { cwd: fx.cwd, env })
+      expect(result.code).toBe(0)
+      return JSON.parse(result.stdout).goal
+    }
+    // a General conversation in the folder of a Laboratory run, asking as itself
+    expect(await goal({ ROGUESCIENTIST_SESSION_ID: "general" })).toMatchObject({ sessionId: "lab" })
+    expect(await goal({}, "--as", "general")).toBeNull()
+  }, T)
+
   test("a run asked to be read-only is read-only however that is written, and does not start when it is misspelled", async () => {
     const fx = fixture("permission_mode: accept-edits\n")
     for (const option of [["--permission=read-only"], ["--permission", "read-only"]]) {

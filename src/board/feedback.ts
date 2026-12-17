@@ -18,7 +18,7 @@ export const FEEDBACK_OPENING = "Rogue Scientist could not draw"
 /** How a message begins that is only about a board that was drawn and is hard to read. */
 export const FEEDBACK_LAYOUT = "Rogue Scientist drew the board"
 /** What an agent is told once, when it starts, about looking at its own board. */
-export const seenHint = (dir: string) => `You do not see the board, but you can look at what the person sees. A few seconds after a board is drawn, and again when its files change, Rogue Scientist saves it in ${dir}: board.txt says what each panel shows, how many rows it was given and whether the person has to scroll, and panel-N.png is the picture of panel N (charts and layouts). They are ordinary files, written over each time. Open them after you hand a board over or first write the score file, and whenever you want to check that a chart shows what you mean it to.`
+export const seenHint = (dir: string) => `To inspect the Board, read the snapshot. Rogue Scientist saves it in ${dir}: board.txt describes panels and scrolling. Each panel-N.png shows a chart or layout. Files refresh when data changes.`
 
 export interface Problem {
   /** Which panel, counted from 1. */

@@ -1103,9 +1103,21 @@ describe("the score file: a score that is drawn without a board", () => {
       { ...acc, path: "three", score: 0.85, breaks: "no external data", note: "with external data" },
     ]) })
     // row 2 was taken back and row 6 failed: two. The note of row 5 gave no score, and is neither
-    expect(addedByOthers(p.dir, 1, "mine")).toEqual({ upTo: 7, line: `Since your last compute command, 5 attempts were added to ${SCORE_FILE} by others (2 failed or do not count). The best new one of each: path "two": 0.9, from outside: a published notebook (their model); path "three": 0.85, breaks: no external data (with external data). The best of all attempts is 0.9.` })
+    expect(addedByOthers(p.dir, 1, "mine")).toEqual({ upTo: 7, line: `Since your last compute command, 5 attempts were added to ${SCORE_FILE} by others (2 failed or do not count). The best new one of each: path "two": 0.9, from outside: a published notebook (their model); path "three": 0.85, breaks: no external data (with external data). The best of all attempts is 0.9 from outside. Best made here: 0.85.` })
+    expect(triedHere(p.dir)).toContain("The best is 0.9 from outside. Best made here: 0.85.")
     // the number of a row that was taken back is said nowhere
     expect(addedByOthers(p.dir, 1, "mine").line).not.toContain("0.96")
+  }))
+  test("prior work separates close scores, discarded imports and numbers only reported elsewhere", () => ownHome(() => {
+    const p = place({ [SCORE_FILE]: jsonl([
+      { score: 1.00000000004, goal: "min", origin: "outside", source: "checked file" },
+      { score: 0.5, origin: "outside", source: "bad file" },
+      { retracts: 2, note: "invalid" },
+      { score: 0.1, origin: "reference", source: "public claim" },
+    ]) })
+    expect(triedHere(p.dir)).toContain("from outside. Best made here: none yet.")
+    appendFileSync(join(p.dir, SCORE_FILE), jsonl([{ score: 1.00000000003, note: "new construction" }]))
+    expect(triedHere(p.dir)).toContain("The best is 1.00000000003 made here. Best from outside: 1.00000000004.")
   }))
   test("what was tried in a directory before is told to the next agent there, and a helper is told where its asker keeps the score", () => ownHome(() => {
     expect(isScoreFile("roguescientist-score.jsonl")).toBe(true); expect(isScoreFile("roguescientist-score-2026-12-01.jsonl")).toBe(true); expect(isScoreFile("roguescientist-scores.jsonl")).toBe(false); expect(isScoreFile("roguescientist-score.json")).toBe(false)
@@ -1122,8 +1134,10 @@ describe("the score file: a score that is drawn without a board", () => {
     expect(told[2]).toBe("  The best attempts: row 3: 22.1, remove square 7; row 1: 22.15, baseline; row 6: 22.2, kick 0.1.")
     expect(told[3]).toBe("  The last attempts: row 4: 22.1, remove square 7; row 5: 22.4, kick 0.4.")
     expect(told[4]).toMatch(/^- roguescientist-score-old\.jsonl, last written .*: 2 attempts, higher is better\. The best is 0\.7\.$/); expect(told[5]).toBe("  The best attempt: row 2: 0.7, lr 1e-3.")
-    expect(told[6]).toStartWith("Read them before you choose what to try"); expect(told).toHaveLength(7)
-    expect(helperScoreHint(p.dir)).toContain(`keeps the score of its experiment in ${join(p.dir, SCORE_FILE)}`); expect(helperScoreHint(p.dir)).toContain('{"retracts": N, "note": "why"}')
+    expect(told[6]).toBe("Leave archived roguescientist-score-*.jsonl files intact. Other project files can change as the task requires."); expect(told).toHaveLength(7)
+    expect(helperScoreHint(p.dir)).toContain(`keeps the score of its experiment in ${join(p.dir, SCORE_FILE)}`)
+    expect(helperScoreHint(p.dir)).toContain("roguescientist score add")
+    expect(helperScoreHint(p.dir)).toContain('--retracts N --note "why" (rows start at 1)')
     const bare = place({ [SCORE_FILE]: jsonl([{ score: 3, goal: "max", baseline: 5 }]) })
     expect(triedHere(bare.dir)!.split("\n").slice(1, 3)).toEqual([expect.stringMatching(/1 attempt, higher is better\. The best is 3, and the baseline of 5 was not beaten\.$/), "  No row says what it tried (there is no note in them)."])
     // read as the judge reads it: a row taken back is said and is not the best, an attempt that wrote NaN failed
@@ -1132,7 +1146,9 @@ describe("the score file: a score that is drawn without a board", () => {
     expect(fixed[1]).toMatch(/: 4 attempts, lower is better\. 1 of them failed: its score is NaN or infinite\. The best is 2\.18\.$/)
     expect(fixed[2]).toBe("  The best attempts: row 3: 2.18, correction of row 2; row 1: 2.2, lr 0.1.")
     expect(fixed[3]).toBe("  The last attempts: row 2: 1.5, lr 0.3 (taken back: copied the wrong number); row 5: NaN, lr 3.")
-    expect(fixed.at(-1)).toContain('A row that turns out wrong is taken back by appending {"retracts": N, "note": "why"}, N being its row number in the file, counted from 1')
+    expect(fixed.at(-1)).toContain("Leave archived roguescientist-score-*.jsonl files intact.")
+    // Retractions are explained once with the score command, independent of whether history was available.
+    expect(helperScoreHint(wrong.dir)).toContain('Correct a row with --retracts N --note "why" (rows start at 1)')
     // a row with a note and no score is a trial that gave none: it is counted, and it is not said to have failed
     const notes = place({ [SCORE_FILE]: jsonl([{ score: 2.5, goal: "min", note: "grid" }, { score: null, note: "crop of layout 12: no gain" }, { note: "crop of layout 13: no gain" }]) + '{"score": NaN, "note": "diverged"}\n' })
     const noted = triedHere(notes.dir)!.split("\n")

@@ -14,6 +14,7 @@ import { connectHuggingFace, forgetHuggingFaceKey, huggingFaceKey, huggingFaceMo
 import { connectGoogle, forgetGoogleKey, googleKey, googleKeyEnv, googleModels, GOOGLE_KEYS_URL } from "./providers/google"
 import { runResearchCli } from "./research/cli"
 import { readScoreFile } from "./board/judge"
+import { BLOCKS_HINT } from "./core/blocks"
 import { runComputeCli } from "./commands/compute"
 import { HELP, VERSION } from "./commands/help"
 import { err, listed, out, plain, quoted, say } from "./commands/output"
@@ -51,6 +52,7 @@ async function dispatch(argv: string[]): Promise<Next> {
   switch (command) {
     case "help": {
       const about = rest[0]
+      if (about === "blocks" && rest.length === 1) { out(BLOCKS_HINT + "\n"); return 0 }
       if (rest.length > 1 || (about !== undefined && !isCommand(about))) throw new Stop(`roguescientist help takes the name of one command (${listed(Object.keys(COMMANDS))}), and got ${quoted(rest.join(" "))}.`, 2)
       out(about ? COMMANDS[about].help : HELP)
       return 0
@@ -92,7 +94,7 @@ async function dispatch(argv: string[]): Promise<Next> {
       return failed
     }
     case "status": noWords(); return status(json)
-    case "goal": noWords(); return goalNow(json)
+    case "goal": noWords(); return goalNow(json, typeof flags.as === "string" ? flags.as : undefined, flags.cwd ? directory(flags.cwd) : undefined)
     case "spent": noWords(); return spentNow(json)
     case "ideas": return ideasNow(rest.join(" "), typeof flags.as === "string" ? flags.as : undefined, json)
     case "path": return rest[0] === "end" || !rest[0] ? pathEnd(rest, typeof flags.as === "string" ? flags.as : undefined) : pathsNow(rest, typeof flags.as === "string" ? flags.as : undefined, json)

@@ -13,6 +13,7 @@ import type { EndpointConfig } from "../config/schema"
 import { Emitter } from "./emitter"
 import { num, str } from "../core/json"
 import { TOOLS } from "./tools"
+import { SCORE_HINT } from "../board/memory"
 import { experimentSkill, requestsCompetitionRun, scoreForRun, scoreGoalInstructions } from "../research/score-goal"
 import { InvalidReplyFormat, encodeInput, fitHistory, fitNotice } from "./cli-reply"
 import { CROWDED, compactNotice, putSummary, spanToSummarise, summaryAsk } from "./compact"
@@ -20,7 +21,7 @@ import { CROWDED, compactNotice, putSummary, spanToSummarise, summaryAsk } from 
 export type ModelMessage = { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: any[]; tool_call_id?: string; reasoningItems?: import("openai/resources/responses/responses").ResponseReasoningItem[] }
 
 const SYSTEM = `You are a capable coding and research assistant running inside Rogue Scientist, a terminal workspace.
-Rogue Scientist is your agent harness. Use its tools directly. Do not launch another coding agent to perform the work.
+Use Rogue Scientist tools directly. Delegate only through Rogue Scientist when available. Never launch another coding agent through the shell.
 You are working in the directory given below and can use tools to read, search, edit files and run commands there.
 Be direct. Use tools when they help; do not narrate tool calls. When you change files, say briefly what changed.`
 
@@ -202,8 +203,8 @@ export class ModelSession implements AgentSession {
     let idleReplies = 0
     let formatRetried = false
     let lengthRetried = false
-    if (scored) instruct(experimentSkill + "\n\n" + scoreGoalInstructions)
-    else if (!led && /\b(?:run|conduct|compare|benchmark)\b.{0,80}\b(?:experiments?|trials?|baselines?|benchmarks?)\b/i.test(prompt)) instruct(experimentSkill)
+    if (scored) instruct([SCORE_HINT, experimentSkill, scoreGoalInstructions].join("\n\n"))
+    else if (!led && /\b(?:run|conduct|compare|benchmark)\b.{0,80}\b(?:experiments?|trials?|baselines?|benchmarks?)\b/i.test(prompt)) instruct(SCORE_HINT + "\n\n" + experimentSkill)
     const n = ++this.turn
     void (async () => {
       const endTurn = (event: Extract<AgentEvent, { type: "turn-end" }>) => {
@@ -744,7 +745,7 @@ export class ModelSession implements AgentSession {
   private async runTool(call: any, emit: (e: AgentEvent) => void): Promise<{ output: string; ok: boolean }> {
     const spec = TOOLS.find(t => t.name === call.function.name)
     let args: any = {}
-    try { args = call.function.arguments ? JSON.parse(call.function.arguments) : {} }
+    try { args = call.function.arguments ? JSON.parse(call.function.arguments) ?? {} : {} }
     catch { emit({ type: "tool-start", id: call.id, tool: call.function.name, toolKind: "other", title: call.function.name }); emit({ type: "tool-end", id: call.id, status: "error", output: "The model sent arguments that are not valid JSON" }); return { ok: false, output: "Error: arguments were not valid JSON" } }
     if (!spec) { emit({ type: "tool-start", id: call.id, tool: call.function.name, toolKind: "other", title: call.function.name, input: args }); emit({ type: "tool-end", id: call.id, status: "error", output: "Unknown tool" }); return { ok: false, output: `Error: unknown tool ${call.function.name}` } }
     emit({ type: "tool-start", id: call.id, tool: spec.name, toolKind: spec.kind, title: spec.title(args), input: args, paths: typeof args.path === "string" ? [args.path] : undefined })

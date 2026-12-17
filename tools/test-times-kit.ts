@@ -193,3 +193,21 @@ export function waitedSaid(asked: string, began: string): string {
   if (!Number.isFinite(a) || !Number.isFinite(b) || b < a) return "How long this run waited for a machine could not be read."
   return `This run waited ${span(b - a)} for a machine before its job began.`
 }
+
+// Bun's options whose next word is their value, not a test to run (`--timeout 30000` in macos-checks.yml).
+const TAKES_VALUE = new Set(["-t", "--test-name-pattern", "--timeout", "--preload", "--rerun-each", "--concurrency", "--max-concurrency", "--seed", "--path-ignore-patterns", "--reporter", "--reporter-outfile", "--coverage-dir", "--coverage-reporter"])
+
+/**
+ * Whether the words given to Bun name tests to run (a file or a folder), past its options and their values. `--bail`
+ * takes a number only where one follows it: as a word with a value always, it hid the test file after a bare
+ * `--bail`, and the run of one file was shown as dots (a review, 2026-12-17).
+ */
+export function namesTargets(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (TAKES_VALUE.has(a)) { i++; continue }
+    if (a === "--bail") { if (/^\d+$/.test(args[i + 1] ?? "")) i++; continue }
+    if (!a.startsWith("-")) return true
+  }
+  return false
+}

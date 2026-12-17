@@ -24,6 +24,9 @@ sentence to verified results and submissions. For principles, see
 6. **Verification and delivery:** Independent checks verify artifacts before
    any external submission is staged for your explicit approval in the Inbox.
 
+The Board draws the score file automatically. Run `roguescientist help blocks`
+for optional tables, plots, images, layouts and other panel examples.
+
 ## Research paths
 
 - **Curiosity and independence:** A path is given the problem, measure, and
@@ -42,6 +45,11 @@ sentence to verified results and submissions. For principles, see
 
 ## Who decides where a job runs
 
+Choose paths for independent questions or perspectives. A single path can
+run several jobs in parallel with `roguescientist compute batch`. Agents with
+`wait_for_job` can wait for multiple job IDs in one call. Other agents can use
+`roguescientist compute wait ID [ID ...]`.
+
 The lead allots compute shares when starting a path (`compute="local:6 kaggle"`)
 or later via `roguescientist compute allot PATH MACHINES`. Within its share,
 the path chooses which machine each job targets (`--runtime`).
@@ -59,8 +67,9 @@ Every attempt is a JSON line in `roguescientist-score.jsonl`. Use
 timestamps:
 
 ```sh
-roguescientist score add --score 0.851 --goal max --name val_auc --noise 0.002 --path lgb-v1 --note "target encoding"
-roguescientist score add --retracts 4 --note "leaked validation fold"
+roguescientist score add --score 0.842 --baseline 0.842 --goal max --name val_auc --noise 0.002 --note "baseline"
+roguescientist score add --score 0.851 --path lgb-v1 --note "target encoding"
+roguescientist score add --retracts 2 --note "leaked validation fold"
 ```
 
 - **Noise:** For sample-based metrics, `noise` is the threshold below which two
@@ -70,7 +79,15 @@ roguescientist score add --retracts 4 --note "leaked validation fold"
   exclude row `N` from the best score while keeping the record honest.
 - **Outside results:** External baselines or public files held in the project
   must carry `--origin outside --source "..."` so they stay clearly labelled
-  apart from own work.
+  apart from own work. A checked file can lead the Board. Only work made here
+  can reach a stopping target. A reported number without the file uses
+  `--origin reference --source "..."` and is excluded from the best score.
+
+Use `roguescientist goal --as SESSION` to select a lead or one of its paths.
+Use `--cwd DIR` to look for a study in that directory or a parent directory.
+An agent's own command says the goal of its lead, and where its lead keeps
+none, the goal of the work in its directory; with `--as` it says only that
+session's.
 
 ## When the best score stands still
 
@@ -138,15 +155,16 @@ matching the staged artifact bytes (and `subjectFile` when multiple files are
 staged). `roguescientist research experiments` compares verified trials, and
 `roguescientist research evidence JOB_ID` inspects the full provenance chain.
 
-## Jobs on Kaggle and Hugging Face
+## Jobs on Kaggle, Colab and Hugging Face
 
 | Machine | Who starts jobs |
 |---|---|
 | Local Mac | Agents, within allotted core share |
 | Kaggle CPU / free GPU | Agents, within allotted share and weekly GPU quota |
 | Google Colab free machine | Agents (`roguescientist compute allocate`) |
+| Google Colab on compute units | Agents (`roguescientist compute allocate`), any machine Colab offers, within the units on the account |
 | Hugging Face (prepaid credit) | Agents, within available prepaid balance |
-| Paid Colab units / post-billed HF | Person approves each job in **Compute** |
+| Post-billed HF | Person approves each job in **Compute** |
 
 ### Kaggle
 
@@ -157,10 +175,36 @@ timeout, default 10 min).
 - **Limits:** inline inputs up to 768 KiB script size (~0.4 MiB files); larger
   inputs up to 1 GiB uploaded as a temporary private dataset (deleted after the
   job ends); retrieved outputs up to 1 GiB; final logs 32 KiB.
+- **A named output that was not written, or that passes the limit, fails the
+  job and is named in its error.** The other outputs and what the command
+  printed still come back. A script that ended in an error on Kaggle is said
+  with the exception of its traceback, not with Kaggle's own last log line.
 - **Attach existing Kaggle data** directly on Kaggle without uploading:
   `--competition NAME` and `--dataset OWNER/NAME` (mounted under `/kaggle/input`).
 - Stopping a Kaggle job removes the generated notebook and staged dataset.
   Use `roguescientist compute recover JOB_ID` to reconcile a disconnected job.
+
+### Colab on compute units
+
+```sh
+roguescientist compute allocate --accelerator NAME --minutes N   # prints a lease ID
+roguescientist compute submit --runtime LEASE_ID -- COMMAND
+roguescientist compute release LEASE_ID
+```
+
+- **Units safety:** the same as Hugging Face's prepaid credit. Colab names no
+  rate for a machine before it is taken, so Rogue Scientist reads the
+  account's usage rate before the request and once the machine answers: the
+  difference is that machine's rate. A machine whose rate times the time left
+  is more than the units free (the balance less what the leases held now keep
+  back to their deadlines) is given back at once. One that cannot be measured
+  is given back too. Where a kind was measured before, an ask that would not
+  fit is refused before Colab is asked. Machines are taken one at a time, so
+  each reads only its own rate.
+- `roguescientist compute resources` says the units on the account, what the
+  machines held keep back, and the rates measured so far.
+- The person's word, 2026-12-17: Colab works for agents the way the other
+  compute does, like Hugging Face's prepaid credit.
 
 ### Run on Hugging Face compute
 
@@ -178,7 +222,20 @@ roguescientist compute submit --runtime hf --flavor NAME --image IMAGE --minutes
   Python 3 for artifact transfer.
 - **Rate limits:** Hugging Face limits dataset repositories to 320 commits per
   hour. Each job makes at most 3 commits (inputs, combined outputs/result, and
-  cleanup; 0 upload commits if nothing was written) and backs off on HTTP 429.
+  cleanup; 0 upload commits if nothing was written). Refused for the rate
+  (HTTP 429), the inputs, sent from this Mac, wait the time Hugging Face names
+  (at least 1 s, doubling on each repeat), while the job's time lasts and until
+  it is stopped; after a wait the price is checked again before any paid
+  machine starts. In the container a refused commit is not waited for, since
+  its machine is paid: the job ends at once, and its result names what was not
+  sent back and the wait Hugging Face named.
+- **Folders left behind:** a job's folder is removed when it ends. Where that
+  removal did not go through, the next job sent from the same home (at most
+  once an hour) removes, in one commit, every folder whose job has ended: no
+  unfinished job of the account names it, and it has not changed for an hour.
+  A sweep that Hugging Face refuses is said in the job's log and never stops
+  the job. `uv run --script src/compute/hf-job.py sweep` does the same by hand;
+  on December 17 it removed the 133 folders, 162 MB, left from earlier runs.
 - **Prepaid safety:** Before dispatch, Rogue Scientist checks live credit minus
   maximum worst-case spend of currently running jobs and refuses any job that
   could exceed the remaining balance.

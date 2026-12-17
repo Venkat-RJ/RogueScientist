@@ -82,7 +82,7 @@ Every key of the file, in four groups.
 | `startup` | `new` | `new` opens a fresh conversation on launch; earlier ones are in Recent and the session browser, and "Restore previous layout" in commands brings back last time's tabs and panes. `restore` reopens them automatically |
 | `default_mode` | `general` | `general` or `laboratory`: the mode of the first tab and of new tabs. Any tab can be switched with `Ctrl+G o` |
 | `keep_awake` | `true` | While an agent or a job is at work, keep the computer from going to sleep (macOS) |
-| `sandbox` | `true` | On macOS, agents' commands, searches and jobs on this computer write only in their project, Rogue Scientist's home, the temporary folders and the caches (`~/.cache`, `~/Library/Caches`, `~/.bun/install/cache`, `~/.npm`). What they read and the network are open. A write elsewhere fails with "Operation not permitted", and the command's result says where writes are allowed. `false` lets them write wherever you can. The row "Agents' commands" in Settings, and `roguescientist status`, say how it stands |
+| `sandbox` | `true` | On macOS, agents' commands, searches and jobs on this computer write only in their project, Rogue Scientist's home, the temporary folders, the caches (`~/.cache`, `~/Library/Caches`, `~/.bun/install/cache`, `~/.npm`) and the folder where Google's Colab command keeps its log and settings (`~/.config/colab-cli`). What they read and the network are open. A write elsewhere fails with "Operation not permitted", and the command's result says where writes are allowed. `false` lets them write wherever you can. The row "Agents' commands" in Settings, and `roguescientist status`, say how it stands |
 
 ### Agents and models
 

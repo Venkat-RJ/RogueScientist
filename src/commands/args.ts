@@ -19,7 +19,7 @@ export const COMMANDS = {
   resume: { options: ["provider", "model", "cwd", "permission", "allow-all", "json"], help: RESUME_HELP },
   sessions: { options: ["provider", "search", "limit", "here", "cwd", "json"], help: SESSIONS_HELP },
   status: { options: ["json"], help: STATUS_HELP },
-  goal: { options: ["json"], help: GOAL_HELP },
+  goal: { options: ["as", "cwd", "json"], help: GOAL_HELP },
   spent: { options: ["json"], help: SPENT_HELP },
   ideas: { options: ["json", "as"], help: IDEAS_HELP },
   path: { options: ["as", "json"], help: PATH_HELP },

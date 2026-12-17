@@ -44,7 +44,9 @@ class JobLifecycle(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # a job's directory lies in the home's jobs directory, beside which the sweep keeps its time (.hf-swept)
+        self.root = Path(tmp.name) / "jobs" / "job-123"
+        self.root.mkdir(parents=True)
         self.api = OfflineHub()
         self.job = dict(id="job-123", argv=["echo", "5050"], deadlineAt=(time.time() + 120) * 1000,
                         outputDir=str(self.root), metricsPath=str(self.root/"metrics.jsonl"), logPath=str(self.root / "log"),
@@ -149,6 +151,10 @@ class StagingHub(OfflineHub):
         self.folder, self.repos, self.deleted, self.seen = folder, [], [], {}
         # commits made here (by the worker), refusals of them to make here, and refusals to make in the container
         self.commits, self.refusals, self.container_refusals = [], [], []
+        # every send of a file from here, refused or not
+        self.attempts = 0
+        # the jobs of the account, when each folder last changed, the sweeps made and refusals of them to make
+        self.account_jobs, self.changed, self.sweeps, self.sweep_refusals = [], {}, [], []
         (folder / "site").mkdir(parents=True)
         (folder / "site" / "huggingface_hub.py").write_text(CONTAINER_HUB)
         (folder / "repo").mkdir()
@@ -161,9 +167,11 @@ class StagingHub(OfflineHub):
         self.repos.append((repo, repo_type, private))
 
     def upload_file(self, path_or_fileobj=None, path_in_repo=None, repo_id=None, repo_type=None, **_):
+        self.attempts += 1
         if self.refusals:
             raise self.refusals.pop(0)
         self.commits.append(path_in_repo)
+        self.changed[path_in_repo.split("/")[0]] = time.time()
         target = self.folder / "repo" / repo_id / path_in_repo
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(Path(path_or_fileobj).read_bytes())
@@ -179,6 +187,35 @@ class StagingHub(OfflineHub):
         self.deleted.append(path)
         shutil.rmtree(self.folder / "repo" / repo_id / path)
         self.commits.append("delete " + path)
+
+    def list_jobs(self, namespace=None, **_):
+        return list(self.account_jobs)
+
+    def list_repo_tree(self, repo_id, repo_type=None, expand=False, **_):
+        from datetime import datetime, timezone
+        place = self.folder / "repo" / repo_id
+        for entry in sorted(place.iterdir()) if place.is_dir() else []:
+            if entry.is_dir():
+                yield NS(path=entry.name, tree_id="tree", last_commit=NS(date=datetime.fromtimestamp(self.changed.get(entry.name, time.time()), timezone.utc)))
+            else:
+                # a file has its last commit too, as the Hub lists it: .gitattributes, from when the repository was made
+                yield NS(path=entry.name, size=entry.stat().st_size, blob_id="blob", last_commit=NS(date=datetime.fromtimestamp(self.changed.get(entry.name, 0), timezone.utc)))
+
+    def create_commit(self, repo_id, operations=(), commit_message=None, repo_type=None, **_):
+        import shutil
+        if self.sweep_refusals:
+            raise self.sweep_refusals.pop(0)
+        self.sweeps.append(sorted(change.path_in_repo for change in operations))
+        for change in operations:
+            shutil.rmtree(self.folder / "repo" / repo_id / change.path_in_repo.rstrip("/"))
+        self.commits.append("sweep " + commit_message)
+
+    def left(self, name, hours_ago):
+        """A folder of an earlier job in the repository, last changed that long ago."""
+        place = self.folder / "repo" / "offline" / "roguescientist-jobs" / name
+        place.mkdir(parents=True, exist_ok=True)
+        (place / "inputs.tar.gz").write_bytes(b"x")
+        self.changed[name] = time.time() - hours_ago * 3600
 
     def run_job(self, **kwargs):
         import os, subprocess, sys
@@ -279,24 +316,29 @@ class FilesInAndOut(JobLifecycle):
         self.assertEqual((result["status"], result["exitCode"]), ("failed", 3))
         self.assertEqual(self.api.container_commits(), [])
 
-    def test_a_commit_refused_for_the_rate_waits_the_time_named_and_is_sent_again(self):
-        self.api.container_refusals = [dict(message="429 Too Many Requests.\n" + LIMIT, headers={"Retry-After": "1"})]
+    # The container's machine is paid by the minute: a commit it makes that is refused is not waited for there. A job
+    # that had ended its work in 20 minutes would have waited an hour of paid time for "in about 1 hour" (a review,
+    # 2026-12-17).
+    def test_a_commit_refused_in_the_container_ends_the_job_at_once(self):
+        self.api.container_refusals = [dict(message="429 Too Many Requests.\n" + LIMIT, headers={"Retry-After": "20"})]
+        began = time.time()
         result = worker.execute(self.api, self.root, False)
-        self.assertEqual(result["status"], "completed", self.api.seen)
-        self.assertEqual((self.out / "answer.txt").read_text(), "42")
-        log = (self.root / "log").read_text()
-        self.assertIn("Hugging Face refused a commit to the staging repository: You have exceeded the rate limit for repository commit creation (320 per hour). You can retry this action in about 1 hour. Waiting 1 s, as it says, then sending it again.", log)
-        self.assertNotIn("Traceback", log)
+        self.assertLess(time.time() - began, 10, "the container waited for the commit")
+        self.assertEqual(result["status"], "failed", self.api.seen)
+        self.assertEqual(self.api.container_commits(), [])
+        self.assertFalse((self.out / "answer.txt").exists())
+        self.assertIn("answer.txt", result["error"].split(". Hugging Face")[0])
+        self.assertNotIn("Traceback", (self.root / "log").read_text())
+        # what stays of it in the repository, its inputs, is removed
+        self.assertEqual(self.api.deleted, ["job-123"])
 
-    def test_a_time_named_past_the_end_of_the_job_fails_it_in_hugging_face_s_words(self):
-        # "in about 1 hour", with two minutes of the job left
+    def test_a_refusal_in_the_container_is_said_in_hugging_face_s_words_with_the_wait_it_named(self):
         self.api.container_refusals = [dict(message="429 Too Many Requests.\n" + LIMIT)]
         result = worker.execute(self.api, self.root, False)
         self.assertEqual(result["status"], "failed")
-        self.assertIn("What the job wrote was not sent back. Hugging Face refused a commit to the staging repository: You have exceeded the rate limit for repository commit creation (320 per hour).", result["error"])
-        self.assertIn("That is about 60 min, past the end of this job's time", result["error"])
-        self.assertNotIn("Traceback", (self.root / "log").read_text())
-        self.assertEqual(self.api.deleted, ["job-123"])
+        self.assertTrue(result["error"].startswith("Not sent back: "), result["error"])
+        self.assertIn("Hugging Face refused the commit to the staging repository: You have exceeded the rate limit for repository commit creation (320 per hour). You can retry this action in about 1 hour.", result["error"])
+        self.assertIn("It names a wait of about 60 min. The job ended rather than keep its paid machine waiting.", result["error"])
 
     def test_sending_the_inputs_waits_the_time_named(self):
         self.api.refusals = [refusal(headers={"retry-after": "30"})]
@@ -304,8 +346,62 @@ class FilesInAndOut(JobLifecycle):
         result = worker.execute(self.api, self.root, False, pause=waited.append)
         self.assertEqual(result["status"], "completed", self.api.seen)
         self.assertEqual(sum(waited), 30)
-        self.assertIn("Waiting 30 s, as it says, then sending it again.", (self.root / "log").read_text())
+        log = (self.root / "log").read_text()
+        self.assertIn("Waiting 30 s, as it says, then sending it again.", log)
         self.assertEqual(len(self.api.submissions), 1)
+        # how long went to waiting, and what is left of the job's time, said before it starts
+        self.assertIn("Sending the inputs waited 30 s on Hugging Face. ", log)
+        self.assertRegex(log, r"Sending the inputs waited 30 s on Hugging Face\. (about \d+ min|\d+ s) of the job's time remain\.")
+
+    # A refusal that names a wait of nothing (Retry-After: 0) sent the inputs again at once, over and over, and a stop
+    # was not looked for between the sends (a review, 2026-12-17).
+    def test_a_refusal_that_names_no_wait_is_not_sent_again_at_once(self):
+        self.api.refusals = [refusal(headers={"Retry-After": "0"}) for _ in range(3)]
+        waited = []
+        result = worker.execute(self.api, self.root, False, pause=waited.append)
+        self.assertEqual(result["status"], "completed", self.api.seen)
+        self.assertEqual(self.api.attempts, 4)
+        # at least a second, then twice the last at each refusal of the same commit
+        self.assertTrue(all(step > 0 for step in waited), waited)
+        self.assertEqual(sum(waited), 1 + 2 + 4)
+        self.assertIn("Waiting 2 s, not the 0 s it names, since it refused this commit 2 times, then sending it again.", (self.root / "log").read_text())
+
+    def test_a_stop_is_seen_before_a_refused_commit_is_sent_again_however_short_the_wait(self):
+        self.api.refusals = [refusal(headers={"Retry-After": "0"})]
+        send = self.api.upload_file
+
+        def stopped_while_sending(**kwargs):
+            (self.root / "stop").touch()
+            return send(**kwargs)
+        self.api.upload_file = stopped_while_sending
+        result = worker.execute(self.api, self.root, False, pause=lambda _: None)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(self.api.attempts, 1)
+        self.assertFalse(self.api.submissions)
+
+    # The price and the account were seen before the inputs waited: they are looked at again before a paid machine
+    # starts (a review, 2026-12-17).
+    def test_a_price_that_rose_while_the_inputs_waited_keeps_the_job_from_starting(self):
+        self.api.refusals = [refusal(headers={"Retry-After": "30"})]
+        looks = []
+
+        def hardware():
+            looks.append(1)
+            return [NS(name="cpu-basic", availability="available", unit_label="minute", unit_cost_micro_usd=167 if len(looks) == 1 else 200)]
+        self.api.list_jobs_hardware = hardware
+        result = worker.execute(self.api, self.root, False, pause=lambda _: None)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["error"], "Not started: while its inputs waited on Hugging Face, the price of cpu-basic is now 200 micro-dollars a minute, above the 167 approved.")
+        self.assertFalse(self.api.submissions)
+        self.assertEqual(self.api.deleted, ["job-123"])
+
+    def test_a_job_whose_inputs_did_not_wait_is_priced_once(self):
+        looks = []
+        hardware = self.api.list_jobs_hardware
+        self.api.list_jobs_hardware = lambda: looks.append(1) or hardware()
+        self.assertEqual(worker.execute(self.api, self.root, False)["status"], "completed", self.api.seen)
+        self.assertEqual(len(looks), 1)
+        self.assertNotIn("Sending the inputs waited", (self.root / "log").read_text())
 
     def test_a_job_stopped_while_its_inputs_wait_is_cancelled_and_never_starts(self):
         self.api.refusals = [refusal(headers={"Retry-After": "60"})]
@@ -320,6 +416,73 @@ class FilesInAndOut(JobLifecycle):
         self.api.states = ["COMPLETED"]
         worker.execute(self.api, self.root, True)
         self.assertEqual((self.root / "metrics.jsonl").read_text(), '{"score": 0.99}\n')
+
+    # Removing a job's folder is a commit, refused past 320 an hour: 133 folders of ended jobs, 162 MB, stayed in an
+    # account's repository (2026-12-17). A job sweeps the folders of every ended job, in one commit, before its inputs.
+    def ran(self, name, stage):
+        """A job of the account that Rogue Scientist started, as Hugging Face lists it."""
+        return NS(status=NS(stage=stage), environment={"ROGUESCIENTIST_JOB": json.dumps({"id": name})})
+
+    def test_the_folders_of_ended_jobs_go_in_one_commit_before_the_inputs(self):
+        for name in ("job-done", "job-broke", "job-running", "job-123"):
+            self.api.left(name, hours_ago=5)
+        self.api.left("job-just-staged", hours_ago=0.25)  # on no list yet: between its inputs and its start
+        (self.hub / "repo" / "offline" / "roguescientist-jobs" / ".gitattributes").write_text("*.tar filter=lfs\n")
+        self.api.account_jobs = [self.ran("job-done", "COMPLETED"), self.ran("job-broke", "ERROR"), self.ran("job-running", "RUNNING"),
+                                 NS(status=NS(stage="RUNNING"), environment={})]  # a job Rogue Scientist did not start
+        self.assertEqual(worker.execute(self.api, self.root, False)["status"], "completed", self.api.seen)
+        self.assertEqual(self.api.sweeps, [["job-broke/", "job-done/"]])
+        self.assertEqual(self.api.commits[0], "sweep Remove the folders of 2 ended jobs")
+        stays = self.hub / "repo" / "offline" / "roguescientist-jobs"
+        self.assertEqual(sorted(entry.name for entry in stays.iterdir()), [".gitattributes", "job-just-staged", "job-running"])
+        self.assertIn("Removed the folders of 2 ended jobs from offline/roguescientist-jobs, in one commit.", (self.root / "log").read_text())
+
+    def test_a_refused_sweep_is_said_in_hugging_face_s_words_and_the_job_goes_on(self):
+        self.api.left("job-done", hours_ago=5)
+        self.api.account_jobs = [self.ran("job-done", "COMPLETED")]
+        self.api.sweep_refusals = [refusal()]
+        self.assertEqual(worker.execute(self.api, self.root, False)["status"], "completed", self.api.seen)
+        log = (self.root / "log").read_text()
+        self.assertIn("The folders of ended jobs stay in offline/roguescientist-jobs for now: You have exceeded the rate limit for repository commit creation (320 per hour). You can retry this action in about 1 hour.", log)
+        self.assertTrue((self.hub / "repo" / "offline" / "roguescientist-jobs" / "job-done").exists())
+
+    def test_a_second_job_within_the_hour_does_not_sweep(self):
+        import shutil
+        self.assertEqual(worker.execute(self.api, self.root, False)["status"], "completed", self.api.seen)
+        self.assertTrue((self.root.parent / ".hf-swept").exists())
+        self.api.left("job-done", hours_ago=5)
+        self.api.account_jobs = [self.ran("job-done", "COMPLETED")]
+        other = self.root.parent / "job-456"
+        shutil.copytree(self.root / "input", other / "input")
+        (other / "out").mkdir()
+        (other / "record.json").write_text(json.dumps(dict(self.job, id="job-456", outputDir=str(other / "out"),
+                                                           metricsPath=str(other / "out" / "metrics.jsonl"), logPath=str(other / "log"))))
+        self.assertEqual(worker.execute(self.api, other, False)["status"], "completed", self.api.seen)
+        self.assertEqual(self.api.sweeps, [])
+        self.assertTrue((self.hub / "repo" / "offline" / "roguescientist-jobs" / "job-done").exists())
+
+    def test_a_sweep_by_hand_sweeps_the_account_s_repository_and_never_in_tests(self):
+        import os, sys, types
+        self.api.left("job-done", hours_ago=5)
+        self.api.account_jobs = [self.ran("job-done", "COMPLETED")]
+        hub = types.ModuleType("huggingface_hub")
+        hub.HfApi = lambda endpoint=None: self.api
+        kept = dict(module=sys.modules.get("huggingface_hub"), argv=sys.argv, env=os.environ.get("NODE_ENV"))
+        sys.modules["huggingface_hub"], sys.argv = hub, ["hf-job.py", "sweep"]
+        try:
+            os.environ["NODE_ENV"] = "test"
+            with self.assertRaises(ValueError):
+                worker.main()
+            self.assertEqual(self.api.sweeps, [])
+            del os.environ["NODE_ENV"]
+            self.assertEqual(worker.main(), dict(removed=["job-done"], kept=[]))
+            self.assertEqual(self.api.sweeps, [["job-done/"]])
+        finally:
+            sys.argv = kept["argv"]
+            if kept["module"] is None: sys.modules.pop("huggingface_hub", None)
+            else: sys.modules["huggingface_hub"] = kept["module"]
+            if kept["env"] is None: os.environ.pop("NODE_ENV", None)
+            else: os.environ["NODE_ENV"] = kept["env"]
 
     # the lifecycle cases of the parent class are about a job without files: they are run there
     def test_output_and_recovery_do_not_resubmit(self): pass

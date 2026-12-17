@@ -3,10 +3,10 @@
  * and quick factual reading of the current score ledger.
  */
 import { readScoreFile } from "../board/judge"
-import { bestSteps } from "../board/score"
+import { bestSteps, rowLabels } from "../board/score"
 import { appendScoreRow, type ScoreRowInput } from "../board/score-write"
 import { shareOf } from "../compute/share"
-import { precise } from "../core/format"
+import { precise, preciseAll } from "../core/format"
 import { SCORE_FILE } from "../core/name"
 import { Store } from "../store/db"
 import { directory, type Flags } from "./args"
@@ -54,13 +54,15 @@ export async function scoreCommand(rest: string[], flags: Flags, json: boolean):
       tried: read.tried,
       failed: read.failed,
       unscored: read.unscored,
-      best: read.best ? { n: read.best.n, score: read.best.score, path: read.best.row.path } : undefined,
+      best: read.best ? { n: read.best.n, score: read.best.score, path: read.best.row.path, outside: read.best.outside } : undefined,
       own: read.own ? { n: read.own.n, score: read.own.score, path: read.own.row.path } : undefined,
     }
     if (json) { out(JSON.stringify(summary, null, 2) + "\n"); return 0 }
-    const best = read.best ? `best ${precise(read.best.score)} (row ${read.best.n}${read.best.row.path ? `, path ${read.best.row.path}` : ""})` : "no finite score yet"
-    const meta = [read.name, read.goal ? `${read.goal} is better` : "", read.noise !== undefined ? `noise ${precise(read.noise)}` : ""].filter(Boolean).join(", ")
-    say(`${SCORE_FILE}: ${read.tried} ${read.tried === 1 ? "attempt" : "attempts"}, ${best}${meta ? ` (${meta})` : ""}.`)
+    const [score, own] = preciseAll([read.best?.score, read.own?.score])
+    const best = read.best ? `best ${score} (row ${read.best.n}${read.best.row.path ? `, path ${read.best.row.path}` : ""}${rowLabels(read.best)})` : "no finite score yet"
+    const meta = [read.name, read.goal ? `${read.goal} is better` : "", read.noise !== undefined ? `noise ${precise(read.noise)}` : ""].filter(Boolean)
+    if (read.best?.outside) meta.push(`best made here: ${own || "none yet"}`)
+    say(`${SCORE_FILE}: ${read.tried} ${read.tried === 1 ? "attempt" : "attempts"}, ${best}${meta.length ? ` (${meta.join(", ")})` : ""}.`)
     return 0
   }
   if (sub !== "add") throw new Stop(`roguescientist score takes "add" or "status", not "${sub}".`, 2)
@@ -131,7 +133,7 @@ export async function scoreCommand(rest: string[], flags: Flags, json: boolean):
       row: added.row,
       isBest,
       withinNoise: !!nearMark,
-      best: read?.best ? { n: read.best.n, score: read.best.score } : undefined,
+      best: read?.best ? { n: read.best.n, score: read.best.score, outside: read.best.outside } : undefined,
       tried: read?.tried ?? 0,
     }, null, 2) + "\n")
     return 0
@@ -141,12 +143,13 @@ export async function scoreCommand(rest: string[], flags: Flags, json: boolean):
     return 0
   }
   if (typeof added.row.score === "number") {
+    const current = read?.rows.find(row => row.n === added.n)
     const bestNote = isBest
-      ? " (new best)"
+      ? ` (new best${current ? rowLabels(current) : ""})`
       : nearMark
         ? ` (within the noise of the best ${precise(nearMark.score)} at row ${nearMark.n})`
         : read?.best
-          ? ` (best is ${precise(read.best.score)} at row ${read.best.n})`
+          ? ` (best is ${precise(read.best.score)} at row ${read.best.n}${rowLabels(read.best)})`
           : ""
     say(`Appended row ${added.n} to ${SCORE_FILE}: score ${precise(added.row.score)}${added.row.path ? `, path ${added.row.path}` : ""}${bestNote}.`)
     return 0

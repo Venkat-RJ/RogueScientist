@@ -215,7 +215,7 @@ export function accountOf(k: Pick<Kept, "first" | "rows0">, st: { commands: numb
  * What the agent is told once about running attempts side by side. A principle and not a procedure: how many, and
  * whether at all, is the agent's to decide each time from what the attempts need and what the computer is doing.
  */
-export const KEEP_TOGETHER = "Waiting is what this work costs. Attempts that do not need each other's result can run at the same time, and what several show at once is learned sooner than one after another: how many to start together is yours to decide each time, from what each needs and from what the computer is doing then. One command starts them together and gives one table back: roguescientist compute batch."
+export const KEEP_TOGETHER = "Run independent variants together with roguescientist compute batch. How many fit your share is yours to decide each time."
 
 /**
  * What the agent is told when a turn of its has ended and it is still kept at work: one line, that it was Rogue Scientist

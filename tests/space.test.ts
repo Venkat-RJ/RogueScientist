@@ -760,6 +760,18 @@ describe("approaches, Information yield, Model territory and the charts (ui/kit/
     expect(yieldRows(sp, ap, 30, 10).map(textOf).find(r => r.includes("no score"))!).toEndWith("no score")
   })
 
+  test("Information yield does not say a try whose score was taken back as a try with no score", () => {
+    const pts: SpacePoint[] = []
+    for (let k = 0; k < 30; k++) pts.push(k % 2 ? tryOf(k, "beam search over sleigh routes with pruned frontier", 70 - k / 10, B) : tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 50 - k / 10, A))
+    for (let k = 30; k < 40; k++) pts.push(k === 30
+      ? { ...tryOf(k, "greedy tour of the reindeer stables by nearest chimney", 0, A), score: undefined, excluded: true, excludedWhy: "taken back: wrong file" }
+      : tryOf(k, "beam search over sleigh routes with pruned frontier", 60 - k / 10, B))
+    const sp = spaceOf(marked(pts, "min"), { goal: "min" })
+    const rows = yieldRows(sp, approachesOf(sp), 98, 10).map(textOf)
+    expect(rows.some(r => r.includes("greedy tour"))).toBe(false)
+    expect(rows.some(r => r.includes("1 of 2 approaches had no tries"))).toBe(true)
+  })
+
   test("Information yield says what results from outside moved in the last quarter, on a line of their own", () => {
     // Santa run sr2: the one score of the last quarter came from outside, and the panel showed no row at all
     const O = { agent: "claude-cli" }

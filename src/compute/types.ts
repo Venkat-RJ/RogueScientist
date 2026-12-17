@@ -35,6 +35,16 @@ export interface ComputeRuntime extends ComputeHardware {
   allocatedAt?: number
   deadlineAt: number
   maxUnits?: number
+  /** An agent's Colab machine, taken within the units on the account: measured as it comes, and given back at once when it does not fit. */
+  withinUnits?: boolean
+  /** What the machine uses, in Colab's units an hour: the change in the account's rate while it came. */
+  unitsPerHour?: number
+  /**
+   * The conversation that took it, where an agent did. The end of a goal gives back the machines its research paths
+   * took: with no name on it, an L4 stood held at 2.73 units an hour with nothing on it for the 24 minutes left of its
+   * time after the goal had ended and its jobs were stopped (a live run, 2026-12-17).
+   */
+  sessionId?: string
   error?: string
 }
 
@@ -102,6 +112,15 @@ export interface HfApproval {
   microUsdPerMinute: number
 }
 
+/**
+ * Who or what stopped a job: the end of its goal, an agent, the person (in the Compute pane or by the command in their
+ * own terminal), the person quitting with its jobs stopped, its time limit, or its Colab machine given back. The rows of
+ * the Compute pane said "stopped" for every one, and the person could not tell their own stop from a goal's end or an
+ * agent's choice (2026-12-18).
+ */
+export type StoppedBy = "goal" | "agent" | "person" | "quit" | "time" | "machine"
+export const STOPPED_BY: readonly StoppedBy[] = ["goal", "agent", "person", "quit", "time", "machine"]
+
 export interface ComputeJob {
   sessionId?: string
   /** The name its submission was given, and a digest of what was asked: a second submission under that name is this job, or is refused when it asks for something else. */
@@ -130,6 +149,8 @@ export interface ComputeJob {
   deadlineAt?: number
   exitCode?: number
   error?: string
+  /** Who or what stopped it, where it was stopped and that is known. */
+  stoppedBy?: StoppedBy
   recoverable?: boolean
   metricsPath: string
   logPath: string
@@ -168,7 +189,8 @@ export interface ComputeProvider {
   id: string
   discover(cwd: string): Promise<ComputeResource>
   connect?(): Promise<void>
-  allocate?(request: ComputeRuntime): Promise<ComputeHardware>
+  /** The machine's hardware, and for a lease within units what it uses an hour and the account's units before it came. */
+  allocate?(request: ComputeRuntime): Promise<ComputeHardware & { unitsPerHour?: number; balanceUnits?: number }>
   hasRuntime?(runtime: ComputeRuntime): Promise<boolean>
   release?(runtime: ComputeRuntime): Promise<void>
   run(job: ComputeJob, ctx: RunContext): Promise<RunResult>

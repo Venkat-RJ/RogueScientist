@@ -98,7 +98,7 @@ async function quit(code = 0, jobs?: "stop" | "keep") {
   let stopped = 0, pending = 0, left = 0
   try {
     const mine = jobsAtQuit(core.compute.listJobs(), ownedHere(core.lab))
-    if (jobs === "stop") { const ended = await Promise.all(mine.map(j => core.compute.stop(j.id).then(() => true, () => false))); stopped = ended.filter(Boolean).length; pending = ended.length - stopped }
+    if (jobs === "stop") { const ended = await Promise.all(mine.map(j => core.compute.stop(j.id, "quit").then(() => true, () => false))); stopped = ended.filter(Boolean).length; pending = ended.length - stopped }
     else left = mine.length
   } catch (err) { logError("shutdown", err) }
   try { await core.shutdown() } catch (err) { logError("shutdown", err) }

@@ -1,11 +1,12 @@
 import { trialOutcome } from "./trial"
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs"
 import { dirname, join, sep } from "node:path"
 import { inputManifest } from "./input-manifest"
 import { providers } from "./providers"
-import { appendLog, childPath, entries, failure, readState, requestStop, stateId, writeState } from "./state"
+import { appendLog, atomically, childPath, entries, failure, readState, requestStop, stateId, writeState } from "./state"
+import { ComputeService } from "./service"
 import { endedWellWith } from "./reason"
-import type { ComputeJob, ComputeRuntime } from "./types"
+import { STOPPED_BY, type ComputeJob, type ComputeRuntime, type StoppedBy } from "./types"
 
 /** Copy only the files the submitter named, with the same relative paths on either provider. */
 function stageInputs(job: ComputeJob, directory: string) {
@@ -46,6 +47,14 @@ async function runJob(root: string, id: string, resume: boolean) {
     (job.deadlineAt !== undefined && Date.now() >= job.deadlineAt) ||
     (job.provider !== "local" && existsSync(join(root, "runtimes", job.runtimeId, "stop")))
   const stopHere = () => requestStop(directory)
+  // who or what stopped it: the one named in the stop it was asked for, else its time limit or its machine given back
+  const whyStopped = (): StoppedBy | undefined => {
+    const asked = join(directory, "stop")
+    if (existsSync(asked)) { try { const said = readFileSync(asked, "utf8").trim(); return STOPPED_BY.find(by => by === said) } catch { return undefined } }
+    if (job.deadlineAt !== undefined && Date.now() >= job.deadlineAt) return "time"
+    if (job.provider !== "local" && existsSync(join(root, "runtimes", job.runtimeId, "stop"))) return "machine"
+    return undefined
+  }
   process.on("SIGTERM", stopHere)
   process.on("SIGINT", stopHere)
   try {
@@ -89,6 +98,7 @@ async function runJob(root: string, id: string, resume: boolean) {
     log(job.error + "\n")
   } finally {
     if (job.decision) job.outcome = trialOutcome(job, job.decision)
+    if (job.status === "cancelled") { const by = whyStopped(); if (by) job.stoppedBy = by }
     job.endedAt = Date.now()
     if (job.startedAt !== undefined) job.usage = { ...job.usage, elapsedMs: job.usage?.elapsedMs ?? job.endedAt - job.startedAt }
     save()
@@ -117,9 +127,17 @@ async function runLease(root: string, id: string, recovering: boolean) {
   let allocationError = runtime.allocatedAt === undefined && runtime.status === "releasing" ? runtime.error : undefined
   if (!recovering && !stopping()) {
     try {
-      const hardware = await provider.allocate(runtime)
-      Object.assign(runtime, hardware, { status: "ready", allocatedAt: Date.now() })
-      save()
+      const { balanceUnits, ...hardware } = await provider.allocate(runtime)
+      Object.assign(runtime, hardware)
+      const ready = () => { Object.assign(runtime, { status: "ready", allocatedAt: Date.now() }); save() }
+      // An agent's machine on units is set against the units free beside every machine held now, inside the lock
+      // the other leases are written under: one that does not fit is given back below, as a machine that failed.
+      if (runtime.withinUnits) atomically(root, () => {
+        const over = new ComputeService(root).unitsOver(runtime, balanceUnits ?? 0)
+        if (over) throw new Error(over)
+        ready()
+      })
+      else ready()
     } catch (error) {
       allocationError = failure(error)
       runtime.error = allocationError

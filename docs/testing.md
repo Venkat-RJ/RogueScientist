@@ -25,7 +25,9 @@ from a temporary project directory and confirm it retrieves `sum.txt` with
 `5050`.
 
 The [macOS checks workflow](../.github/workflows/macos-checks.yml) runs type
-checks and the full test suite on Apple Silicon for every pull request.
+checks and the full test suite on Apple Silicon for every pull request and
+every push to `main`. A newer push to a pull request replaces the run before
+it; on `main` each commit keeps its own run.
 
 ## Automated tests
 
@@ -35,7 +37,7 @@ bun run test:guards             # 30 ms structural guards (layers, words, doc-pa
 bun test tests/NAME.test.ts     # targeted test file
 bun run test:fast               # all non-E2E tests (94 files, compact dots output)
 bun run test:e2e                # PTY end-to-end tests only
-bun run test:py                 # Hugging Face Python worker tests via uv + pytest
+bun run test:py                 # Hugging Face and Kaggle Python worker tests via uv + pytest
 bun run test:times              # full suite (compact dots; add --verbose for every line) + timing summary
 ```
 

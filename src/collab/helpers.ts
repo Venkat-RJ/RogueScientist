@@ -431,7 +431,15 @@ export class Helpers {
 
   /** What the agent is told, once, when its process starts. Without it an agent has no way to know it can ask. */
   private hint(s: LiveSession): string | undefined {
-    if (!this.mayAsk(s)) return undefined
+    if (!this.mayAsk(s) || s.record.title === SURVEY_TITLE) return undefined
+    const roster = () => `Agents here: ${this.lab.pathChoices().map(p => { const ids = this.lab.modelsFor(p.id, "paths"); return `${p.id} (${p.name}${ids.length ? "; models: " + ids.join(", ") : ""})` }).join(", ") || "none"}. The agents you bring in cannot bring in others.`
+    // Laboratory leads already have the path protocol. A path may request one more level.
+    if (this.lab.spaceOf(s) === "laboratory") return s.record.parentId ? [
+      "For independent work within your share you may use delegate_paths when offered, or end a reply with a reason and one line per task:",
+      '<roguescientist-delegate agent="ID" model="NAME">Self-contained task</roguescientist-delegate>',
+      "Reports return together. Rogue Scientist handles approvals.",
+      roster(),
+    ].join("\n") : undefined
     return [
       "You are running inside Rogue Scientist, a terminal workspace where several coding agents can work side by side.",
       "If part of this work would clearly benefit from another agent (an independent review, a second opinion, or a separate task that can be done at the same time), you can ask Rogue Scientist to bring one in.",
@@ -444,15 +452,12 @@ export class Helpers {
       // the person reads why a helper was brought in before they read what it did: one line of prose above the request is shown with it
       "In the sentence before the request, say in plain words why this part goes to a helper and why that model fits the task. If the person named a model, use that choice.",
       "A helper does not see this conversation, so its task must contain everything it needs.",
-      // the one that leads kept to four paths in a run it was asked to make a swarm of: this line still said "at most 4" (2026-12-07)
-      this.lab.spaceOf(s) === "laboratory"
-        ? `Helpers run at the same time, as many as one reply asks for: ${Math.max(1, this.lab.config.limits.max_concurrent_agents)} agents can be at work at once here, and one asked for beyond that waits for a free place. The report of a research path comes to you when that path ends, while the others go on.`
-        : `Helpers run at the same time, each in its own pane, at most ${MAX_HELPERS_PER_REQUEST} per request. Their results come back to you in one message, and then you continue.`,
+      `Helpers run at the same time, each in its own pane, at most ${MAX_HELPERS_PER_REQUEST} per request. Their results come back to you in one message, and then you continue.`,
       // Experiments 006 and 010: asked for helpers, Codex twice used subagents of its own, which the person sees only as lines here
       "A subagent of your own is shown to the person only as lines in this conversation; a helper brought in this way works in a pane of its own that they can watch, so when the person wants to follow the work, this is the way that shows it.",
       "Give helpers tasks that do not change the same files. Most requests need no helper: ask only when it clearly helps, and never to avoid doing the work yourself.",
       // the person's own conversation is told who is here elsewhere (lab.leadCatalog); a helper that may ask is told here
-      ...(s.record.parentId ? [`Agents here: ${this.lab.pathChoices().map(p => { const ids = this.lab.modelsFor(p.id, "paths"); return `${p.id} (${p.name}${ids.length ? "; models: " + ids.join(", ") : ""})` }).join(", ") || "none"}. The agents you bring in cannot bring in others.`] : []),
+      ...(s.record.parentId ? [roster()] : []),
     ].join(" ")
   }
 
@@ -723,43 +728,28 @@ export class Helpers {
     const goesOn = !!ask.path && !lead.record.parentId && this.lab.spaceOf(lead) === "laboratory" && !!kept.get(lead.record.id)?.objective
     return [
       `${BRIEF_OPENING} ${asker} is leading the conversation. Rogue Scientist assigned you the task below.`,
-      "You cannot see their conversation: everything you need is in the task below. Other agents may be working in this directory at the same time, so change only what the task asks for.",
+      "You cannot see their conversation. Everything you need is in the task below. Other agents may be working in this directory at the same time, so change only what the task asks for.",
       ...(ask.path ? [
-        `You work on one research path of several that run at the same time, and yours is named "${ask.path}". You are its researcher. Choose your own approach within the task: where the task below names none, an idea that only you would have is worth more here than the one every path would try first.`,
-        // How a report begins is what roguescientist paths shows of it, and what the one that leads is given of it when
-        // the best score has hardly moved or gained (foundOf in collab/reports.ts): a review of the research loop,
-        // 2026-12-15. Shortened on 2026-12-16 to what is asked and no more (a review of the instructions).
-        "When you learn something that could affect the work, begin your report with what you observed, where it can be checked (rows of the score file, files in your folder) and what remains uncertain. A test that failed to run leaves its question open, so say which it was: the test failed, or the evidence rules the idea out.",
-        // the person, 2026-12-12: a model is told its own drawback and takes care of it; no file of how to think
+        `## Research path ${ask.path}\nChoose your own approach within the task. Keep your files in ${ask.path}/ unless the task specifies another folder.`,
         KNOWN_OF_A_PATH,
-        `Before you run an idea, say it in one line: roguescientist ideas "what you are about to try" --as ${selfId}. It is shown to the other paths, and the command shows you what they are on now and how each row of the score file that reads like your idea stands. Whether yours is the same experiment or another is yours to judge. Nobody approves an idea and you wait for no one: say it and run it.`,
-        ...(goesOn ? [`Your path does not end with its first result. What you report is kept in the record, where ${asker} reads it when it chooses: it is sent to nobody, and while the goal is open you are then asked to go on with your next idea. So write when you have learned something, not when you have run out: a turn in which you run nothing ends your path. ${asker} is told when your path ends, with your last report and what you wrote in the score file.`] : []),
+        `Before running an idea, use roguescientist ideas "question or idea" --as ${selfId}. This shows other paths and related attempts. Whether yours is the same experiment or another is yours to judge. No approval is needed.`,
+        "## Experiments",
         KEEP_TOGETHER,
         ...(machine ? [machine] : []),
-        // a path given to Kaggle wrote its search and ran it from its own shell here: nothing of it was in Compute, and Kaggle ran nothing (a live run, 2026-12-07)
-        "A search or an experiment that runs longer than a few seconds is a Rogue Scientist job (roguescientist compute submit, or roguescientist compute batch for several at once): run from your own shell it is not seen in Compute, not measured and not ended at its time. An idea is seldom one experiment: its variants (a setting at several values, a few constructions, several starting points) go in one roguescientist compute batch, which runs them at the same time inside your compute and gives you one table to compare, where one after another they would each cost you a turn of waiting.",
-        // the person decided, 2026-12-07, that the lead allots compute from what the sub agents need, and that a sub agent uses what the lead has given it
-        ...(share ? [`Compute is allotted by ${asker}, which leads. Yours for this path: ${shareText(share.machines)}. Your jobs run there and nowhere else (--runtime names the machine; roguescientist compute mine says what you have now), and all of it is yours to keep at work: size how wide you search to it, and leave none of it idle while work waits. When the path needs other or more (a GPU, more cores, another machine), say what and why with roguescientist compute ask "...": ${asker} hears it and may change your share, and the command waits for the answer. A share that is changed without your asking is said with the next compute command you run. If a compute command cannot tell which conversation you are, add --as ${selfId}.`] : []),
-        ...(further ? [`Ideas of this path that do not need each other's result can run side by side: give each to a sub agent of your own, all in one reply, in the form you were told for bringing in helpers, with a different agent or model where a different mind helps (the models of one agent are different models too). They work inside your compute, and their reports come back to you together.`] : []),
-        // the person asked, 2026-12-07, whether sub agents can see the other attempts too. They had them, in the files, and were not told so
-        `Every attempt of this work is a row of the score file in this directory, with the name of the path that made it, and each path keeps its files in the folder of its name: the attempts of the other paths and of ${asker} are there for you to read at any time, as yours are for them. What the others add while you work is said with the next compute command you run. roguescientist goal says the best score so far and how the other paths stand.`,
-        `Add "path": "${ask.path}" to every row you append to the score file, so that the person sees which path an attempt belongs to. A number in "score" is a score of the measure the file has: one you write under another "name" stays in the record and counts toward nothing, neither the best nor what is drawn, and a number that is no score of that measure (a difference between two models, a diagnostic) belongs in the note or in a field of its own. Keep the files you make in a folder of your own named ${ask.path} unless the task names another place: the other paths write in this directory too.`,
-        // two things a sub agent could not know, and each ended a path with nothing measured (a live run, 2026-12-07):
-        // a job with a decision file was refused for the wrong session, and a reply that described the next step ended the work
+        ...(share ? [`Yours for this path: ${shareText(share.machines)}. Run only there and keep it busy while work waits. Check roguescientist compute mine or request a change with roguescientist compute ask "what and why".`] : []),
+        `Run searches longer than a few seconds through Compute. For scored work use roguescientist score add --path ${ask.path} --note "what changed" for every attempt. Include --score VALUE only for the shared measure.`,
         ...(further ? [`In a decision file for roguescientist compute submit --decision, "session" is "${lead.record.id}" (the conversation that leads this research) and "helpers" is ["${selfId}"] (you).`] : []),
-        // A path that goes on was told above to write when it has learned something, and here to "reply when it is
-        // done or your time is nearly up", with "when you are done, reply with the result" after it: two orders that
-        // cannot both be kept (a review, 2026-12-16). It is told how a turn of its ends, and a task that ends with
-        // its one reply keeps the words it had.
+        "## Reporting",
+        "Begin with what you learned, where to check it (rows or files) and what remains uncertain. Distinguish a failed test from evidence against an idea.",
         goesOn
-          ? `A turn of yours lasts for as long as you ask for tools: your first reply that asks for none ends the turn and is your report of it.${further ? " The one exception is a reply that asks for sub agents of your own: their reports come back to you as your next turn." : ""}`
-          : further
-            ? "Your work goes on for as long as you ask for tools: the first reply of yours that asks for none ends it, and nothing you name there as a next step is done afterwards. The one exception is a reply that asks for sub agents of your own: their reports come back to you as your next turn, and your work goes on from there. So do the work of the path, and reply when it is done or your time is nearly up."
-            : "Your work goes on for as long as you ask for tools: the first reply of yours that asks for none ends it, and nothing you name there as a next step is done afterwards. So do the work of the path, and reply when it is done or your time is nearly up.",
+          ? `Your first reply without tool requests ends this turn and records your report for ${asker}. Report new findings as you learn them. While the goal is open your path continues after reports. A turn that runs nothing can end it.`
+          : "Your work continues while you use tools. The first reply without tools ends it. Report the result when done or nearly out of time.",
+        ...(further ? ["A request for sub agents is an exception. Their reports begin your next turn."] : []),
       ] : []),
       ...(ask.minutes ? [`You have about ${ask.minutes} ${ask.minutes === 1 ? "minute" : "minutes"}: Rogue Scientist ends your work then, so reply with where it stands before that.`] : []),
-      goesOn ? (further ? "" : "You are not able to bring in further agents.") : `When you are done, reply with the result in a form the other agent can use directly.${further ? "" : " You are not able to bring in further agents."}`,
-    ].filter(Boolean).join(" ") + `\n\nTask:\n${ask.task}`
+      ...(!goesOn ? ["When you are done, reply with the result in a form the other agent can use directly."] : []),
+      ...(!further ? ["You are not able to bring in further agents."] : []),
+    ].filter(Boolean).join("\n") + `\n\nTask:\n${ask.task}`
   }
 
   /**

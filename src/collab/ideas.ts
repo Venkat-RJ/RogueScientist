@@ -26,14 +26,23 @@ const MOST = 400
 
 /** The conversation that leads the work a conversation belongs to: itself, when it has no parent. */
 export function leadOf(store: Store, sessionId: string): { leadId: string; own: boolean } | undefined {
-  const rows = new Map(store.sessions(1000).map(r => [r.id, r]))
-  let at = rows.get(sessionId)
+  let at = store.session(sessionId)
   if (!at) return undefined
-  for (let n = 0; at.parentId && n < 8; n++) { const up = rows.get(at.parentId); if (!up) break; at = up }
+  for (let n = 0; at.parentId && n < 8; n++) { const up = store.session(at.parentId); if (!up) break; at = up }
   return { leadId: at.id, own: at.id === sessionId }
 }
 
 export const ideasOf = (store: Store, leadId: string) => store.get<Idea[] | null>(key(leadId), null) ?? []
+
+/**
+ * How many ideas the research paths of the work a conversation belongs to said, read under the conversation that leads
+ * it: the lead's own left out. Counted under the conversation itself and with the lead's own, the Ideas pane said "The
+ * research paths said N ideas" with the lead's in N, and 0 for a path (a review, 2026-12-17).
+ */
+export function pathIdeasCount(store: Store, sessionId: string): number {
+  const lead = leadOf(store, sessionId)?.leadId ?? sessionId
+  return ideasOf(store, lead).filter(i => i.path).length
+}
 
 /** Add an idea in one step: every path writes this list from a process of its own. */
 export function addIdea(store: Store, leadId: string, idea: Idea): Idea[] {

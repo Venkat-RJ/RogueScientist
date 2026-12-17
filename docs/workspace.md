@@ -353,8 +353,9 @@ Beside the map, each in its own box:
   positions. A close match means similar wording.
 - **Information yield** shows the tries of each approach in the last
   quarter of all attempts, and the score gain they made beyond noise. A
-  try counts with a score or without; only eligible local scores count
-  toward a gain. A new approach needs a second score to measure progress.
+  try counts with a score or without, and a row taken back, measured
+  another way or disproved is not a try there; only eligible local scores
+  count toward a gain. A new approach needs a second score to measure progress.
   Results from outside are a line of their own, against the best from
   outside before that quarter. The last line counts the approaches with no
   tries there out of all of them, the number at the top of the page.

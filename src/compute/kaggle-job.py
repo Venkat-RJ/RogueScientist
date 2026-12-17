@@ -88,7 +88,6 @@ with tempfile.TemporaryDirectory() as tmp:
             result["usage"].update(gpuPercent=round(busy / looks, 1), gpuMemoryBytes=held, gpuMemoryTotalBytes=whole)
     except Exception:
         pass
-    total = 0
     files = {p.relative_to(artifacts).as_posix(): p for p in artifacts.rglob("*") if p.is_file()}
     if not run.returncode:
         for name in request["outputs"]:
@@ -96,15 +95,26 @@ with tempfile.TemporaryDirectory() as tmp:
                 files[name] = work / name
     if metrics.exists():
         files["metrics.jsonl"] = metrics
+    # An output that is not there, or would pass the limit, is named in the result and the rest still comes back with
+    # what the command printed. Stopping on the first one sent back nothing: a 40 minute run that wrote no result file
+    # came back as only "Missing or invalid artifact", and what it printed, which said why, was lost (a live run,
+    # 2026-12-17).
+    total, absent, over = 0, [], []
     with tarfile.open(here / "roguescientist-out.tar", "w") as out:
         for name, path in files.items():
             if not path.resolve().is_relative_to(root) or not path.is_file():
-                raise ValueError("Missing or invalid artifact: " + name)
+                absent.append(name)
+                continue
+            if total + path.stat().st_size > request["outputLimit"]:
+                over.append(name)
+                continue
             total += path.stat().st_size
-            if total > request["outputLimit"]:
-                raise ValueError("Kaggle output exceeds %d MiB" % (request["outputLimit"] // 1048576))
             out.add(path, arcname=name)
             result["outputs"].append(name)
+    if absent or over:
+        result["missing"] = absent + over
+        result["error"] = ". ".join(([("Missing or invalid artifact: " + ", ".join(absent))] if absent else [])
+                                    + ([("Not sent back, past the Kaggle output limit of %d MiB: " % (request["outputLimit"] // 1048576)) + ", ".join(over)] if over else []))
     with (root / "logs").open("rb") as stream:
         stream.seek(max(0, (root/"logs").stat().st_size - 32768))
         result["logs"] = stream.read().decode(errors="replace")
@@ -179,6 +189,35 @@ def kernel_log(kernel, directory):
         return text[-8000:]
     except Exception:
         return ""
+
+
+# What Kaggle prints after every script, its own and not the script's: the notebook turned into a page, and the
+# warnings of the libraries that do that, each followed by the line of code it was about.
+KAGGLE_OWN = re.compile(r"^\[NbConvertApp\] |/(?:dist|site)-packages/\S+:\d+: \w*Warning: ")
+
+
+def error_line(said):
+    """
+    The line of what a notebook printed that says why it failed: the exception of its last traceback, where it has
+    one, else its last line that Kaggle did not print itself. The last line of all was said before, and Kaggle ends
+    every log with its own lines: a job came back as "[NbConvertApp] Writing 301210 bytes to __results__.html" with
+    the error that ended it three lines above (a live run, 2026-12-17).
+    """
+    kept, after = [], False
+    for line in said.splitlines():
+        if KAGGLE_OWN.search(line):
+            after = True
+            continue
+        if after and line[:1].isspace():
+            continue
+        after = False
+        kept.append(line)
+    at = max((i for i, line in enumerate(kept) if line.startswith("Traceback (most recent call last)")), default=-1)
+    if at >= 0:
+        found = next((line.strip() for line in kept[at + 1:] if line.strip() and not line[:1].isspace()), "")
+        if found:
+            return found
+    return next((line.strip() for line in reversed(kept) if line.strip()), "")
 
 
 def drop_dataset(attempt, record=None):
@@ -402,12 +441,12 @@ def main(directory, resume):
                 drop_dataset(attempt, record)
                 # A run that ended in an error on Kaggle said only "ERROR" here, and the agent that sent it had nothing
                 # to put right (a live run, 2026-12-07). What the notebook printed there is fetched into the job's
-                # log, and its last line is said with the failure.
+                # log, and the line that says why it failed is said with the failure.
                 said = "" if "CANCEL" in state else kernel_log(kernel, directory)
                 if said:
                     with Path(record["logPath"]).open("a") as log:
                         log.write(said if said.endswith("\n") else said + "\n")
-                last = next((line.strip() for line in reversed(said.splitlines()) if line.strip()), "")
+                last = error_line(said)
                 why = reply.failure_message or ("The notebook ended in an error on Kaggle" if state == "ERROR" else state)
                 return dict(status="cancelled" if "CANCEL" in state else "failed", error=why + (": " + last[:300] + " (roguescientist compute logs " + record["id"] + " has what it printed)" if last else ""))
         # A stop: the library has no call that stops a pushed script (its cancel wants a session number that a push
@@ -464,7 +503,10 @@ def main(directory, resume):
     with Path(record["logPath"]).open("a") as log:
         log.write(result["logs"])
     usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
-    return dict(status="completed" if result["exitCode"] == 0 else "failed", exitCode=result["exitCode"],
+    # a command that ended well but did not write what it named has not done its job: that is said, with what it printed
+    missing = result.get("missing") or []
+    return dict(status="completed" if result["exitCode"] == 0 and not missing else "failed", exitCode=result["exitCode"],
+                **({"error": str(result.get("error") or "Missing or invalid artifact: " + ", ".join(missing)) + " (roguescientist compute logs " + record["id"] + " has what it printed)"} if missing else {}),
                 **({"usage": {key: value for key, value in usage.items() if isinstance(value, (int, float)) and not isinstance(value, bool)}} if usage else {}))
 
 

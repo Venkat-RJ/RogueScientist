@@ -223,14 +223,56 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     expect(s.preface).toBeUndefined(); expect(core.lab.session(id)!.items.filter(i => i.kind === "user").map(i => i.text)).toEqual(["hello", "go on"]) // what the person wrote is shown as they wrote it
     await core.shutdown(); core.store.close()
   }, 20_000)
+  test("a conversation moved into the Laboratory is told what a lead is told with the next message, as things stand then, and the person sees it was told what was tried here", async () => {
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    const prompts: string[] = []
+    try {
+      const { lab, workspace: ws } = core
+      lab.setProviders([{ ...simProvider, open(opts) {
+        const agent = simProvider.open(opts), send = agent.send.bind(agent)
+        agent.send = async p => { prompts.push(untimed(p)); await send(p) }
+        return agent
+      } }])
+      const s = lab.createSession({ target: { provider: "sim" }, cwd }), id = s.record.id
+      ws.openSession(id, "current")
+      await lab.send(id, "hello"); await until(() => lab.session(id)!.record.status === "idle", 4000)
+      writeFileSync(join(cwd, "roguescientist-score.jsonl"), '{"score":2.4,"goal":"min","note":"baseline"}\n')
+      ws.setSpace(ws.tab.id, "laboratory")
+      await until(() => lab.session(id)!.record.space === "laboratory", 2000)
+      // a try written after the move and before the next message is in what the agent is told
+      appendFileSync(join(cwd, "roguescientist-score.jsonl"), '{"score":2.1,"note":"written after the move"}\n')
+      await lab.send(id, "go on"); await until(() => lab.session(id)!.record.status === "idle", 4000)
+      const told = prompts.at(-1)!
+      expect(told).toStartWith("Rogue Scientist: the person has put this conversation in Laboratory mode.")
+      expect(told).toContain(LAB_HINT); expect(told).toEndWith("go on")
+      expect(told).toContain("written after the move")
+      // at its start it was told the rules of General mode for helpers; it is told which rules hold now
+      expect(told).toContain("Where what follows about sub agents and research paths differs from what this conversation was told before, what follows holds.")
+      const notices = lab.session(id)!.items.flatMap(i => (i.kind === "notice" ? [i.text] : []))
+      expect(notices.filter(n => n.includes("was told what was tried here before"))).toHaveLength(1)
+      expect(core.store.events({ sessionId: id, type: "instructions.history" })).toHaveLength(1)
+    } finally { await core.shutdown(); core.store.close() }
+  }, 20_000)
   test("in the interface an agent talking with a person is told, after anything else it is told; a helper, a workflow step and a headless run are not", async () => {
     const core = start(undefined, true), cwd = core.workspace.tab.cwd
     const own = core.lab.createSession({ target: { provider: "sim" }, cwd, space: "laboratory" })
     const helper = core.lab.createSession({ target: { provider: "sim" }, cwd, parentId: own.record.id })
     const step = core.lab.createSession({ target: { provider: "sim" }, cwd, runId: "run-1", role: "reviewer" })
     const told = core.lab.instructionsFor!(own)!
-    // In Laboratory mode: what can be drawn, where the agent can look at what was drawn for it, and after that how work that is followed is shown
-    expect(told).toContain(BLOCKS_HINT); expect(told).toContain("whenever you want to check that a chart shows what you mean it to.\n\n" + LAB_HINT); expect(told).toContain('"type":"plot"'); expect(told).toContain("never invent a figure")
+    // The lead sees a working brief and the command that returns every optional chart example.
+    expect(told).toContain(LAB_HINT)
+    expect(told).toContain("board.txt"); expect(told).toContain("panel-N.png")
+    expect(told).toContain("roguescientist help blocks"); expect(told).toContain("never invent a figure")
+    expect(told).not.toContain(BLOCKS_HINT); expect(told).not.toContain('"type":"plot"')
+    expect(told).not.toContain("Kaggle Titanic")
+    expect(told).toContain("roguescientist score add")
+    expect(told).toContain("paired difference"); expect(told).toContain("exact, unsampled measures")
+    expect(told).toContain("--origin outside"); expect(told).toContain("--origin reference")
+    expect(told).toContain("verified_local"); expect(told).toContain("subjectFile")
+    expect(told).toContain("roguescientist research verify"); expect(told).toContain('"coverage"')
+    expect(told).toContain("delegate_paths"); expect(told).toContain("<roguescientist-delegate")
+    expect(told).not.toContain("Most requests need no helper")
+    expect(told.length).toBeLessThan(13_000)
     expect(told).toContain('"type":"brief"'); expect(told).toContain("never call it a leaderboard score"); expect(told).toContain("Do not change the program that judges the work")
     // and what is known of models at research, as a fact about itself and with nothing of what to try
     expect(told).toContain(KNOWN_OF_THE_LEAD); expect(KNOWN_OF_THE_LEAD).toContain("countering it is yours"); expect(KNOWN_OF_THE_LEAD).toContain("It knows far more than it uses"); expect(KNOWN_OF_THE_LEAD).not.toMatch(/\byou (?:should|must|have to)\b|\u2014/i)
@@ -238,7 +280,7 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     const general = core.lab.createSession({ target: { provider: "sim" }, cwd })
     const plainly = core.lab.instructionsFor!(general)!
     expect(plainly).toEndWith(REPLY_HINT); expect(plainly).toContain('"type":"table"'); expect(plainly).toContain("never invent a figure")
-    expect(plainly).not.toContain("Known of models at research"); expect(core.lab.instructionsFor!(helper) ?? "").not.toContain("Known of models at research")
+    expect(plainly).not.toContain(KNOWN_OF_THE_LEAD); expect(core.lab.instructionsFor!(helper) ?? "").not.toContain(KNOWN_OF_THE_LEAD)
     expect(plainly).not.toContain('"type":"board"'); expect(plainly).not.toContain("roguescientist-score.jsonl"); expect(plainly).not.toContain('"type":"brief"')
     // a helper works in the mode of the conversation that asked for it
     expect(core.lab.spaceOf(helper)).toBe("laboratory"); expect(core.lab.spaceOf(general)).toBe("general")
@@ -250,6 +292,56 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     expect(headless.lab.instructionsFor?.(plain) ?? "").not.toContain('"type"')
     await headless.shutdown(); headless.store.close()
   })
+  test("the lead and its path both receive the compute tools and ledger guidance once", async () => {
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    const prompts: string[] = []
+    try {
+      const { lab } = core
+      lab.setProviders([{ ...simProvider, open(opts) {
+        prompts.push(opts.instructions ?? "")
+        return simProvider.open(opts)
+      } }])
+      const lead = lab.createSession({ target: { provider: "sim" }, cwd, space: "laboratory" })
+      const path = lab.createSession({ target: { provider: "sim" }, cwd, parentId: lead.record.id, role: "helper" })
+      writeFileSync(join(cwd, "roguescientist-score.jsonl"), '{"score":2,"goal":"min","note":"baseline"}\n')
+      for (const s of [lead, path]) {
+        await lab.send(s.record.id, "hello")
+        await until(() => s.record.status === "idle", 4000)
+      }
+      expect(prompts).toHaveLength(2)
+      for (const text of prompts) {
+        for (const cmd of ["wait_for_job", "compute wait", "compute batch", "roguescientist score add"]) {
+          expect(text.split(cmd)).toHaveLength(2)
+        }
+        expect(text).not.toContain(BLOCKS_HINT)
+      }
+      expect(prompts[0]).toContain(LAB_HINT)
+      expect(prompts[1]).not.toContain(LAB_HINT)
+    } finally { await core.shutdown(); core.store.close() }
+  }, 12_000)
+  test("switching into the Laboratory gives the same brief, scoring and verification rules, with delegation only if enabled", async () => {
+    for (const enabled of [true, false]) {
+      const core = start(enabled ? undefined : 'helpers: "off"\n', true)
+      try {
+        const { lab, workspace } = core
+        const s = lab.createSession({ target: { provider: "sim" }, cwd: workspace.tab.cwd })
+        workspace.openSession(s.record.id, "current")
+        await lab.send(s.record.id, "hello")
+        await until(() => s.record.status === "idle", 4000)
+        workspace.setSpace(workspace.tab.id, "laboratory")
+        await until(() => !!s.preface, 4000)
+        // what was kept at the change is written out when the next message goes (Lab.modeNoteNow)
+        for (const text of [lab.modeNoteNow!(s, s.preface!), lab.instructionsFor!(s)!]) {
+          expect(text).toContain(LAB_HINT)
+          expect(text).toContain("roguescientist score add")
+          expect(text).toContain("verified_local")
+          expect(text.includes("delegate_paths")).toBe(enabled)
+          expect(text.includes("<roguescientist-delegate")).toBe(enabled)
+          expect(text).not.toContain(BLOCKS_HINT)
+        }
+      } finally { await core.shutdown(); core.store.close() }
+    }
+  }, 15_000)
   test("what an agent is told about earlier work is shown to the person too, once, and the judge is named with the fields it takes", async () => {
     const core = start(undefined, true), cwd = core.workspace.tab.cwd
     writeFileSync(join(cwd, "roguescientist-score.jsonl"), ['{"score":2.4,"goal":"min","note":"baseline"}', '{"score":2.2,"note":"lr 3e-4","model":"m1.pt"}'].join("\n") + "\n")
@@ -269,6 +361,10 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     // a sub agent of it is told what was tried too, when it starts: the attempts of the one that leads and of the paths before it
     const path = core.lab.createSession({ target: { provider: "sim" }, cwd, parentId: own.record.id, role: "helper" })
     const toldPath = core.lab.instructionsFor!(path)!
+    expect(toldPath).toContain("roguescientist score add")
+    expect(toldPath).toContain("--origin outside"); expect(toldPath).toContain("--origin reference")
+    expect(toldPath).not.toContain(LAB_HINT)
+    expect(toldPath).not.toContain("give each to a sub agent")
     expect(toldPath).toContain("What was tried in this directory before"); expect(toldPath).toContain("2 attempts, lower is better. The best is 2.2")
     expect(judgeHint(tempDir())).toBeUndefined()
     await core.shutdown(); core.store.close()
