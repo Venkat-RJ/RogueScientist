@@ -30,7 +30,7 @@ to do.
 | [Contributing](../CONTRIBUTING.md) | What a change has to keep |
 | [Architecture](architecture.md) | How the code fits together |
 | [Extending](extending.md) | Adding a model, a machine, a pane, a command or a theme |
-| [Testing](testing.md) | The test files, the captures and the record of live checks |
+| [Testing](testing.md) | How to run automated tests, visual captures, live checks, and packaging |
 | [Benchmarks](../bench/README.md) | Running benchmark tasks through Rogue Scientist |
 
 ## The rest

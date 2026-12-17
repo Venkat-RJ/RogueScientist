@@ -1,232 +1,175 @@
 # Product specification
 
-What Rogue Scientist is, who it is for, what it has to do, and how to tell
-whether it does. For why it was started and the principles it keeps, see
-[philosophy.md](philosophy.md). How the code is laid out is in
+What Rogue Scientist is, who it is for, what it does today, and how to tell
+whether it works. For the mission and core principles, see
+[philosophy.md](philosophy.md). For how the code is laid out, see
 [architecture.md](architecture.md).
 
 Last brought up to date on 2026-12-17.
 
 ## In one paragraph
 
-Rogue Scientist is a research agent that runs in a terminal. A person opens a project,
-chooses a model and says what they want in one sentence. That model leads. It
-writes down what is to be reached and how it is measured, measures a
-baseline, looks at the compute that is connected, and then brings in other
-models as sub agents. Each sub agent explores on its own, runs its
-experiments on the compute it was given, and reports. The lead keeps what
-holds, combines what the paths found apart, moves compute, and brings in
-further models. The person watches all of it on one screen: the conversation
-on the left, compute and sub agents in the middle, the Board with the score
-on the right.
+Rogue Scientist is a multi-LLM, multi-compute AI research lab in a terminal. A
+person opens a project, chooses a model, and says what they want in one
+sentence. That model leads. It writes down what is to be reached and how it is
+measured, measures a baseline, inspects the connected compute, and brings in
+other models as sub agents on independent research paths. Each path explores
+on its own, runs experiments on its allotted compute, and records attempts in
+the shared score ledger. The lead reads what paths discovered apart, verifies
+results, combines findings, reallocates compute, and launches new paths. The
+person watches all of it in one window: the lead conversation on the left,
+compute, sub agents, and spend in the middle, and the Board and Ideas on the
+right, plus dedicated Analytics and Prior work views.
 
 ## Who it is for
 
-One person doing research toward a number: a Kaggle competition, a packing
-problem, a model to train, a scientific question with a measure. They have
-several AI subscriptions (ChatGPT through Codex, Claude through Claude Code,
-Gemini through Antigravity, free models through OpenRouter) and several
-places to compute (their own computer, Kaggle, the free Colab machine,
-Hugging Face credit). Today they use these one at a time, by hand.
+One person doing iterative research toward a measurable objective: a Kaggle
+competition, an optimization or packing problem, a model to train, or a
+scientific question with an objective metric. They already have several AI
+subscriptions (ChatGPT via Codex, Claude via Claude Code, Gemini via
+Antigravity, Grok, free models via OpenRouter) and several machines (their own
+Mac, Kaggle, Google Colab, Hugging Face prepaid credit), and want all of them
+working on the same problem at once.
 
 ## The problem it solves
 
-1. **Research with one agent is slow.** One agent tries one thing after
-   another while the computer stands nearly idle. In one run 50 jobs ran one
-   after another at 13% CPU: 68% of the gap to the goal closed in the first
-   10 minutes, and 1.8% more in the next 2 hours 25 minutes.
-2. **One agent rarely says it is stuck.** It keeps polishing its own idea.
-   Another model has other ideas.
-3. **There is nothing to watch.** A research run in a chat window is text.
-   The person cannot see how the score moves, what was tried, or who is
-   doing what.
-4. **Compute goes unused.** Free machines the person has connected run
-   nothing, because no one sees the whole picture.
-
-## The dream
-
-The whole soul of this: a pure research agent. One
-that knows when it is not making progress and calls other models, lets them
-take over and continue improving. A swarm that grows: fast, light models
-first, several side by side, and stronger models once there are results to
-build on. Independent experiments at the same time, so that it learns fast
-and evolves fast. Compute planned and well used. Runs that go on for hours
-without the person, with everything in plain sight when they look.
-
-The worry about systems of this kind is the time they take
-to reach the objective. That is the measure everything here is held to.
+1. **Single-agent research is slow.** One agent tries one idea at a time while
+   most local cores, free cloud GPUs, and other AI subscriptions sit idle.
+2. **One model rarely recognizes when it is stuck.** It keeps polishing small
+   variations of its first idea instead of stepping into a new basin. Another
+   model thinks differently.
+3. **Long runs are opaque in chat.** Scrolling transcripts hide whether the
+   score is moving, whether 200 attempts were 200 tweaks of one method or 10
+   distinct approaches, and which machine is idle.
+4. **Compute goes unused.** Connected free machines sit empty because nothing
+   tracks shares, running jobs, and utilization together.
 
 ## What it does
 
 ### Conversations with any model
 
-- Agents signed in on the computer are found and used through their own
-  programs: Codex, Claude Code, Antigravity. Models are also reached through
-  an OpenAI or Anthropic key, OpenRouter sign-in, or a configured endpoint.
-- Every agent runs in the same tool loop, with the same permission modes.
-- Histories of Codex, Claude Code and other agents are listed and can be
-  continued. They are read and never rewritten.
-- `/steer TEXT` says something to an agent in the middle of its turn.
+- Signed-in CLIs (Codex, Claude Code, Antigravity, Grok) and hosted endpoints
+  (OpenAI, Anthropic, OpenRouter, NVIDIA, Google, Z.ai, Groq, Hugging Face)
+  run through one event stream and tool loop.
+- Histories of other local agents are read only and can be viewed or handed
+  off explicitly.
+- `/steer TEXT` sends live input to an agent mid-turn.
+- On macOS, agent commands, searches, and local jobs run inside a filesystem
+  write fence (`sandbox`), and live runs execute a pinned copy of Rogue
+  Scientist's code so checkout edits do not disturb active agents.
 
 ### Laboratory mode
 
-Switched on per tab (`Ctrl+G` `o`). The screen has three columns from the
-first message, before any sub agent exists:
+Switched on per tab (`Ctrl+G` `o`). Three columns from the first message,
+plus top-bar tabs for **Analytics** and **Prior work**:
 
-| Column | Holds |
+| Surface | Holds |
 |---|---|
-| Left | The conversation with the lead, whole and always shown |
-| Middle | Compute on top, Sub agents under it |
-| Right | The Board: brief, score by attempt, attempts, charts |
+| Left column | The lead conversation, whole and always shown |
+| Middle column | Compute (machines, bars, active and recent jobs), Sub agents (research paths tree), and Spent (time, tokens, compute, cost) |
+| Right column | The Board (brief, score chart, attempts) and Ideas (waiting directions from outside views or the lead) |
+| Analytics tab | The exploration space map, approaches, how the best was reached, score distribution, novelty, Information yield, and Model territory |
+| Prior work tab | Web searches, opened pages, cited sources, and literature surveys kept in `.roguescientist-research/prior-work/` |
 
 ### The order of research
 
-1. The lead writes a **brief**: the goal, the problem, how it is measured.
-   It is on the Board from the first message, with "pending" for what has no
-   value yet.
-2. The lead measures a **baseline**, which goes to the score file
-   (`roguescientist-score.jsonl`).
-3. The lead looks at the **compute** that is connected.
-4. Only then can it start **research paths**. A request that comes too
-   early is refused, and the refusal names what is missing.
+Before the lead may start research paths, three structural preconditions hold:
+
+1. A **brief** on the Board (objective, problem, measure, baseline).
+2. A measured **baseline** row in `roguescientist-score.jsonl`.
+3. A look at the connected **compute**.
+
+Requests before those are refused with the missing step named. Beyond that
+order, literature surveys (`roguescientist survey`) and outside views
+(`roguescientist think`) are the lead's judgment, not mandatory gates.
 
 ### Research paths
 
-- A path is a sub agent on a model the lead chose, with a name, a task and a
-  share of the compute. Paths run at the same time.
-- The path's task states the question, how to measure a result and any
-  restrictions. The sub agent finds its own approach and compares what it
-  learns with where it started.
-- Before a path runs an idea it says it in a line (`roguescientist ideas "..."`). It
-  is shown what the other paths are on and what is close to its idea. It
-  stays free to choose.
-- The experiments of one idea start together and come back as one table
-  (`roguescientist compute batch`).
-- A path has an hour, and Rogue Scientist ends it then. Within its time it goes on
-  after each report while the goal is open. What it reports is kept in the
-  record and sent to nobody: the lead reads it when it chooses (`roguescientist
-  paths`, `roguescientist path NAME`).
-- A path can bring in sub agents of its own, inside its share.
+- A path is a sub agent on a model the lead chose, with a short name, a task,
+  and an allotted share of compute (`compute="local:6 kaggle"`).
+- Paths run in parallel, stay free to choose their own approach, announce each
+  idea (`roguescientist ideas "..."`) while seeing what other paths are trying,
+  and run multi-variant experiments together (`roguescientist compute batch`)
+  with zero-token waits (`wait_for_job`).
+- Every path has a 60-minute budget (unless the lead gives it less or ends it
+  sooner with `roguescientist path end`). Within its hour, a path continues
+  after each report while the goal is open, and survives a window restart with
+  its remaining active minutes intact.
+- Reports stay in the record (`roguescientist paths`, `roguescientist path NAME`)
+  rather than waking the lead on every update.
 
 ### The lead beside its paths
 
-- The result of a request for paths says what started and what is left
-  unused: models with no path, compute given to none, and what an agent's
-  service said of too many requests.
-- While paths are at work nothing asks the lead to go on. A turn of the lead
-  begins only when there is something for it to do: a path that ended (with
-  one account of what it did), failed or asks for compute, a real gain of
-  the best score, or a best score that has hardly moved for long.
-- What asks nothing of the lead is kept and said with the next thing that
-  does: that its paths started (where nothing was left unused), and compute
-  given to a path that stands unused.
-- `/goal TEXT` keeps the lead at work until the goal is reached. A goal has
-  no time limit unless the person names one.
+- While paths work, nothing asks the lead to go on. A turn of the lead begins
+  only when action is needed: a path ended, failed, or asked for compute; a
+  real gain moved the best score; or the best score stood still long enough
+  for a plateau check (which can also consult other models kept for thinking).
+- `/goal TEXT` keeps the lead working until reached (with no time cap unless
+  the person sets one). Ending a goal stops its sub agents and their jobs.
 
-### Compute
+### Compute and verification
 
-- This computer, Kaggle, the free Colab machine, Hugging Face Jobs paid from
-  prepaid credit.
-- The lead allots each path a share (`compute="local:6 kaggle"` on the
-  request, `roguescientist compute allot` later). A job outside a path's share is
-  refused. A path asks for more with `roguescientist compute ask`.
-- Agents start jobs by themselves only where nothing beyond the free amount
-  can be spent.
-- The Compute pane says each machine's state in words, with CPU and memory
-  bars for this computer.
+- Runs jobs across the local Mac, Kaggle, Google Colab, and Hugging Face
+  prepaid credit, enforced against each path's allotted share.
+- Detached workers outlive the window; quitting asks whether to stop running
+  jobs or let them continue.
+- Score rows carry provenance (`roguescientist score add`), separate own work
+  from `origin: "outside"` results, support retractions (`--retracts N`), and
+  can be verified by an independent judge or competition checker before a
+  submission is sent from the Inbox.
 
-### The Board
+## Commands agents use
 
-- The brief card, always at the top.
-- The score by attempt: a dot for every attempt, a star where one became the
-  best.
-- Every attempt with what it tried, newest first.
-- Charts are pictures: real pixels in Ghostty, half blocks elsewhere.
-
-### The Sub agents pane
-
-The paths at work as a tree under the lead. A path is two lines: what it is
-doing now in words, then its idea, its finished experiments and how much of
-its compute is in use. A click opens it: its ideas newest first, the
-experiments of an idea, its last report, and a way into its conversation.
-
-## What agents can ask Rogue Scientist
-
-| Command | What it answers |
+| Command | What it does |
 |---|---|
-| `roguescientist goal` | How the goal stands: best score, jobs, idle machines, each sub agent |
-| `roguescientist ideas ["an idea"]` | Notes an idea, shows what the others are on |
-| `roguescientist compute now` | How busy this computer is |
-| `roguescientist compute resources` | Every machine that is connected |
-| `roguescientist compute submit`, `batch`, `wait`, `logs` | Run experiments and read them |
-| `roguescientist compute shares`, `allot`, `ask` | Who has which compute |
-| `roguescientist path end NAME "why"` | The lead ends a path |
+| `roguescientist goal` | Best score, open goal, idle machines, and how each path stands |
+| `roguescientist score add` | Append one validated, locked row (or retraction) to `roguescientist-score.jsonl` |
+| `roguescientist ideas ["..."]` | Announce an idea and see active paths and close prior attempts |
+| `roguescientist paths`, `path NAME`, `path end` | Inspect path reports or end a path early |
+| `roguescientist lines` | Lines of work and exploration-space summary in text |
+| `roguescientist directions` | View, take up, answer, or set aside ideas from outside views |
+| `roguescientist think [AGENT "q"]` | List thinker models or ask one for an independent view |
+| `roguescientist survey ["focus"]` | Start or check a literature survey of prior work |
+| `roguescientist spent` | Time, tokens, compute, and estimated cost spent on the run |
+| `roguescientist compute resources\|now\|shares\|allot\|ask\|submit\|batch\|wait\|logs` | Inspect machines, manage shares, and run or monitor compute jobs |
+| `roguescientist research ...` | Fetch competition datasets, verify results, and stage submissions for Inbox approval |
 
 ## How to tell whether it works
 
-Measured on a real run with real agents, never on tests alone.
+Measured on real runs with real agents, never on unit tests alone:
 
 | Measure | Why |
 |---|---|
-| Time to reach a score | The first concern |
-| Experiments finished per minute | Whether the work is wide |
-| Share of experiments run by the paths | Whether the lead leads or explores alone |
-| Compute time used against time passed | Whether what is connected is used |
-| Time from a path's failure to the lead hearing of it | Whether the swarm is refilled |
-| Share of the person's plan a run uses, and the share of what is sent that the service reads from its cache | Whether a person on a normal plan can run it at all |
-
-On 2026-12-08, the same task (Squares in Squares, from one sentence), first
-12 minutes, before and after the flow of that day was built:
-
-| | Before | After |
-|---|---|---|
-| Experiments | 17 | 42 |
-| Run by the lead itself | 11 | 8 |
-| Compute time used | 140 s | 560 s |
-| A failed path heard by the lead | after 2 min 15 s | after 5 s |
-| Best score at 12 minutes | 23.40 | 24.29 |
-
-The work became wider and the lead led. The score did not come sooner, on
-one run each. Time to reach a score is still the open measure.
-
-In the first 3.4 hours measured on December 9, 2,040 GPT replies through
-Codex carried about 263 million input tokens, with none read from cache.
-After the run restarted with one Codex thread per conversation, 98% of the
-17.5 million input tokens in the first 210 replies were read from cache.
-The weekly allowance usage stayed at 44% in the 35 minutes measured after
-that restart. [Cache measurements](testing.md#what-codex-reads-from-its-cache-december-9)
-
-Over the longer Squares run, about 94% of the recorded gain came from three
-rows described as merges of published layouts. The layouts were not
-independently checked for that attribution. The run does not establish
-faster time to a score.
+| Time to reach a stronger verified score | The primary measure |
+| Own-work progress vs outside merges | Whether discovery is genuine rather than copying public files |
+| Exploration diversity (approaches, novelty, model territory) | Whether distributed models actually explore different basins |
+| Compute utilization across connected machines | Whether local cores and free cloud compute stay productive |
+| Prompt-cache hit rate and plan usage | Whether long-horizon runs fit normal personal subscriptions |
 
 ## Limits
 
-- Free compute only. No purchases, no new accounts.
-- The person's own agent data is read only.
-- A research path has an hour. A lead's goal has a time limit when the
-  person gives it one. [What ends a goal](research.md#what-ends-a-goal)
-- Rogue Scientist stays a terminal program.
+- Free compute and existing subscriptions only (no silent paid API calls, no
+  new accounts).
+- Other tools' session histories are read only.
+- One-hour budget per research path; no default cap on a lead's goal.
+- Terminal program (macOS / Ghostty primary target).
 
-## Not there yet
+## Open work
 
-Open faults, research-behavior gaps, and changes awaiting a live run are
-tracked in [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
-In short: the score reached is still behind published results on hard
-benchmarks; a result from outside is told from one made here only where its
-row says so; and nothing yet draws which idea grew from which.
+Legitimate faults, real-run behavioral findings, ideas, and fixes awaiting live
+verification are tracked on
+[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues).
 
 ## Words
 
 | Word | Meaning |
 |---|---|
-| Lead | The model the person talks to. It directs the research |
-| Sub agent | Another model the lead brought in |
-| Research path | A sub agent's line of work, with a name and a share of compute |
-| Idea | What a path says it is about to try |
-| Experiment | One job on a machine |
-| Attempt | A row of the score file: a result that counts on the Board |
-| Share | The compute a path may use |
-| Brief | Goal, problem, measure, baseline: the card at the top of the Board |
-| Goal | What the lead is kept at work for |
+| Lead | The model the person talks to; directs the research |
+| Sub agent | Another model brought in by the lead |
+| Research path | One sub agent's independent line of work, with a name and compute share |
+| Idea | One line announced before a path runs an experiment |
+| Experiment | One compute job (or batch) on a machine |
+| Attempt | One row in `roguescientist-score.jsonl` |
+| Share | The machines and cores allotted to a path |
+| Brief | Objective, problem, measure, and baseline on the Board |
+| Goal | What keeps the lead working until reached or ended |

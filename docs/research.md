@@ -94,10 +94,8 @@ Open a project and switch to **Laboratory**.
   `roguescientist research experiments` compares the results of a project, and
   `roguescientist research evidence JOB_ID` gives the evidence of one.
 
-The December 6 live checks cover [Titanic and a private Kaggle CPU
-notebook](testing.md#kaggle-titanic-and-a-private-cpu-notebook) and [language
-identification and a hosted Hugging Face CPU
-job](testing.md#hugging-face-language-identification-and-a-hosted-cpu-job).
+Both Kaggle CPU notebooks and hosted Hugging Face CPU jobs have been verified
+end to end on real tasks (Titanic and language identification).
 
 Background: There was a window for all of this, the Research library, with a
 button for each command. In the runs that were watched no person used it for

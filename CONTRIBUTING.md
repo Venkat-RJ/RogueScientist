@@ -93,9 +93,9 @@ when its tests pass. Say in the pull request which of the two you have.
   the reason in the pull request.
 - When the code and a document disagree after your change, bring the
   document up to date in the same pull request.
-- A fault found in a real run is written in
-  [docs/testing.md](docs/testing.md) beside the run it came from: what was
-  seen, and what changed.
+- A fault found in a real run is filed on
+  [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) with
+  what was seen and what changed, and closed only once verified in a live run.
 - Fill in the template GitHub shows you. Its boxes are the checks above
   and the rules under "What a change has to keep".
 

@@ -167,4 +167,4 @@ If the server mode cannot be started, Rogue Scientist starts the CLI for
 each reply with the whole conversation, as it did until 2026-12-09, and
 says so.
 
-[Earlier test results](testing.md)
+[Testing guide](testing.md)
