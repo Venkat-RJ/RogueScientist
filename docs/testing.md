@@ -3,7 +3,7 @@
 How to check a change, run the automated and visual test suites, package the
 Mac app, and verify work in a real run.
 
-For the full check ladder and rules, see [AGENTS.md](../AGENTS.md#how-to-run-and-check).
+For the exact commands and rules, see [AGENTS.md](../AGENTS.md#commands).
 Live-run evidence for fixes and open faults is recorded directly on
 [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) and pull
 requests rather than appended here.

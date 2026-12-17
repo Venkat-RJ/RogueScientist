@@ -1,153 +1,78 @@
 # Contributing
 
-Rogue Scientist is a terminal workspace where one AI model leads research and
-brings in other models, machines and checks. This page says how to change
-it. It is the same for a person and for an agent.
+How to contribute to Rogue Scientist, whether you are a person or a coding
+agent.
 
-## Before a change
+## Before you start
 
-1. Read [docs/philosophy.md](docs/philosophy.md) first (read only for
-   agents; maintained by Venkat).
-2. Read [AGENTS.md](AGENTS.md). It names what to read, the rules, how to
-   run and check a change, and where the code is.
-3. Read "What a change has to keep" below before changing how the product
-   behaves or looks. Most of it was decided after something else was built
-   and judged wrong.
-4. Check open [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues)
-   (`gh issue list --state open`): what you want to repair may already be
-   tracked there. File only legitimate, reproduced issues or concrete
-   findings from real runs, and keep fixed issues open until verified in a
-   live run.
+1. Read [docs/philosophy.md](docs/philosophy.md) first (maintained by Venkat;
+   read only for agents).
+2. Read [AGENTS.md](AGENTS.md) for boundaries, gotchas, and commands.
+3. Check open [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues)
+   (`gh issue list --state open`) and Project #2 (`Rogue Scientist`) before
+   starting bug or feature work.
 
-## Set up
+## Setup
 
-On macOS, with [Bun](https://bun.sh) 1.3.14 or newer:
+On macOS with [Bun](https://bun.sh) 1.3.14+ and `uv` (Python 3.11+):
 
 ```sh
 bun install --frozen-lockfile
 bin/roguescientist --version
 ```
 
-Work in a throwaway home, never in your real one. This starts the program
-with scripted agents and touches nothing of yours:
+Always work in a unique throwaway home, never `~/.roguescientist`:
 
 ```sh
-ROGUESCIENTIST_HOME=/tmp/roguescientist/.home ROGUESCIENTIST_PROVIDERS=sim ROGUESCIENTIST_DISCOVERY=off bin/roguescientist
+ROGUESCIENTIST_HOME=$(mktemp -d /tmp/rs-sim.XXXXXX) ROGUESCIENTIST_PROVIDERS=sim ROGUESCIENTIST_DISCOVERY=off bin/roguescientist
 ```
 
-## Check a change
+## Verification
 
-In this order. Stop at the first that fails.
+Run in order and stop at the first failure:
 
-| Step | Command |
-|---|---|
-| Types | `bun run check` |
-| The test file beside the change | `bun test tests/NAME.test.ts` |
-| The screen, where you changed it | `bun tools/shot.ts` with a list of steps, read at every size you changed |
-| Everything, once before you open a pull request | `bun test` |
+1. **Types and fast guards:** `bun run check && bun test tests/layers.test.ts tests/words.test.ts tests/doc-paths.test.ts`
+2. **Targeted tests:** `bun test tests/NAME.test.ts` (and `pytest tests/hf-job_test.py` for Python worker changes)
+3. **UI captures (when UI changes):** `bun tools/sim-*.ts` or `bun tools/shot.ts` (requires `python3 -m pip install pillow`; inspect captures at every changed size)
+4. **Full suite (before opening a PR):** `bun tools/test-times.ts` (do not edit `src/` while running)
 
-The capture tools (`tools/shot.ts`, `tools/shots.ts`) draw their pictures
-with Python 3 and Pillow, in the fonts macOS ships:
-`python3 -m pip install pillow`. The research tests use `uv` to run Python
-3.11 or newer.
+A new ability or real-run fault fix is complete only once proven by a real
+agent in a live run, not when unit tests pass. State clearly in the PR what
+was verified live versus only held by tests or simulation.
 
-A new ability is done when a real agent has used it in a real run, and not
-when its tests pass. Say in the pull request which of the two you have.
+## What every change must keep
 
-## What a change has to keep
+- **Facts, never advice:** Rogue Scientist returns results, measurements, and
+  refusals of what is out of order; scientific judgment stays with the models.
+- **No arbitrary caps or hardcoded model choices:** No cap ends work except
+  the 1-hour research path budget; nothing hardcodes path counts, preferred
+  models, or machines.
+- **Free compute and read-only external histories:** Never add unapproved paid
+  requests or modify another agent's session files.
+- **Words and UI:** Plain sentences, no em dashes (`tests/words.test.ts`),
+  fixed UI vocabulary (`AGENTS.md`), and a mockup approved before any pane
+  redesign.
 
-- **The tool states facts and gives no advice.** A message from Rogue
-  Scientist to an agent is a result, a fact or a refusal of something out
-  of order. What to do next is the model's to decide.
-- **Nothing ends an agent's work by a count or a cap** that the person did
-  not set. The one exception is the hour of a research path.
-- **Nothing is hardcoded that the model should decide from live facts:**
-  how many paths, which model, which machine.
-- **Agents use free compute only**, and no change may make a paid request
-  the person did not agree to.
-- **Other programs' files are read only.** Rogue Scientist reads the
-  histories of Claude Code, Codex and others and never writes to them.
-- **The words.** Plain sentences. No em dash in interface text or
-  documents. The interface says "Inbox", "conversations", "activity log",
-  "agent", "Remove", "Sub agents" and "research paths".
-- **A redesign of a pane** is shown as a mockup first and built after a
-  yes.
+## Pull requests, branches, and commits
 
-## Where to put it
+- Work on a focused branch (`fix/short-name`, `add/short-name`, `docs/short-name`).
+  One fault or capability per pull request.
+- Commit headline: starts with a verb, at most 72 characters; body explains
+  why and what was observed. Include `Co-Authored-By:` for AI-authored code.
+- Link issues with `Refs #N` while `Awaiting Live Run`; close with `Fixes #N`
+  only after live-run verification.
+- Keep docs in sync with code changes, and fill in
+  [.github/pull_request_template.md](.github/pull_request_template.md).
+- Pull requests are squash-merged into `main` after macOS CI checks pass.
 
-- A model service: one file in `src/providers/`. See
-  [docs/extending.md](docs/extending.md).
-- A machine for jobs: `src/compute/`.
-- Something an agent is told, or a command's answer: `src/commands/`,
-  `src/collab/` (`prompts.ts`), `src/board/`.
-- Something on the screen: the pane in `src/ui/`, with what can be
-  computed as a plain function in `src/ui/kit/` and a test beside it.
+## Privacy and security
 
-## A pull request
-
-- One change, with the test that holds it. A fault and its fix, or one
-  ability: two unrelated changes are two pull requests.
-- Say what you saw: the command you ran, and a capture where the screen
-  changed.
-- When the change decides something about how the product behaves, say
-  the reason in the pull request.
-- When the code and a document disagree after your change, bring the
-  document up to date in the same pull request.
-- A fault found in a real run is filed on
-  [GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) with
-  what was seen and what changed, and closed only once verified in a live run.
-- Fill in the template GitHub shows you. Its boxes are the checks above
-  and the rules under "What a change has to keep".
-
-## Branches and commits
-
-- Work on a branch of your own from `main`, named for what it does:
-  `fix/brief-length`, `add/colab-gpu`, `docs/compute-guide`.
-- The first line of a commit says what the change does, as a sentence that
-  starts with a verb, in at most 72 characters: "Let a brief hold the
-  person's task", not "brief fix" or "update blocks.ts".
-- The lines under it say why, for someone who was not there: what was
-  seen, in which run or test, and what is different now.
-- Code written with an AI agent says so with a `Co-Authored-By:` line
-  naming the model.
-- A comment in the code says why something is as it is, with the run or
-  measurement that showed it where there is one, as the code around it
-  does.
-
-## Review and merge
-
-- The checks on GitHub run the type check and the whole test suite on
-  macOS for every pull request. A pull request with a failing check is not
-  merged.
-- A maintainer reads every pull request before it is merged, against the
-  rules above. A change to how the product behaves needs a maintainer's yes
-  on its reason, not only on its code.
-- Pull requests are merged by squashing, so `main` has one commit for each
-  change, written as under "Branches and commits".
-- A change from a contributor reaches `main` only through a pull request.
-
-## Keys and personal data
-
-- Never commit a key, a token, a sign-in file or a `.env` file, and never
-  paste one into an issue or a pull request.
-- Nothing of a person goes into the repository: no names, home folders,
-  account names or conversations of the person who ran it. Use a throwaway
-  home and made-up projects in tests, captures and documents.
-- A capture for a pull request is taken on a throwaway home
-  (`ROGUESCIENTIST_HOME=/tmp/...`), never on your real one.
+- Never commit keys, tokens, `.env` files, personal usernames, local home
+  paths, session IDs, or private transcripts in code, tests, captures, or
+  GitHub issues/PRs.
+- Report security issues privately via [SECURITY.md](SECURITY.md), not in a
+  public issue.
 
 ## Licence
 
-Rogue Scientist is under the [MIT licence](LICENSE). What you contribute is
-under the same licence.
-
-## Reporting a fault
-
-File only legitimate, reproduced issues on
-[GitHub Issues](https://github.com/Venkat-RJ/RogueScientist/issues) (check
-open issues first). Say what you did, what you saw and what you expected,
-with the version (`roguescientist --version`), the terminal and its size.
-`~/.roguescientist/logs/roguescientist.log` holds internal errors. Leave out
-keys, tokens and anything of a conversation you would not show a stranger.
-Something that lets a file, a reply or a job get past the permission mode
-goes to [SECURITY.md](SECURITY.md) and not to a public issue.
+MIT ([LICENSE](LICENSE)).
