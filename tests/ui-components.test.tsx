@@ -412,6 +412,12 @@ describe("the status bar's key hints", () => {
     expect(statusInfo(66, q)).toBe("allow-all: agents do not ask  ·  Codex 2% of week")
     expect(statusInfo(80, { dir: "~/x", limit: "Codex 34% of 5 h" })).toBe("~/x  ·  Codex 34% of 5 h")
     expect(statusInfo(12, { dir: "~/x", limit: "Codex 34% of 5 h" })).toBe("Codex 34% of 5 h") // the caller crops
+    // four windows, as Antigravity reports, are too long beside the mode: the most used one stands in for them
+    const four = { dir: "/private/tmp/rs-usage-check/proj", mode: "allow-all: agents do not ask",
+      limit: "Antigravity 36% of Gemini week, 44% of Gemini 5 h, 50% of Claude and GPT week, 0% of Claude and GPT 5 h", limitShort: "Antigravity 50% of Claude and GPT week" }
+    expect(statusInfo(111, four)).toBe("allow-all: agents do not ask  ·  Antigravity 50% of Claude and GPT week")
+    expect(statusInfo(200, four)).toBe(`${four.dir}  ·  ${four.mode}  ·  ${four.limit}`)
+    expect(statusInfo(40, four)).toBe("allow-all: agents do not ask")
   })
 
   test("changed keys are shown as set, and Esc is called what it does in each mode", () => {

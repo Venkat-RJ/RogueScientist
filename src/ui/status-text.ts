@@ -42,13 +42,15 @@ export const MODE_HELP: Record<PermissionMode, string> = {
 /** How the status bar names the mode of the conversation in focus. `ask` is the quiet one and is not named. */
 export const MODE_SAID: Record<PermissionMode, string> = { "allow-all": "allow-all: agents do not ask", ask: "ask", "accept-edits": "accept-edits", "read-only": "read-only" }
 
-export function statusInfo(room: number, p: { dir: string; panes?: string; zoom?: { long: string; short: string }; mode?: string; limit?: string }): string {
+export function statusInfo(room: number, p: { dir: string; panes?: string; zoom?: { long: string; short: string }; mode?: string; limit?: string; limitShort?: string }): string {
   const join = (...parts: Array<string | undefined>) => parts.filter(Boolean).join(SEP)
   const forms = [
     // how much of an agent's allowance is used changes as agents work, and the directory does not: the directory
-    // gives way first, the allowance (while it is not pressing; then the caller keeps it apart) next
+    // gives way first, then every window of the allowance but its most used (while it is not pressing; then the
+    // caller keeps it apart), then the allowance
     join(p.dir, p.panes, p.zoom?.long, p.mode, p.limit),
     join(p.panes, p.zoom?.long, p.mode, p.limit),
+    join(p.panes, p.zoom?.long, p.mode, p.limitShort ?? p.limit),
     join(p.panes, p.zoom?.long, p.mode),
     join(p.panes, p.zoom?.short, p.mode),
     join(p.zoom?.short, p.mode),

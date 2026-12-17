@@ -186,15 +186,28 @@ says, and nothing is estimated. Codex reports its windows together (the share
 used of a 5 hour and a weekly window, each with the time it starts afresh);
 Claude Code reports one window at a time; Antigravity writes a used-up
 allowance as an ordinary reply, which is read as the notice it is and not as
-an answer. `src/core/limits.ts` makes all of them into named windows, the
+an answer, and `agy usage` prints four windows, a week and five hours for
+each of its two groups of models ("Gemini" and "Claude and GPT"), which are
+read when Rogue Scientist starts and after each turn of Antigravity
+(`antigravityUsage`). `src/core/limits.ts` makes all of them into named windows, the
 lab keeps the last word for each agent (and in the store, so a restart still
 knows it), and an update replaces only the windows it names. No research path
 is started on a provider whose limit is reached, until the window it named
-has passed. The status line
+has passed. One group of Antigravity used up is not a limit of the provider,
+since the other group still answers: the lead reads it beside Antigravity in
+the list of models it may give a path, with the time the window starts afresh
+(`fullWindowsWords`). The status line
 shows the allowance of the agent in focus as its last part, which gives way
-after the directory. From 80 percent used, or once an agent says a limit is
+after the directory, first to its most used window alone and then whole.
+Of an agent that counts its models apart, only the windows of the model in
+use are shown: a window's name says its group ("Gemini 5 h", Claude's "week
+(Opus)"), and it holds for a model whose id has a word of that group
+(`windowsOf`). On the welcome screen the model in use is the one a new
+conversation would start with.
+From 80 percent used, or once an agent says a limit is
 reached, the line is coloured, says when the window resets, is kept at every
-width, and is that agent's whatever pane is in focus; a reached limit is also
+width (the most used window alone where the whole does not fit), and is that
+agent's whatever pane is in focus; a reached limit is also
 written to the activity log. `roguescientist status` lists the same, with the time the
 agent said it.
 

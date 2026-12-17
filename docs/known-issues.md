@@ -1807,6 +1807,20 @@ by GPT via Codex.
   distinct notes and long lists of shared terms could take much longer.
   The earlier real-pixel check was on a saved Santa run in Ghostty.
   The current checks use simulated agents and terminal captures.
+- **Antigravity's windows** (December 17). On a throwaway home with the
+  real `agy`, the four windows of `agy usage` were read at the start, and
+  the status line showed "Antigravity 50% of Claude and GPT week" at 200
+  and 120 columns (at 80 the line keeps the mode and lets the allowance go,
+  as it does for Codex). One turn of `gemini-4-neon-low` (13,584 tokens in)
+  ended at 14:10:46 and the windows were kept again at 14:10:54, the time
+  `agy usage` took. No figure moved: one short turn is under a whole
+  percent of a window. The bar now says only the windows of the model in
+  use: "Antigravity 44% of Gemini 5 h" on a Gemini conversation restored
+  and on the welcome screen, where it said "50% of Claude and GPT week"
+  before. The windows reach the bar only once the services are checked,
+  between 4 and 14 seconds after the start, even when the store holds them
+  from before. The lead told of one group used up is covered by
+  `tests/limits.test.ts` only.
 
 ## Untested
 

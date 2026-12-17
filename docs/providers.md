@@ -63,7 +63,9 @@ catalog; the interactive workspace handles delegation.
 
 **Google via Antigravity.** Rogue Scientist checks `agy usage` and lists
 the models from `agy models` in every project. Select it as lead or
-helper.
+helper. The share used of the four windows `agy usage` prints (a week and
+five hours, for Gemini and for Claude and GPT) is read at the start and
+after each turn, and shown like Codex's and Claude's.
 
 **Claude subscription.** Rogue Scientist uses one tool-disabled CLI turn
 per model request.

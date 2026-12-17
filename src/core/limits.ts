@@ -72,6 +72,47 @@ export function antigravityLimit(text: string | undefined, now: number): (Update
   return { windows: ms > 0 ? [{ name: "quota", usedPercent: 100, resetsAt: now + ms }] : [], reached: m[1]!.toLowerCase(), said }
 }
 
+const HOURS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, eight: 8, ten: 10, twelve: 12, "twenty-four": 24 }
+
+/**
+ * What `agy usage` prints of Antigravity's allowance, one window to a line: the group of models it counts, the
+ * window and what is left of it, and when it starts afresh, apart by tabs ("Gemini Models\tFive Hour Limit
+ * Remaining\t56%\t2026-12-17T10:39:42Z"; seen 2026-12-17, with "Claude and GPT models" counted apart from the
+ * Gemini ones). Each line becomes a window named by its group and its length ("Gemini 5 h"), so the two groups do
+ * not stand in for each other. Rogue Scientist read the command only to know the person is signed in, and so knew
+ * nothing of the allowance until a reply said it was used up.
+ *
+ * Every window with room left takes back a limit said before. One used up says nothing of the whole: the other
+ * group's models may still work.
+ */
+export function antigravityUsage(stdout: string): Update | undefined {
+  const windows: LimitWindow[] = []
+  for (const line of stdout.split(/\r?\n/)) {
+    const [group, label, left, reset] = line.split("\t").map(s => s.trim())
+    const pct = /^(\d+(?:\.\d+)?)%$/.exec(left ?? "")
+    if (!group || !label || !pct || !/remaining/i.test(label)) continue
+    const span = label.replace(/\s*limit\s*remaining\s*$/i, "").trim()
+    const hours = /^([\w-]+)[\s-]+hours?$/i.exec(span)
+    const n = hours ? (Number(hours[1]) || HOURS[hours[1]!.toLowerCase()]) : undefined
+    const length = n ? windowName(n * 60)! : /^weekly$/i.test(span) ? "week" : /^daily$/i.test(span) ? "day" : /^monthly$/i.test(span) ? "month" : span.toLowerCase()
+    const resetsAt = reset ? Date.parse(reset) : NaN
+    windows.push({ name: `${group.replace(/\s+models?$/i, "")} ${length}`, usedPercent: Math.max(0, Math.min(100, 100 - Number(pct[1]))), ...(Number.isFinite(resetsAt) ? { resetsAt } : {}) })
+  }
+  if (!windows.length) return undefined
+  return { windows, ...(windows.every(w => w.usedPercent < 100) ? { reached: null } : {}) }
+}
+
+/**
+ * The windows of an agent that are used up while the agent as a whole is not held to a limit, as the one that leads
+ * reads them beside the agent: "; its Claude and GPT week window is used up, back 23 Dec, 21:08". An agent counts
+ * some of its models apart (Antigravity), and a path on another of its models may still work.
+ */
+export function fullWindowsWords(l: Limits | undefined, now: number, when: (ms: number) => string): string {
+  const full = (l?.windows ?? []).filter(w => w.usedPercent >= 100 && w.resetsAt !== undefined && w.resetsAt > now)
+  if (!full.length) return ""
+  return `; ${full.map(w => `its ${w.name} window is used up, back ${when(w.resetsAt!)}`).join("; ")}`
+}
+
 /**
  * Whether a limit an agent said is reached still holds. It does not when every window that was used up has passed
  * its reset: an agent that sends no word when its allowance is back (Antigravity) would stay "reached" for ever.
@@ -115,19 +156,38 @@ export function mergeLimits(old: Limits | undefined, update: Update, at: number)
   return { windows: windows.filter(w => w.resetsAt === undefined || w.resetsAt > at), ...(reached ? { reached } : {}), at }
 }
 
+const SPAN = new Set(["h", "min", "week", "day", "days", "short", "long", "window", "and", "quota", "plan"])
+const wordsOf = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(w => w && !/^\d+$/.test(w))
+/** The words of a window's name that say which models it counts: "gemini" of "Gemini 5 h", "opus" of "week (Opus)", none of "5 h". */
+const groupOf = (name: string) => wordsOf(name).filter(w => !SPAN.has(w))
+/**
+ * The windows that count one model. Antigravity counts its models in two groups and Claude Code keeps a week for
+ * Opus apart; such a window is named by its group, and holds for a model whose id has a word of that name. A window
+ * of no group holds for every model. A model that is of no group named keeps every window, as does no model.
+ */
+export function windowsOf(l: Limits | undefined, model: string | undefined): Limits | undefined {
+  if (!l || !model) return l
+  const own = new Set(wordsOf(model))
+  if (!l.windows.some(w => groupOf(w.name).some(g => own.has(g)))) return l
+  return { ...l, windows: l.windows.filter(w => { const g = groupOf(w.name); return !g.length || g.some(x => own.has(x)) }) }
+}
+
 /**
  * What the status line says of an agent's allowance: every window it reported, the reset time when one is nearly
- * used up, and that a limit is reached. Urgent from 80 percent on. Nothing when nothing is known.
+ * used up, and that a limit is reached. Urgent from 80 percent on. Nothing when nothing is known. `short` is the
+ * most used window alone, for a bar too narrow for all of them: Antigravity reports four.
  */
-export function limitsLine(agent: string, l: Limits | undefined, now: number, clock: (ms: number) => string): { text: string; urgent: boolean } | undefined {
+export function limitsLine(agent: string, l: Limits | undefined, now: number, clock: (ms: number) => string): { text: string; short: string; urgent: boolean } | undefined {
   if (!l) return undefined
   const live = l.windows.filter(w => w.resetsAt === undefined || w.resetsAt > now)
   if (stillReached(l, now)) {
     const next = live.filter(w => w.usedPercent >= 100 && w.resetsAt).map(w => w.resetsAt!).sort((a, b) => a - b)[0]
-    return { text: `${agent} limit reached${next ? `, resets ${clock(next)}` : ""}`, urgent: true }
+    const text = `${agent} limit reached${next ? `, resets ${clock(next)}` : ""}`
+    return { text, short: text, urgent: true }
   }
   if (!live.length) return undefined
   const top = live.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a))
   const urgent = top.usedPercent >= 80
-  return { text: `${agent} ${live.map(w => `${Math.round(w.usedPercent)}% of ${w.name}`).join(", ")}${urgent && top.resetsAt ? ` (resets ${clock(top.resetsAt)})` : ""}`, urgent }
+  const resets = urgent && top.resetsAt ? ` (resets ${clock(top.resetsAt)})` : ""
+  return { text: `${agent} ${live.map(w => `${Math.round(w.usedPercent)}% of ${w.name}`).join(", ")}${resets}`, short: `${agent} ${Math.round(top.usedPercent)}% of ${top.name}${resets}`, urgent }
 }

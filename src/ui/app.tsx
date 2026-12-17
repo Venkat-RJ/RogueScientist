@@ -17,7 +17,7 @@ import { SWITCHED_TO_GENERAL } from "../core/blocks"
 import { ActiveContext, AppContext, ThemeContext, chordLabel, keyboard, matches, plain, useApp as useContextApp, useTheme, useTopic, type App as AppApi, type Mode, type OverlayName, type OverlayState } from "./context"
 import { themeByName } from "../config/theme"
 import { BOLD, clock, crop, cropStart, LineInput, pad } from "./primitives"
-import { limitsLine } from "../core/limits"
+import { limitsLine, windowsOf } from "../core/limits"
 import { useOutside, type Terminal } from "./outside"
 import { basename } from "node:path"
 import { messageRows, modeEscape, MODE_SAID, statusHints, statusInfo } from "./status-text"
@@ -349,15 +349,19 @@ function StatusBar({ width, height, mode, toast }: { width: number; height: numb
   // How much of an agent's allowance is used, as the agent last said: a limit reached or nearly reached, of any
   // agent, comes first and is kept in every width; otherwise that of the agent in focus, as the first part to go.
   const now = Date.now()
-  const inFocus = pane?.content.type === "session" ? app.lab.session(pane.content.sessionId)?.record.provider : undefined
-  const allowances = [...app.lab.providers.values()].flatMap(p => { const line = limitsLine(p.name, app.lab.limits.get(p.id), now, ms => clock(ms, now)); return line ? [{ id: p.id, ...line }] : [] })
+  // the agent and model of the conversation in focus, or those a new one would start with: of an agent that counts
+  // its models in groups (Antigravity), the windows of that model's group are the ones said
+  const focus = pane?.content.type === "session" ? app.lab.session(pane.content.sessionId)?.record : pane?.content.type === "new" ? app.lab.defaultTarget(pane.content.target) : undefined
+  const inFocus = focus?.provider
+  const allowances = [...app.lab.providers.values()].flatMap(p => { const line = limitsLine(p.name, windowsOf(app.lab.limits.get(p.id), p.id === inFocus ? focus?.model : undefined), now, ms => clock(ms, now)); return line ? [{ id: p.id, ...line }] : [] })
   const allowance = allowances.find(a => a.urgent) ?? allowances.find(a => a.id === inFocus) ?? allowances[0]
-  const pressing = allowance?.urgent ? allowance.text : undefined
+  let pressing = allowance?.urgent ? allowance.text : undefined
   const parts = {
     dir: tildify(tab.cwd), panes: n > 1 ? `${n} panes${hidden ? ` (${hidden} hidden)` : ""}` : undefined,
     zoom: tab.zoomed ? { long: `maximized (${chordLabel(k.leader)} z restores)`, short: "maximized" } : undefined,
     mode: permission !== "ask" ? MODE_SAID[permission] : undefined,
     limit: allowance && !allowance.urgent ? allowance.text : undefined,
+    limitShort: allowance && !allowance.urgent ? allowance.short : undefined,
   }
   const info = [pressing, statusInfo(Infinity, parts)].filter(Boolean).join("  ·  ")
   const inTerminal = !app.overlay && app.workspace.focused?.content.type === "terminal"
@@ -373,6 +377,8 @@ function StatusBar({ width, height, mode, toast }: { width: number; height: numb
   const left = inline ? Bun.stringWidth(inline) : Math.min(Bun.stringWidth(info), Math.floor(width * 0.45))
   const hints = mode !== "normal" ? modeEscape(mode) : statusHints(inline ? width - left - 5 : Math.max(width - left - 5, Math.min(30, Math.floor(width * 0.45))), k, { terminal: inTerminal })
   const room = Math.max(4, width - Bun.stringWidth(hints) - 4 - badge)
+  // a pressing allowance too long for the bar says its most used window alone, so its reset time is not cropped off
+  if (pressing && allowance && Bun.stringWidth(pressing) > room - 1) pressing = allowance.short
   const tone = toast ? (toast.tone === "error" ? c.error : toast.tone === "good" ? c.good : c.text) : c.muted
   return <>
     <box height={1} flexShrink={0} flexDirection="row" backgroundColor={c.panel} paddingRight={1}>

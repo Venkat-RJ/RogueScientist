@@ -12,7 +12,7 @@ import { clockAt, clockLine, dollars } from "./format"
 import { priceOf } from "./prices"
 import { spentBefore } from "./spent"
 import { Bus } from "./bus"
-import { mergeLimits, namedATime, stillReached } from "./limits"
+import { fullWindowsWords, mergeLimits, namedATime, stillReached } from "./limits"
 import { findItem, lastAssistantText, reduceItems, settleOpen } from "./reduce"
 import { Store } from "../store/db"
 import { tildify } from "../store/paths"
@@ -220,6 +220,13 @@ export class Lab {
             const l = mergeLimits(undefined, { windows: known.windows, ...(stillReached(known, Date.now()) ? { reached: known.reached } : {}) }, Date.now())
             this.limits.set(p.id, { ...l, at: typeof known.at === "number" ? known.at : l.at }); this.bus.emit("limits")
           }
+          // what the agent's own program said of its allowance while it was checked: fresher than the last word kept
+          if (a.limits?.windows.length) {
+            const l = mergeLimits(this.limits.get(p.id), a.limits, Date.now())
+            this.limits.set(p.id, l)
+            try { this.store.set(`limits:${p.id}`, l) } catch { /* said again at the next look */ }
+            this.bus.emit("limits")
+          }
           try {
             const models = await p.listModels()
             if (this.providers !== registry || this.stopped) return
@@ -312,7 +319,7 @@ export class Lab {
       const l = this.limits.get(p.id), now = Date.now()
       const back = l?.windows.filter(w => w.usedPercent >= 100 && w.resetsAt !== undefined && w.resetsAt > now).map(w => w.resetsAt!).sort((a, b) => a - b)[0]
       const when = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
-      const used = l && stillReached(l, now) ? `; it said on ${when(l.at)} that a usage limit of its is reached (${l.reached})${back ? `, back ${when(back)}` : namedATime(l, now) ? "" : ", and named no time: whether that holds now is not known"}` : ""
+      const used = l && stillReached(l, now) ? `; it said on ${when(l.at)} that a usage limit of its is reached (${l.reached})${back ? `, back ${when(back)}` : namedATime(l, now) ? "" : ", and named no time: whether that holds now is not known"}` : fullWindowsWords(l, now, when)
       // A lead told to begin with the light models of each family and to know them "from what is said of each in the
       // list" read "sonnet, opus, haiku, fable" and started fable as a light one, the heaviest of the four by its maker's
       // price (a live run, 2026-12-16). The price is a fact Rogue Scientist holds (prices.ts); which model to take stays the lead's.

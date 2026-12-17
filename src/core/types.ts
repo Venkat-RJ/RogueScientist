@@ -40,6 +40,8 @@ export interface Availability {
   detail: string
   /** Set when the integration is intentionally left unconfigured (unclear billing, missing key …). */
   blocked?: string
+  /** What the agent's own program said of its allowance while it was checked (Antigravity's `agy usage`). */
+  limits?: { windows: LimitWindow[]; reached?: string | null }
 }
 
 export type ModelCategory = "native" | "hosted" | "open-weight" | "local" | "custom" | "simulated"

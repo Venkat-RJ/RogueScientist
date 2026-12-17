@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { localClientPath, localClientSearchPath } from "../discovery/local-login"
 import type { AgentEvent, AgentSession, Availability, ModelInfo, OpenOptions, PermissionOption, Provider, ToolKind } from "../core/types"
-import { antigravityLimit } from "../core/limits"
+import { antigravityLimit, antigravityUsage } from "../core/limits"
 import { CLIENT_INFO, Emitter, reportUnread } from "./emitter"
 import { asText, list, num, obj, str } from "../core/json"
 import { endChild, ownFirst, readLines, requireCwd } from "../core/process"
@@ -166,6 +166,7 @@ class AntigravitySession implements AgentSession {
     this.request("session/prompt", { sessionId: this.sessionId, prompt: blocks }).then(res => {
       this.settle()
       this.busy = false
+      void this.readUsage()
       const used = antigravityUsed(res.usage)
       if (used) this.em.emit({ type: "usage", usage: {}, used })
       const reason = res.stopReason
@@ -298,6 +299,18 @@ class AntigravitySession implements AgentSession {
     for (const [id, ask] of [...this.asks]) { this.asks.delete(id); this.write({ id: ask.rpcId, result: { outcome: { outcome: "cancelled" } } }) }
     this.write({ method: "session/cancel", params: { sessionId: this.sessionId } })
   }
+  /**
+   * What is left of the allowance after a turn, as `agy usage` says it: Antigravity sends nothing of it while it
+   * works, as Codex and Claude Code do. Once a turn, so the screen and the one that leads know it as they know theirs.
+   */
+  private async readUsage() {
+    const path = localClientPath("agy")
+    if (!path || this.closed) return
+    try {
+      const u = antigravityUsage((await probe(path, "usage")).stdout)
+      if (u && !this.closed) this.em.emit({ type: "limits", windows: u.windows, ...(u.reached !== undefined ? { reached: u.reached } : {}) })
+    } catch { /* read again after the next turn */ }
+  }
   private selectModel(model: string) {
     return this.request("session/set_model", { sessionId: this.sessionId, modelId: model }, 15_000)
   }
@@ -341,8 +354,10 @@ export const antigravityProvider: Provider = {
     let signedOut = false
     try {
       const { stdout } = await probe(path, "usage")
-      if (/^[^\t\n]+\t[^\t\n]*remaining\t\d+(?:\.\d+)?%/im.test(stdout))
-        return { installed: true, path, auth: "ok", localLogin: "Antigravity", detail: "Google sign-in confirmed by Antigravity CLI." }
+      if (/^[^\t\n]+\t[^\t\n]*remaining\t\d+(?:\.\d+)?%/im.test(stdout)) {
+        const limits = antigravityUsage(stdout)
+        return { installed: true, path, auth: "ok", localLogin: "Antigravity", detail: "Google sign-in confirmed by Antigravity CLI.", ...(limits ? { limits } : {}) }
+      }
       signedOut = /signed out|not (?:logged|signed) in|please (?:log|sign) in|agy auth login/i.test(stdout)
     } catch (e) {
       const err = e as { stderr?: string; stdout?: string }
