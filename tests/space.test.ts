@@ -176,9 +176,10 @@ describe("exploration space math (board/space.ts)", () => {
     expect(sp.basinOf[5]).not.toBe(sp.basinOf[0])
     expect(sp.basinOf[5]).not.toBe(sp.basinOf[2])
 
-    // Novelty: r3 jumped to an orthogonal region (~0.9), while r4/r5 repeated r1 (~0.001)
+    // Dense vectors can change the map but the word comparison reaching the lead is stable.
     expect(sp.novelty[2]!).toBeGreaterThan(0.8)
-    expect(sp.novelty[3]!).toBeLessThan(0.05)
+    expect(sp.novelty).toEqual(spaceOf(pts).novelty)
+    expect(sp.novelty[3]!).toBeLessThan(sp.novelty[2]!)
     expect(sp.novelty[4]!).toBeLessThan(0.05)
     expect(noveltyLine(sp)).toContain("came close to an earlier try")
 
@@ -724,7 +725,7 @@ describe("approaches, Information yield, Model territory and the charts (ui/kit/
     for (const w of [30, 40, 60, 98]) for (const r of yieldRows(sp, ap, w, 10)) expect(Bun.stringWidth(textOf(r))).toBeLessThanOrEqual(w)
   })
 
-  test("Model territory: each maker's own area, the share more than one reached, from where its tries lie", () => {
+  test("Model territory: each maker's exclusive approaches are independent of display coordinates", () => {
     const pts = marked([
       ...[100, 98, 96, 94].map((v, k) => tryOf(k, "greedy tour of the reindeer stables by nearest chimney", v, A)),
       ...[99, 95, 91, 88].map((v, k) => tryOf(4 + k, "beam search over sleigh routes with pruned frontier", v, B)),
@@ -739,14 +740,17 @@ describe("approaches, Information yield, Model territory and the charts (ui/kit/
     expect(t.shared).toBe(0)
     expect(t.own[0]! + t.own[1]!).toBe(t.reached)
     const rows = territoryRows(t, ap, 70).map(textOf)
-    expect(rows[0]!.split(/\s{2,}/)).toEqual(["Model", "Tries", "New bests", "Own area", "Approaches"])
-    expect(rows).toContain("0% of the area was reached by more than one model.")
-    expect(rows).toContain("No approach was tried by more than one model.")
-    // all on one spot: every cell is shared, and none is either's own
+    expect(rows[0]!.split(/\s{2,}/)).toEqual(["Maker", "Tries", "New bests", "Own share", "Approaches"])
+    expect(rows).toContain("Own share counts approaches tried only by that maker.")
+    expect(rows).toContain("No approach was tried by more than one maker.")
+    // Putting two distinct methods at the same pixel cannot change their ownership.
     const together = territoriesOf({ ...sp, at: sp.points.map(() => [0.5, 0.5] as const) }, ap)
-    expect(together.shared).toBe(together.reached)
-    expect(together.own).toEqual([0, 0])
-    expect(territoryRows(together, ap, 70).map(textOf)).toContain("100% of the area was reached by more than one model.")
+    expect(together.shared).toBe(0)
+    expect(together.own).toEqual([1, 1])
+    const repeated = spaceOf(Array.from({ length: 501 }, (_, k) => tryOf(k, "identical method", 1, k ? A : B)))
+    const shared = territoriesOf(repeated, approachesOf(repeated))
+    expect(shared.shared).toBe(1)
+    expect(shared.own).toEqual([0, 0])
     // a run of one maker says so
     const one = spaceOf(pts.slice(0, 4), { goal: "min" })
     expect(territoryRows(territoriesOf(one, approachesOf(one)), approachesOf(one), 70).map(textOf)).toContain("Every try was by Claude.")
@@ -754,7 +758,7 @@ describe("approaches, Information yield, Model territory and the charts (ui/kit/
     for (const w of [24, 40, 70]) for (const r of territoryRows(t, ap, w)) expect(Bun.stringWidth(textOf(r))).toBeLessThanOrEqual(w)
     // and a line wider than the room goes on at its words on the next row, none of them lost
     const narrow = territoryRows(t, ap, 30).map(textOf)
-    expect(narrow.join(" ").replace(/\s+/g, " ")).toContain("0% of the area was reached by more than one model.")
+    expect(narrow.join(" ").replace(/\s+/g, " ")).toContain("Own share counts approaches tried only by that maker.")
     // the picture: Claude's colour where its tries are, the page's where no try is
     const px = drawTerritory(apart, t, 100, 100, true, [0, 0, 0])
     expect(px.byteLength).toBe(100 * 100 * 4)
@@ -771,7 +775,7 @@ describe("approaches, Information yield, Model territory and the charts (ui/kit/
     const inBars = bars.n.reduce((a, b) => a + b, 0)
     expect(bars.scored).toBe(400)
     // the bars begin at the score 95 of every 100 tries beat
-    expect(inBars).toBeGreaterThanOrEqual(380)
+    expect(inBars).toBe(bars.scored)
     expect(bars.to).toBe(sp.bestScore!)
     const axis = barsAxis(bars, 40)
     expect(Bun.stringWidth(axis)).toBe(40)

@@ -3,12 +3,9 @@
  * the part of the map its tries cover, as figures and as a picture. Shown to the owner as a mockup and built at their
  * yes on 2026-12-17, from a picture of model territories they brought ("i want this too").
  *
- * A maker's area is the cells of a grid over the map that hold a try of it, with the cells round them, so that a try
- * alone is a small patch. A cell only one maker reached is its own area; one that more than one reached is shared.
- * Not a hull round all its tries: on the Santa run Claude's tries are all over the map, and a hull would cover the
- * whole of it; on the sample each model's tries sit in clusters apart, which a hull would join across the gaps and
- * show as overlapping where they do not.
+ * Percentages come from distinct attempted approaches. The grid is for drawing only.
  */
+import { attemptKey } from "../../board/novelty"
 import { agentMark } from "../../core/marks"
 import type { ExplorationSpace } from "../../board/space"
 import { wrapLine } from "../request-text"
@@ -48,10 +45,10 @@ export interface Territory {
 export interface Territories {
   /** The makers, most tries first. */
   list: Territory[]
-  /** Cells of the grid any maker reached, and those more than one did. */
+  /** Distinct approaches tried, and those with more than one maker. */
   reached: number
   shared: number
-  /** The cells only that maker reached, in the order of `list`. */
+  /** Exclusive approaches for each maker in list order. */
   own: number[]
   /** The approaches tried by more than one maker. */
   approachesShared: number
@@ -62,41 +59,52 @@ const cellOf = (space: ExplorationSpace, i: number): readonly [number, number] =
   return [Math.max(0, Math.min(G - 1, Math.floor(vx * G))), Math.max(0, Math.min(G - 1, Math.floor(vy * G)))] as const
 }
 
-/** Each maker's tries and area on the map, and how much of it is its own. */
+/** Each maker's attempts, display outline and exclusive approaches. */
 export function territoriesOf(space: ExplorationSpace, ap: Approaches): Territories {
   const merge = new Set(ap.merges.members)
   const by = new Map<string, Territory>()
+  const anchors = new Map<string, number>()
+  const drawn = new Map<string, Set<number>>()
   space.points.forEach((p, i) => {
-    if (p.kind !== "attempt") return
+    if (p.kind !== "attempt" || p.outside) return
     const m = agentMark(p.agent)
     let t = by.get(m.short)
     if (!t) by.set(m.short, t = { name: m.short, glyph: m.glyph, color: m.color, tries: 0, bests: 0, basins: new Set(), triesAt: [], mask: new Uint8Array(G * G), field: new Float32Array(G * G) })
-    t.tries++; t.triesAt.push(i)
+    t.tries++
     if (!merge.has(i)) t.basins.add(space.basinOf[i]!)
-    const [gx, gy] = cellOf(space, i)
+    // One location per note, before the map spreads repeated points apart for display.
+    const key = attemptKey(p) || p.id
+    const anchor = anchors.get(key) ?? i
+    anchors.set(key, anchor)
+    const seen = drawn.get(m.short) ?? new Set<number>()
+    if (seen.has(anchor)) return
+    drawn.set(m.short, seen)
+    seen.add(anchor)
+    t.triesAt.push(anchor)
+    const [gx, gy] = cellOf(space, anchor)
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       const x = gx + dx, y = gy + dy
       if (x >= 0 && y >= 0 && x < G && y < G) t.mask[y * G + x] = 1
     }
   })
-  for (const i of bestSteps(space).slice(1)) { const t = by.get(agentMark(space.points[i]!.agent).short); if (t) t.bests++ }
+  for (const i of bestSteps(space).slice(1)) { const t = by.get(agentMark(space.points[i]!.agent).short); if (t && space.points[i]!.isNewBest) t.bests++ }
   const list = [...by.values()].sort((a, b) => b.tries - a.tries || a.name.localeCompare(b.name))
   for (const t of list) for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
     let s = 0
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = x + dx, Y = y + dy; if (X >= 0 && Y >= 0 && X < G && Y < G) s += t.mask[Y * G + X]! }
     t.field[y * G + x] = s / 9
   }
-  let reached = 0, shared = 0
+  // The map illustrates locations. Counts come from the groups before projection.
   const own = list.map(() => 0)
-  for (let k = 0; k < G * G; k++) {
-    let who = -1, n = 0
-    list.forEach((t, j) => { if (t.mask[k]) { n++; who = j } })
-    if (!n) continue
+  let reached = 0, shared = 0
+  for (const a of ap.list) {
+    const makers = list.flatMap((t, i) => t.basins.has(a.basin) ? [i] : [])
+    if (!makers.length) continue
     reached++
-    if (n > 1) shared++; else own[who]!++
+    if (makers.length > 1) shared++
+    else own[makers[0]!]!++
   }
-  const approachesShared = ap.list.filter(a => list.filter(t => t.basins.has(a.basin)).length > 1).length
-  return { list, reached, shared, own, approachesShared }
+  return { list, reached, shared, own, approachesShared: shared }
 }
 
 /** The approaches a maker's tries fell in. */
@@ -104,25 +112,25 @@ export const approachesOfMaker = (t: Territory, ap: Approaches) => ap.list.filte
 const pct = (n: number, of: number) => `${of ? Math.round((100 * n) / of) : 0}%`
 
 /**
- * The rows beside the picture: a row to each maker (its tries, the new bests it set, the share of the area only it
- * reached, the approaches it tried), then how much of the area and how many approaches more than one maker reached.
+ * The rows beside the picture: a row to each maker (its tries, the new bests it set, the share of approaches only it
+ * tried and its total approaches), then the number tried by more than one maker.
  */
 export function territoryRows(t: Territories, ap: Approaches, width: number): SpaceRow[] {
   if (!t.list.length) return []
   const nameW = Math.max(8, ...t.list.map(x => wide(x.name) + 4))
   const triesW = Math.max(7, ...t.list.map(x => wide(count(x.tries)) + 2))
-  const cols: Array<[string, number]> = [["Tries", triesW], ["New bests", 11], ["Own area", 10], ["Approaches", 12]]
+  const cols: Array<[string, number]> = [["Tries", triesW], ["New bests", 11], ["Own share", 11], ["Approaches", 12]]
   // the columns at the right give way first where the room is short
   while (cols.length > 1 && nameW + cols.reduce((n, [, w]) => n + w, 0) > width) cols.pop()
   const has = (name: string) => cols.some(([n]) => n === name)
-  const rows: SpaceRow[] = [{ key: "t-head", parts: [{ t: "Model".padEnd(nameW) + cols.map(([n, w]) => padLeft(n, w)).join(""), tone: "faint" }] }]
+  const rows: SpaceRow[] = [{ key: "t-head", parts: [{ t: "Maker".padEnd(nameW) + cols.map(([n, w]) => padLeft(n, w)).join(""), tone: "faint" }] }]
   t.list.forEach((x, j) => rows.push({
     key: `t${x.name}`,
     parts: [
       { t: x.glyph + " ", color: x.color }, { t: x.name.padEnd(nameW - 2), tone: "text", ...(x.bests ? { bold: true } : {}) },
       { t: padLeft(count(x.tries), triesW), tone: "muted" },
       ...(has("New bests") ? [{ t: padLeft(x.bests ? count(x.bests) : "·", 11), tone: x.bests ? "good" as const : "faint" as const }] : []),
-      ...(has("Own area") ? [{ t: padLeft(pct(t.own[j]!, t.reached), 10), tone: "text" as const }] : []),
+      ...(has("Own share") ? [{ t: padLeft(pct(t.own[j]!, t.reached), 11), tone: "text" as const }] : []),
       ...(has("Approaches") ? [{ t: padLeft(String(approachesOfMaker(x, ap)), 12), tone: "muted" as const }] : []),
     ],
   }))
@@ -130,8 +138,8 @@ export function territoryRows(t: Territories, ap: Approaches, width: number): Sp
   // a line wider than the room goes on at its words
   const said = (key: string, text: string) => wrapLine(text, Math.max(8, width)).forEach((line, n) => rows.push({ key: `${key}${n}`, parts: [{ t: fit(line.trimEnd(), width), tone: "muted" }] }))
   if (t.list.length < 2) { said("t-one", `Every try was by ${t.list[0]!.name}.`); return rows }
-  said("t-shared", `${pct(t.shared, t.reached)} of the area was reached by more than one model.`)
-  said("t-apps", t.approachesShared ? `${count(t.approachesShared)} of ${count(ap.list.length)} approaches were tried by more than one model.` : "No approach was tried by more than one model.")
+  said("t-shared", "Own share counts approaches tried only by that maker.")
+  said("t-apps", t.approachesShared ? `More than one maker tried ${count(t.approachesShared)} of ${count(t.reached)} ${t.reached === 1 ? "approach" : "approaches"}.` : "No approach was tried by more than one maker.")
   return rows
 }
 

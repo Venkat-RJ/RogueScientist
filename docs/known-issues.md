@@ -1793,36 +1793,20 @@ by GPT via Codex.
   `roguescientist compute wait`.
 - **`delegate_paths` held back from a conversation that may not start
   paths.** Covered by `tests/primitives.test.ts` only.
-- **The exploration space** (December 16). The Analytics page, the space in
-  `roguescientist lines` and the novelty sentence at a plateau have been
-  seen only with the simulated agent and `tools/sim-lines.ts`, up to
-  100,000 attempts. The embedding services have been reached only through a
-  stand-in in `tests/space.test.ts` and are strictly opt-in (nothing is sent
-  to Google or NVIDIA unless explicitly configured in settings or
-  environment). `src/ui/kit/lines-view.ts`, the page before, is still in the
-  code and tested, and nothing draws it; `tools/sim-lines.ts` no longer takes
-  `--tasks`. The zoom and the box under the pointer have been driven only by
-  `tools/shot.ts` and looked at in captures in half blocks, not by a hand in
-  Ghostty. The page as built on December 17 (approaches, Information yield,
-  Model territory, the charts) has been looked at in real pixels in Ghostty
-  only on a copy of the Santa run's record, opened with the simulated agent,
-  and no agent has worked while it was open. An approach is called by the
-  first descriptive clause of its best note (path prefixes and stock clauses
-  repeated across 3+ paths stripped), and two alike take the next clause, up
-  to four; two whose first four clauses match still read alike. Own area in
-  Model territory is measured on a grid of 48 by 48 over the whole map, so a
-  finer grid would give each maker more area of its own, and a zoom does not
-  change it. Information yield reads scored attempts in the last quarter of
-  the run, leaving out unscored diagnostic or reference notes. By words, the
-  space places 32% of the Santa run's path tries nearest their own path's
-  task (52% in the top 3; `tools/space-check.ts`), and local embedding models
-  measured on Santa (`all-MiniLM-L6-v2`, `bge-small-en-v1.5`,
-  `nomic-embed-text-v1.5`) scored far below words alone. Short notes under 40
-  characters take their path's distinctive task sentences (`ownParts`) rather
-  than the shared problem preamble. A research path is one group, or part of
-  one, whatever its notes say, so a path that changed its approach halfway is
-  still one group. A run of more than 2,000 paths and lead texts groups each
-  path by its first note; no run has come near it.
+- **The exploration space** (December 17). Replays of saved Santa,
+  ShareChat and Titanic records check the calculations. Whether these
+  changes help a live lead find better results remains open. The map
+  approximates distances, and a path that changes direction without
+  announcing another idea can still appear as one approach. Similar
+  wording can hide different methods. The same method can have different
+  descriptions. Task retrieval measures a separate question and is
+  especially ambiguous when several paths receive identical tasks.
+  Local semantic suggestions can still give false matches. Hosted
+  embedding responses have been tested with substitutes. The earlier
+  100,000-attempt screen test used repeated notes. Runs with that many
+  distinct notes and long lists of shared terms could take much longer.
+  The earlier real-pixel check was on a saved Santa run in Ghostty.
+  The current checks use simulated agents and terminal captures.
 
 ## Untested
 

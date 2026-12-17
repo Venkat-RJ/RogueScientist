@@ -215,6 +215,7 @@ export async function linesNow(name: string | undefined, as: string | undefined,
   const { linePaths } = await import("../collab/lines")
   const { linesOf, linesText } = await import("../board/lines")
   const { collectSpacePoints } = await import("../collab/space")
+  const { NOVELTY_CUT, NOVELTY_METHOD } = await import("../board/novelty")
   const { spaceOf, spaceSummaryLines } = await import("../board/space")
   const { embedTexts } = await import("../providers/embed")
   const { loadConfig } = await import("../config/config")
@@ -230,6 +231,12 @@ export async function linesNow(name: string | undefined, as: string | undefined,
     try { score = cwd ? readScoreFile(cwd) : undefined } catch { score = undefined }
     const writers = cwd ? rowWriters(cwd) : undefined
     const all = linesOf(linePaths(store, leadId, score, undefined, writers))
+    if (name && !json) {
+      const lines = linesText(all, name, undefined, store.get<{ known?: number } | null>(`kept:${leadId}`, null)?.known)
+      if (lines.length === 1) throw new Stop(lines[0]!, 1)
+      for (const line of lines) say(line)
+      return 0
+    }
     const collected = collectSpacePoints(store, leadId, score, { writers, seen: cwd ? seenTimes(cwd, { watched: true }) : undefined })
     let emb: Awaited<ReturnType<typeof embedTexts>>
     if (collected.points.length) {
@@ -246,6 +253,7 @@ export async function linesNow(name: string | undefined, as: string | undefined,
           attempts: space.attempts,
           ideas: space.ideas,
           spread: space.spread,
+          noveltyMethod: NOVELTY_METHOD, noveltyCut: NOVELTY_CUT,
           noveltyTrend: space.noveltyTrend,
           basins: space.basins.map(b => ({ label: b.label, attempts: b.attempts, ideas: b.ideas, newBests: b.newBests, status: b.status, own: b.own, paths: b.paths.map(p => p.name) })),
           models: space.models,
@@ -268,7 +276,7 @@ export async function linesNow(name: string | undefined, as: string | undefined,
 /** roguescientist ideas: a path says what it is about to try and is shown what the others are on (collab/ideas.ts). */
 export async function ideasNow(words: string, as: string | undefined, json: boolean): Promise<number> {
   const { addIdea, closeLine, ideaLines, ideasOf, leadOf, saidNotRun, semanticClosest } = await import("../collab/ideas")
-  const { embedTexts, resolveEmbedBackend } = await import("../providers/embed")
+  const { embedTexts } = await import("../providers/embed")
   const { loadConfig } = await import("../config/config")
   const { shareOf } = await import("../compute/share")
   const { readScoreFile } = await import("../board/judge")
@@ -302,9 +310,8 @@ export async function ideasNow(words: string, as: string | undefined, json: bool
         let vectors: Array<Float32Array | undefined> | undefined
         try {
           const cfg = loadConfig().config
-          const backend = await resolveEmbedBackend(cfg)
-          if (backend && pool.length) {
-            const emb = await embedTexts([text, ...pool.map(o => o.text)], { backend, store })
+          if (pool.length) {
+            const emb = await embedTexts([text, ...pool.map(o => o.text)], { config: cfg, store })
             vectors = emb?.vectors
           }
         } catch { /* stay offline */ }

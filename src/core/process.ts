@@ -2,6 +2,7 @@
  * Starting other programs: the environment a child is given (never a parent's session or a credential), the path on
  * which roguescientist is this one, reading lines of output, and ending a child for sure.
  */
+import { loadConfig } from "../config/config"
 import { statSync } from "node:fs"
 import { join } from "node:path"
 
@@ -40,6 +41,11 @@ export function childEnv(extra: Record<string, string> = {}): Record<string, str
 const CREDENTIAL_ENV = /(?:^|_)(?:API_?KEY|AUTH_?TOKEN|OAUTH_?TOKEN|ACCESS_?TOKEN|SESSION_?TOKEN|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|CLIENT_KEY|CREDENTIALS?|PRIVATE_KEY|ACCESS_KEY|KAGGLE_KEY|BEARER|COOKIE)(?:$|_)/i
 export function toolEnv(): Record<string, string> {
   const env = childEnv()
+  // Jobs may start in a standalone worker. Read its settings too, even before a UI has booted.
+  const custom = loadConfig().config.providers.embeddings?.api_key_env
+  if (typeof custom === "string") delete env[custom.trim()]
+  if (env.ROGUESCIENTIST_EMBED_KEY || typeof custom === "string") env.ROGUESCIENTIST_EMBED_CACHE_ONLY = "1"
+  delete env.ROGUESCIENTIST_EMBED_KEY
   for (const k of Object.keys(env)) if (CREDENTIAL_ENV.test(k)) delete env[k]
   return env
 }

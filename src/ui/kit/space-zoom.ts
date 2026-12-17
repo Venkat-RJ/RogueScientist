@@ -118,12 +118,12 @@ export function hoverLines(space: ExplorationSpace, i: number, before: Array<num
   const p = space.points[i]
   if (!p) return []
   const mark = agentMark(p.agent)
-  const id = p.row !== undefined ? `#${count(p.row)}` : p.kind === "idea" ? "an idea" : p.kind
-  const val = p.excluded ? `taken back${p.excludedWhy ? `: ${p.excludedWhy}` : ""}` : p.score !== undefined ? precise(p.score) : "no score yet"
+  const id = p.row !== undefined ? `#${count(p.row)}` : p.kind === "idea" ? "an idea" : "a path task"
+  const val = p.excluded ? p.excludedWhy || "excluded" : p.outside && p.score !== undefined ? `${precise(p.score)} from outside` : p.score !== undefined ? precise(p.score) : "no score yet"
   const who = p.model && p.model !== "default" ? p.model : mark.short
-  const head = [`${mark.glyph} ${id}`, val, p.path || "lead", who, whenSaid(p.ts, now)].join(" · ")
+  const head = p.outside ? [id, val, whenSaid(p.ts, now)].join(" · ") : [`${mark.glyph} ${id}`, val, p.path || "lead", who, whenSaid(p.ts, now)].join(" · ")
   const near = space.nearestPrior[i]
-  const nearSaid = near !== undefined ? `close to ${space.points[near]?.row !== undefined ? `#${count(space.points[near]!.row!)}` : "an earlier idea"}` : ""
+  const nearSaid = near !== undefined ? `nearest to ${space.points[near]?.row !== undefined ? `#${count(space.points[near]!.row!)}` : "an earlier try"}` : ""
   const was = before[i]
   const standing = p.excluded || p.score === undefined || p.kind !== "attempt"
     ? ""
@@ -131,13 +131,13 @@ export function hoverLines(space: ExplorationSpace, i: number, before: Array<num
       ? "the first score of the run"
       : beats(p.score, was, space.goal)
         // the record counts a new best only beyond the noise of the score (gainRows): the box says what the board says
-        ? p.isNewBest
+        ? p.isNewBest || p.outsideStep
           ? `a new best, ${precise(Math.abs(p.score - was))} past the one before`
           : `${precise(Math.abs(p.score - was))} past the best before it, within the noise, so not a new best`
         : p.score === was
           ? "equal to the best at the time"
           : `${precise(Math.abs(p.score - was))} ${space.goal === "max" ? "below" : "above"} the best at the time`
-  const facts = [`novelty ${(space.novelty[i] ?? 1).toFixed(2)}`, nearSaid, standing].filter(Boolean).join(" · ")
+  const facts = [p.kind === "attempt" ? Number.isFinite(space.novelty[i]) ? `novelty ${space.novelty[i]!.toFixed(2)}` : "no comparable note" : "unmeasured", nearSaid, standing].filter(Boolean).join(" · ")
   return [head, p.note, facts]
 }
 

@@ -3,6 +3,7 @@
  * scores; "How new the tries were", each try's distance to the nearest try before it, in the order they came; and the
  * scale of the colours of the map. Shown to the owner as a mockup and built at their yes on 2026-12-17.
  */
+import { NOVELTY_CUT } from "../../board/novelty"
 import { precise } from "../../core/format"
 import type { ExplorationSpace } from "../../board/space"
 import { blank, drawLine, fillDisc, hexRgb, mixRgb, paint, ticks, type RGB } from "./raster"
@@ -23,6 +24,8 @@ export interface ScoreBars {
   to: number
   /** Scored tries in all, those worse than `from` with them. */
   scored: number
+  below: number
+  goal: ExplorationSpace["goal"]
   most: number
 }
 
@@ -35,19 +38,19 @@ export function scoreBars(space: ExplorationSpace, bins = 72): ScoreBars {
   const to = space.bestScore ?? 0, from = scoreFloor(space) ?? space.worstScore ?? to
   const n = new Array<number>(bins).fill(0)
   const by: Array<Map<number, number>> = Array.from({ length: bins }, () => new Map())
-  let scored = 0
+  let scored = 0, below = 0
   space.points.forEach((p, i) => {
     if (!counts(space, i)) return
     scored++
-    const t = to === from ? 1 : (p.score! - from) / (to - from)
-    if (t < 0) return
+    const t = to === from ? (p.score === to ? 1 : -1) : (p.score! - from) / (to - from)
+    if (t < 0) below++
     const k = Math.max(0, Math.min(bins - 1, Math.floor(t * bins)))
     n[k]!++
     const b = space.basinOf[i]!
     by[k]!.set(b, (by[k]!.get(b) ?? 0) + 1)
   })
   const main = by.map(m => [...m.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0])
-  return { n, main, from, to, scored, most: Math.max(1, ...n) }
+  return { n, main, from, to, scored, below, goal: space.goal, most: Math.max(1, ...n) }
 }
 
 /** Where a score stands along the bars, 0 at their left end and 1 at the best. */
@@ -59,7 +62,7 @@ export const barTicks = (bars: ScoreBars) => ticks(Math.min(bars.from, bars.to),
 /** The line under the bars, `width` columns: the score they begin at, round numbers where they fit, and ★ the best. */
 export function barsAxis(bars: ScoreBars, width: number): string {
   const end = `★ ${precise(bars.to)}`
-  let s = precise(bars.from)
+  let s = (bars.below ? (bars.goal === "max" ? "≤" : "≥") : "") + precise(bars.from)
   if (Bun.stringWidth(s) + 2 + Bun.stringWidth(end) > width) return end.padStart(width)
   for (const v of barTicks(bars)) {
     const label = precise(parseFloat(v.toPrecision(3)))
@@ -101,7 +104,7 @@ export interface NoveltySeries {
 
 /** "How new the tries were": each try's novelty (board/space.ts), a line through them, and the shares said under it. */
 export function noveltySeries(space: ExplorationSpace): NoveltySeries {
-  const novel = space.points.flatMap((p, i) => (p.kind === "attempt" ? [Math.max(0, Math.min(1, space.novelty[i] ?? 1))] : []))
+  const novel = space.points.flatMap((p, i) => (p.kind === "attempt" && Number.isFinite(space.novelty[i]) ? [Math.max(0, Math.min(1, space.novelty[i] ?? 1))] : []))
   const reach = Math.max(5, Math.round(novel.length / 40))
   // running sums, so the line costs one pass however long the run: summed window by window, 100,000 tries took 260 ms
   const sum = new Float64Array(novel.length + 1)
@@ -111,7 +114,7 @@ export function noveltySeries(space: ExplorationSpace): NoveltySeries {
     return (sum[b]! - sum[a]!) / (b - a)
   })
   const q = Math.max(1, Math.floor(novel.length / 4))
-  const like = (from: number, to: number) => { let n = 0; for (let k = from; k < to; k++) if (novel[k]! < space.cut) n++; return n }
+  const like = (from: number, to: number) => { let n = 0; for (let k = from; k < to; k++) if (novel[k]! < NOVELTY_CUT) n++; return n }
   // the first try is like nothing before it, and is left out of the first quarter
   return { novel, line, first: novel.length > 1 ? like(1, Math.min(novel.length, q + 1)) / q : 0, last: novel.length > 1 ? like(Math.max(0, novel.length - q), novel.length) / q : 0 }
 }

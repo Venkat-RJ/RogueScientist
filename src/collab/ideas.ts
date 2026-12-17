@@ -103,12 +103,8 @@ export function closest<T extends { text: string }>(text: string, others: readon
   }).sort((a, b) => b.shared - a.shared).slice(0, most).map(({ o }) => o)
 }
 
-/**
- * Semantic + technical match for `roguescientist ideas`: keeps every exact word-overlap hit from `closest`,
- * then fills any remaining slots (up to `most`) using the exploration space's technical TF-IDF + LSA vectors
- * (and optional dense vectors when explicitly configured) so acronyms ("dp", "sa", "sr4", "cp-sat") and
- * co-occurring phrasing from earlier in the run are also caught.
- */
+/** Rank lexical and semantic evidence together. A dense hit may be distinctive in
+ * its pool without reaching a fixed cosine across every embedding model. */
 export function semanticClosest<T extends { text: string }>(
   text: string,
   others: readonly T[],
@@ -116,7 +112,7 @@ export function semanticClosest<T extends { text: string }>(
 ): T[] {
   const most = opts.most ?? 3
   const lexical = closest(text, others, most)
-  if (lexical.length >= most || !others.length) return lexical
+  if (!others.length || most <= 0) return []
   const picked = new Set<T>(lexical)
   const allTexts = [text, ...others.map(o => o.text)]
   const sparse = bigramVectors(allTexts)
@@ -132,34 +128,51 @@ export function semanticClosest<T extends { text: string }>(
   }
   const dotDense = (a: Float32Array, b: Float32Array) => {
     let dot = 0
-    for (let k = 0; k < Math.min(a.length, b.length); k++) dot += a[k]! * b[k]!
+    if (a.length !== b.length) return 0
+    for (let k = 0; k < a.length; k++) dot += a[k]! * b[k]!
     return dot
   }
 
   const hasDense = !!opts.vectors && opts.vectors.length === allTexts.length && !!opts.vectors[0]
-  const centeredDense = hasDense ? centerVectors(opts.vectors!).vectors : undefined
+  const denseSpace = hasDense ? centerVectors(opts.vectors!) : undefined
+  const centeredDense = denseSpace?.vectors
   const lsa = !hasDense && allTexts.length >= 12 ? lsaVectors(sparse, Math.min(20, Math.max(8, Math.floor(allTexts.length / 4)))) : undefined
 
-  const extra: Array<{ o: T; score: number }> = []
-  for (let i = 0; i < others.length; i++) {
-    const o = others[i]!
-    if (picked.has(o)) continue
-    const sLex = dotSparse(qSparse, sparse[i + 1]!)
-    let score = sLex
-    let threshold = 0.42
-    if (centeredDense && centeredDense[0] && centeredDense[i + 1]) {
-      const sDen = Math.max(0, dotDense(centeredDense[0]!, centeredDense[i + 1]!))
-      score = Math.max(sDen >= 0.78 ? sDen : 0, 0.4 * sLex + 0.6 * sDen)
-      threshold = 0.58
-    } else if (lsa) {
-      const sLsa = Math.max(0, dotDense(lsa[0]!, lsa[i + 1]!))
-      // Require meaningful direct technical overlap alongside LSA so unrelated domain-mates never false-positive.
-      if (sLex < 0.16) continue
-      score = 0.55 * sLex + 0.45 * sLsa
-      threshold = 0.46
-    }
-    if (score >= threshold) extra.push({ o, score })
+  const query = centeredDense?.[0]
+  const dense = others.map((_, i) => {
+    const v = centeredDense?.[i + 1]
+    return query && v && query.length === v.length ? dotDense(query, v) : undefined
+  })
+  const valid = dense.filter((v): v is number => v !== undefined && Number.isFinite(v))
+  const mean = valid.reduce((a, b) => a + b, 0) / (valid.length || 1)
+  const sd = Math.sqrt(valid.reduce((a, v) => a + (v - mean) ** 2, 0) / (valid.length || 1))
+  // A random pool also has a winner. Require both separation from the runner-up
+  // and an absolute floor for a semantic-only suggestion.
+  const runnerUp = valid.slice().sort((a, b) => b - a)[1] ?? 0
+  const floor = denseSpace?.centered ? 0.35 : 0.50
+  // The older overlap check drops negation. Do not suggest the opposite operation as a duplicate.
+  const contradicts = (a: Map<string, number>, b: Map<string, number>) => {
+    for (const w of a.keys()) if (w.startsWith("no_") && b.has(w.slice(3)) && !b.has(w)) return true
+    return false
   }
-  extra.sort((a, b) => b.score - a.score)
-  return [...lexical, ...extra.slice(0, most - lexical.length).map(x => x.o)]
+  const ranked: Array<{ o: T; score: number }> = []
+  for (const [i, o] of others.entries()) {
+    const v = sparse[i + 1]!
+    const lex = dotSparse(qSparse, v)
+    if (contradicts(qSparse, v) || contradicts(v, qSparse)) continue
+    const den = dense[i]
+    const z = den !== undefined && sd > 1e-6 ? (den - mean) / sd : 0
+    // A moderate match needs a margin from both sides. A generic candidate
+    // can be closer to another item in the pool than to this query.
+    const distinctive = den !== undefined && valid.length >= 8 && den >= floor && z >= 2 && den - runnerUp >= 0.12
+    const semantic = den !== undefined && (den >= 0.78 || (distinctive && !centeredDense!.some((v, j) =>
+      j !== 0 && j !== i + 1 && v && dotDense(v, centeredDense![i + 1]!) > den - 0.07)))
+    const latent = lsa && lex >= 0.16 ? 0.55 * lex + 0.45 * Math.max(0, dotDense(lsa[0]!, lsa[i + 1]!)) : 0
+    const hybrid = den === undefined ? 0 : 0.4 * lex + 0.6 * Math.max(0, den)
+    // Local projection may reorder plausible matches. A projection alone is too noisy to admit a candidate.
+    if (!picked.has(o) && lex < 0.42 && hybrid < 0.58 && !semantic) continue
+    const score = Math.max(lex, latent, hybrid, semantic ? Math.max(den!, Math.min(0.95, z / 4)) : 0)
+    ranked.push({ o, score })
+  }
+  return ranked.sort((a, b) => b.score - a.score).slice(0, most).map(x => x.o)
 }

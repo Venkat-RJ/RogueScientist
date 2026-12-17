@@ -15,13 +15,13 @@ const counts = (p: SpacePoint) => p.kind === "attempt" && p.score !== undefined 
 
 /**
  * The tries that made the best what it is: the first score of the run, then each new best as the record says it
- * (`gainRows` in board/lines.ts: a row that was the best when it was written, beyond the noise, not from outside).
+ * (local gains and outside baselines both use the noise threshold of board/score.ts).
  */
 export function bestSteps(space: ExplorationSpace): number[] {
   const firstAt = space.points.findIndex(counts)
   if (firstAt < 0) return []
   const out = [firstAt]
-  space.points.forEach((p, i) => { if (i !== firstAt && p.isNewBest && counts(p)) out.push(i) })
+  space.points.forEach((p, i) => { if (i !== firstAt && (p.isNewBest || p.outsideStep) && counts(p)) out.push(i) })
   return out
 }
 
@@ -85,10 +85,10 @@ export function stepRows(space: ExplorationSpace, width: number, room: number): 
   const sign = space.goal === "min" ? "-" : "+"
   const gains = preciseAll(shown.map(i => gainOf.get(i) || undefined)).map(g => (g ? `${sign}${g}` : ""))
   const scoreW = Math.max(6, ...scores.map(s => s.length)) + 2, gainW = Math.max(5, ...gains.map(g => g.length)) + 2
-  const pathW = Math.min(14, Math.max(4, ...shown.map(i => (space.points[i]!.path || "lead").length))) + 3
+  const pathW = Math.min(14, Math.max(4, ...shown.map(i => (space.points[i]!.outside ? "outside" : space.points[i]!.path || "lead").length))) + 3
   const noteW = Math.max(6, width - scoreW - gainW - pathW)
   const rows: SpaceRow[] = [{ key: "s-head", parts: [{ t: fit("Score".padEnd(scoreW) + "Moved".padEnd(gainW) + "By".padEnd(pathW) + "What was tried", width), tone: "faint" }] }]
-  const pathSaid = (p: SpacePoint, tone: SpaceSpan["tone"]): SpaceSpan[] => { const mark = agentMark(p.agent); return [{ t: `${mark.glyph} `, color: mark.color }, { t: fit(p.path || "lead", pathW - 3).padEnd(pathW - 2), tone }] }
+  const pathSaid = (p: SpacePoint, tone: SpaceSpan["tone"]): SpaceSpan[] => { const mark = agentMark(p.agent); return [{ t: p.outside ? "  " : `${mark.glyph} `, color: mark.color }, { t: fit(p.outside ? "outside" : p.path || "lead", pathW - 3).padEnd(pathW - 2), tone }] }
   shown.forEach((i, k) => {
     const p = space.points[i]!, last = i === steps.at(-1), first = i === steps[0]
     rows.push({

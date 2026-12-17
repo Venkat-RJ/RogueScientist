@@ -583,7 +583,7 @@ space in words.
 The Analytics page draws the exploration space, not the lines. Its points
 are every attempt of the score file and every idea a path said
 (`collectSpacePoints` in `src/collab/space.ts`, which reads the record; a
-terse note is told with the path's latest idea, or its task). An attempt is
+terse note can use an earlier idea by its author or a task excerpt for placement). An attempt is
 as old as Rogue Scientist saw its row come (`seenTimes` with `watched`: a
 row that was there at its first look was written before, at a time it never
 saw), and only where it never saw it as old as the row says, since that
@@ -597,64 +597,46 @@ new best stood among later and better ones in "How the best was reached",
 as a step back from 124,523 to 129,157. `spaceOf` in `src/board/space.ts`
 places them:
 
-- **What a point is, as numbers.** By default nothing leaves the computer:
-  a point is its stemmed technical words, acronyms, alphanumeric method
-  tokens and adjacent word pairs (`termsOf`, `bigramVectors`), plus
-  deterministic latent semantic axes (`lsaVectors`) once a run has 16 or
-  more distinct texts. An embedding service (`embedTexts` in
-  `src/providers/embed.ts`) runs only when explicitly configured in the
-  settings or environment (`providers.embeddings.base_url` /
-  `ROGUESCIENTIST_EMBED_URL` for a local endpoint such as Ollama, or
-  `providers.embeddings.provider` / `ROGUESCIENTIST_EMBED_PROVIDER` set to
-  `"google"` or `"nvidia"`). Answers are cached in the database, truncated
-  at 8,000 characters, mean-centered automatically when a run's vectors
-  collapse into a single-domain cone (`centerVectors`), and blended with
-  lexical bigrams so exact technical terms stay sharp. Past 400 texts every
-  number in a note is read as one sign, so the notes of a sweep that differ
-  only by a setting or a seed are one text.
-- **Basins** (groups, on the screen). A research path is one unit, whatever
-  its notes say: it works at the one task the lead gave it, and its notes,
-  long and full of settings, read apart by their words alone. The lead's
-  tries, and any point with no path session of its own, are a unit to each
-  text. Known path names are stripped from unit texts before grouping so
-  paths and merges are grouped by what they tried rather than who they
-  named. Units closer on average than a cut are one basin; the cut is the
-  distance a quarter of all pairs of units lie under, held between 0.2
-  (0.3 with LSA) and 0.65. Two units whose every text has a vector from a
-  configured embedding service are measured by the mean of them (blended
-  with words when centered); otherwise by words with rare terms weighed by
-  the square root, blended with deterministic LSA axes (`lsaVectors`).
-  Every pair of units is measured (`averageGroups`: the joins of `groupsOf`
-  made by the chain of nearest neighbours, in time n² and not n³), up to
-  2,000 units, in a run with no path too; past that, a path takes the group
-  of its first text.
-
-  On the Santa run this groups 112 paths into 18 approaches (22 groups
-  including lead merges, with 2 approaches shared across Claude and GPT) in
-  about 1.5 seconds. On ShareChat 45 paths form 29 approaches in 370 ms,
-  and on Titanic tt12 12 approaches in 150 ms.
-
-  The texts are also grouped one by one, for a run past 2,000 units. Up to
-  220 texts every pair is measured. Past that, 160 landmarks (every new
-  best, the latest and then the text farthest from all chosen so far) are
-  laid out and grouped, and each other text goes where its nearest
-  landmarks are. A text far from every landmark joins the nearest other
-  such text within the cut, and starts a group only where there is none: on
-  the Santa run, by texts, that took 1,058 groups to 706.
-- **Novelty.** A point's distance to the nearest point before it, measured
-  on crisp lexical (or configured dense) distance so LSA does not compress
-  the curve. The space in words (`roguescientist lines`) says the novelty
-  of the last 20 tries against the first quarter of the run, how many of
-  them fell inside a basin already there (`noveltyLine`), top approaches
-  with their last-quarter yield, high-spend flat approaches, and lead
-  merges apart. The same novelty sentence is added to what the lead is told
-  at a plateau (`src/boot.ts`), reading any already-cached vectors from a
-  configured embedding backend with no network wait. The page draws the
-  novelty of every attempt along the run instead, and says what share of
-  the first and of the last quarter lay nearer an earlier try than the cut
-  between basins.
-- **Models.** Each model's tries, new bests, how far its notes are from the
-  nearest of every other model's, and the basins only it explored.
+- **Placement.** The default stays on this computer. `src/board/terms.ts`
+  keeps technical words, negation, adjacent pairs and parameters such as
+  degree and rank. A seed change alone gives the same template at any run
+  size. The map uses TF-IDF. From 16 through 4,000 distinct texts it blends
+  in local latent semantic analysis. `lsaVectors` projects the matrix and
+  `src/board/latent.ts` finds the leading axes in that smaller space.
+  Up to 220 distinct texts the layout uses every pair. Larger maps sample
+  up to 160 landmarks from new bests, recent texts and distant points.
+- **Optional embeddings.** A custom OpenAI-compatible endpoint is set by
+  `providers.embeddings.base_url` or `ROGUESCIENTIST_EMBED_URL`. Google or
+  NVIDIA requires `providers.embeddings.provider` or
+  `ROGUESCIENTIST_EMBED_PROVIDER` set to `google` or `nvidia`. A remote
+  endpoint receives research text. The client limits each input to 8,000
+  characters and caches unit vectors by backend, model, revision, requested
+  dimensions and normalized input. Change `providers.embeddings.revision`
+  when replacing a model under the same name. A partial response keeps
+  successful vectors. At least 60% of points need compatible vectors for
+  dense placement. Missing pairs use words. When vectors share a strong
+  common direction, the map subtracts the mean and blends in word similarity.
+  Commands launched through `toolEnv` lose custom embedding credentials
+  and can use cached results in their place.
+- **Grouping.** A path session starts a new unit each time it announces
+  another idea. Reusing a path name does not join two sessions. Lead notes
+  and points without a known path session group by text. Average linkage
+  can join similar units again. The lower quartile of distances sets the
+  cut, bounded by 0.2 (0.3 with latent axes) and 0.65. Above 2,000 units
+  each unit takes the group of its first text. A task awaiting its first
+  attempt appears on the map without adding to the idea count.
+- **Novelty.** `src/board/novelty.ts` compares each original attempt note
+  with all earlier attempts that have usable words, including unscored
+  trials. It skips announcements and task descriptions. Log term frequency
+  and a fixed 1.25 weight on pairs keep past values stable when rows are
+  appended. The distance is one minus the largest cosine. A distance below
+  0.65 counts as close. An index of earlier notes by term skips comparisons
+  with no overlap. The lead gets the latest matching row numbers and the
+  mean over the last 20 comparisons. A plateau uses this calculation
+  directly, without fitting the map or calling a service.
+- **Models.** Cross-model novelty averages the distance of each distinct
+  attempt text to its nearest text from any other model. Spread uses the
+  counts of attempts in each basin. Only local work earns model credit.
 
 A group is named by the note of its best try, or its first note where none
 has a score, with the settings a sweep changes at its end left off
@@ -694,12 +676,12 @@ computed in plain functions with tests:
   where the fewest tries lie near the middle of its approach's tries, never
   on or beside another card. Information yield counts each approach's tries
   from the attempt three quarters of the way through the run (`lateFrom`)
-  and how far they moved its best (`lately`); an approach begun in that
-  quarter is measured from its own first score. Where the box is short, the
+  and how far eligible local scores moved its best beyond the noise.
+  The UI and lead share `lately` in `src/board/space.ts`. For a new approach
+  the earliest score is the baseline. One score alone cannot show a gain. Where the box is short, the
   approaches with tries keep their rows before the line of those with none.
 - `src/ui/kit/space-time.ts`: how the best was reached (`bestSteps`,
-  `stepRows`). It takes the new bests from the record (`isNewBest`), so it
-  agrees with the board. Where the steps are more than the room, it shows
+  `stepRows`). It keeps outside steps as baselines and labels them separately. Where the steps are more than the room, it shows
   the first, the latest and those that moved the best the most
   (`shownSteps`, by `stepGains`), since the latest tries are on the Board:
   on the Santa run the seven latest of 597 steps moved the best by 24, from
@@ -712,12 +694,10 @@ computed in plain functions with tests:
   `scoreFloor` to the best), how new the tries were (`noveltySeries`, the
   line the mean of each try and its neighbours, a fortieth of the run to
   each side), and the scale of the colours under the map (`drawScale`).
-- `src/ui/kit/space-territory.ts`: Model territory (`territoriesOf`). A grid
-  of 48 by 48 lies over the whole map; each model maker holds every cell
-  with one of its tries in it and the eight round it, and its outline is
-  that area blurred once and cut at 0.45 (`drawTerritory`). Own area is the
-  cells only that maker holds, as a share of all the cells any holds. Its
-  rows and the two sentences under them come from `territoryRows`.
+- `src/ui/kit/space-territory.ts` counts distinct approaches by maker.
+  An approach reached by more than one maker counts once as shared.
+  The 48 by 48 grid draws the outlines only. Repeating a dot cannot
+  increase the exclusive share.
 - How a new best is marked on the map (`newBestGlow` in
   `src/ui/kit/space-view.ts`): its colour, glow, size and sparkle grow with
   how many of the run's tries lie between the best before it and its own
@@ -729,20 +709,11 @@ computed in plain functions with tests:
   the Santa run's first score of 1,490,379 left every other dot the green of
   the best.
 
-How well the space places a try by what it tried is checked against the
-run's own record (`src/board/space-check.ts`, run by
-`tools/space-check.ts`): each research path was given one task by the lead,
-so a try of a path should lie nearer its own task than any other path's.
-The names of the paths are taken off both sides first, since 104 of the
-Santa run's 112 tasks named their own path and 751 of 885 notes began with
-it. On the Santa run by words, 32% of the paths' tries lie nearest their
-own task of 112 and 49% have it among the three nearest, where a guess
-finds it 1% of the time; with the names left on it was 52%, found by the
-name. Taking the names, or the clauses of rules that stand in the notes of
-many paths ("no public program used"), off the notes the space reads moved
-none of it, so the space reads the notes as written. 6 of the tasks are
-word for word the same as another, so the check cannot reach all of them. An embedding
-has not been checked on a real run.
+`tools/space-check.ts` ranks each path's task against every candidate
+using the original note. It removes path names on both sides and reports
+how many queries have duplicate task texts. A tie takes the worse rank.
+The separate unambiguous result keeps all candidates. Task retrieval can
+miss an actual change of method or reward a shared writing style.
 
 `rasterDots` in `src/ui/kit/raster.ts` draws the picture of what is in view.
 Up to 300 points on the whole map each is a dot; zoomed in, up to 300 times

@@ -8,7 +8,7 @@ import { preciseAll } from "../../core/format"
 import { agentMark } from "../../core/marks"
 import { whenSaid } from "../../board/lines"
 import { beats } from "../../board/score"
-import { isMergePoint, labelOfPoints, type ExplorationSpace } from "../../board/space"
+import { lateFrom, lately, isMergePoint, labelOfPoints, stockClausesOf, type ExplorationSpace } from "../../board/space"
 import { fit } from "./layout"
 import { dotsPlace, drawLine, fillDisc, rgbHex, type RGB } from "./raster"
 import { bestAt, bestSteps } from "./space-time"
@@ -82,6 +82,7 @@ export function approachesOf(space: ExplorationSpace): Approaches {
     const v = space.points[i]!.score
     if (scored(space, i) && (merges.best === undefined || beats(v!, merges.best, space.goal))) merges.best = v
   })
+  const stock = stockClausesOf(space.points)
   const list: Approach[] = space.basins.flatMap((b, basin) => {
     let tries = 0, ofMerges = 0, bestAt: number | undefined
     const members: number[] = []
@@ -95,7 +96,7 @@ export function approachesOf(space: ExplorationSpace): Approaches {
     // a group of merges alone is the line of the merges, not an approach. Its other tries stay an approach: dropped
     // with the group where merges were the most, 34 tries of the Santa run's paths were in no approach and no row
     if (!members.length) return []
-    const label = labelOfPoints(members, space.points, space.goal) || b.label
+    const label = labelOfPoints(members, space.points, space.goal, stock) || b.label
     return [{ basin, label, name: "", number: 0, attempts: tries - ofMerges, ...(bestAt !== undefined ? { best: space.points[bestAt]!.score! } : {}), members }]
   })
   list.sort((a, b) => {
@@ -127,7 +128,7 @@ export function headSpans(space: ExplorationSpace, ap: Approaches, now = Date.no
   const b = bestAt(space)
   if (b !== undefined) {
     const p = space.points[b]!, m = agentMark(p.agent), [said] = preciseAll([p.score])
-    out.push({ t: "best ", tone: "faint" }, { t: said!, tone: "good", bold: true }, { t: "  " }, { t: m.glyph + " ", color: m.color }, { t: p.path || "lead", tone: "text" }, { t: `  ${whenSaid(p.ts, now)}     `, tone: "faint" })
+    out.push({ t: "best ", tone: "faint" }, { t: said!, tone: "good", bold: true }, { t: "  " }, { t: p.outside ? "" : m.glyph + " ", color: m.color }, { t: p.outside ? "outside" : p.path || "lead", tone: "text" }, { t: `  ${whenSaid(p.ts, now)}     `, tone: "faint" })
   }
   const last = bestSteps(space).at(-1)
   if (last !== undefined) {
@@ -140,32 +141,9 @@ export function headSpans(space: ExplorationSpace, ap: Approaches, now = Date.no
 
 // ---- information yield ----
 
-/** The first try of the last quarter of the run's tries, in their order. */
-export function lateFrom(space: ExplorationSpace): number {
-  const order = space.points.flatMap((p, i) => (p.kind === "attempt" ? [i] : []))
-  return order[Math.floor(order.length * 0.75)] ?? 0
-}
+export { lateFrom, lately }
 
-/**
- * How far the best of these tries moved in the last quarter of the run (from `from` on), and in how many tries
- * there. An approach begun in the last quarter gains from its own first score.
- */
-export function lately(space: ExplorationSpace, members: readonly number[], from = lateFrom(space)): { tries: number; gain: number } {
-  let before: number | undefined, after: number | undefined, tries = 0, first: number | undefined
-  for (const i of members) {
-    if (!scored(space, i)) continue
-    const p = space.points[i]!
-    const late = i >= from
-    if (late) tries++
-    if (!late) { if (before === undefined || beats(p.score!, before, space.goal)) before = p.score }
-    else { first ??= p.score; if (after === undefined || beats(p.score!, after, space.goal)) after = p.score }
-  }
-  before ??= first
-  const gain = before !== undefined && after !== undefined && beats(after, before, space.goal) ? Math.abs(after - before) : 0
-  return { tries, gain }
-}
-
-interface YieldItem { chip: SpaceSpan; name: string; basin?: number; tries: number; gain: number; top?: boolean }
+interface YieldItem { chip: SpaceSpan; name: string; basin?: number; tries: number; gain: number; baselineOnly?: boolean; top?: boolean }
 /** The merges and the approaches with tries in the last quarter, the most gained first; and how many had none. */
 function yieldItems(space: ExplorationSpace, ap: Approaches): { active: YieldItem[]; idle: number } {
   const from = lateFrom(space)
@@ -196,9 +174,9 @@ export function yieldRows(space: ExplorationSpace, ap: Approaches, width: number
   const { active, idle } = yieldItems(space, ap)
   const sign = space.goal === "min" ? "-" : "+"
   const gains = preciseAll(active.map(x => x.gain || undefined))
-  const long = active.map((x, k) => (x.gain > 0 ? `${sign}${gains[k]} in ${triesSaid(x.tries)}` : `flat in ${triesSaid(x.tries)}`))
+  const long = active.map((x, k) => x.baselineOnly ? "first score only" : (x.gain > 0 ? `${sign}${gains[k]} in ${triesSaid(x.tries)}` : `flat in ${triesSaid(x.tries)}`))
   // where the columns are few, the gain alone
-  const said = 5 + 8 + 2 + Math.max(0, ...long.map(wide)) <= width ? long : active.map((x, k) => (x.gain > 0 ? `${sign}${gains[k]}` : "flat"))
+  const said = 5 + 8 + 2 + Math.max(0, ...long.map(wide)) <= width ? long : active.map((x, k) => x.baselineOnly ? "first" : (x.gain > 0 ? `${sign}${gains[k]}` : "flat"))
   const saidW = Math.max(0, ...said.map(wide))
   // the bar gives way first where the columns are few, then the name is cut
   const bar = width - 5 - 10 - 4 - saidW >= YIELD_BAR ? YIELD_BAR : Math.max(0, Math.min(YIELD_BAR, width - 5 - 10 - 4 - saidW))

@@ -8,7 +8,11 @@
  */
 import { precise, preciseAll } from "../core/format"
 import { alikeBelow, groupsOf, ownOf, placesOf, spreadOf, type Own } from "./lines"
-import { beats } from "./score"
+import { beats, beyond } from "./score"
+import { principalAxes } from "./latent"
+import { attemptKey, attemptNovelty, crossNovelty } from "./novelty"
+import { templateText, termsOf } from "./terms"
+export { termsOf, stemWord } from "./terms"
 
 export interface SpacePoint {
   id: string
@@ -21,6 +25,12 @@ export interface SpacePoint {
   row?: number
   score?: number
   isNewBest?: boolean
+  noise?: number
+  outside?: boolean
+  outsideStep?: boolean
+  rawNote?: string
+  /** The most recent announced idea in this session when the row was recorded. */
+  ideaAt?: number
   excluded?: boolean
   excludedWhy?: string
   path: string
@@ -72,7 +82,7 @@ export interface ModelDiversity {
   ideas: number
   newBests: number
   best?: number
-  /** Mean cosine distance from this model's points to the nearest point by any other model. */
+  /** Mean distance from each distinct attempt text to the closest text by another model. */
   crossModelNovelty?: number
   /** Count of basins visited only by this model. */
   uniqueBasins: number
@@ -80,13 +90,14 @@ export interface ModelDiversity {
 }
 
 export interface NoveltySummary {
+  latestMatch?: { row: number; earlier: number; similarity: number }
   /** Mean novelty of the first quarter of attempts (excluding the very first). */
   earlyAvg?: number
   /** Mean novelty of the latest window of attempts. */
   recentAvg?: number
   /** Size of the recent window. */
   recentCount: number
-  /** How many of the recent window fell inside an already-explored basin (novelty < cut). */
+  /** Comparable attempts closer than NOVELTY_CUT to an earlier attempt. */
   insideExisting: number
 }
 
@@ -100,15 +111,15 @@ export interface ExplorationSpace {
   edges: Array<readonly [number, number, number]>
   /** Basin index for each point, aligned 1-to-1 with points. */
   basinOf: number[]
-  /** Novelty of each point: min cosine distance to any earlier point (1.0 for the first). */
+  /** Novelty of each point: min word distance to an earlier attempt (1.0 for the first). */
   novelty: number[]
-  /** Nearest prior point index for each point (undefined for the first). */
+  /** Nearest prior attempt index for each point (undefined for the first). */
   nearestPrior: Array<number | undefined>
   /** Basins ordered by active paths first, then attempts descending. */
   basins: Basin[]
   /** Per-model diversity and yield summary, ordered by newBests, best, attempts. */
   models: ModelDiversity[]
-  /** Total attempts and unscored ideas/findings. */
+  /** Attempts and announced ideas, excluding task placeholders. */
   attempts: number
   ideas: number
   /** Effective number of basins by attempt share (exp entropy). */
@@ -126,48 +137,6 @@ const MIN_CUT = 0.20
 const MAX_CUT = 0.65
 const MAX_EXACT = 220
 const LANDMARKS = 160
-
-const STOP = new Set(("a an and are as at be been but by can could did do does each for from had has have if in into is it its may more most must no " +
-  "not of on one only or other our out over same should so such than that the their them then there these they this those through to under until up use " +
-  "used using was were what when where which while who will with without would you your also any all both how now very yet").split(" "))
-
-/** Light suffix stemming so morphological variants ("merge"/"merged"/"merging", "anneal"/"annealing") align. */
-export function stemWord(w: string): string {
-  if (w.length <= 3) return w
-  if (w.endsWith("ization") && w.length > 9) return w.slice(0, -7)
-  if (w.endsWith("ation") && w.length > 7) return w.slice(0, -5)
-  if (w.endsWith("ing") && w.length > 5) return w.slice(0, -3)
-  if (w.endsWith("ied") && w.length > 5) return w.slice(0, -3) + "y"
-  if (w.endsWith("ies") && w.length > 5) return w.slice(0, -3) + "y"
-  if (w.endsWith("ed") && w.length > 4) return w.slice(0, -2)
-  if (w.endsWith("es") && w.length > 4) return w.slice(0, -2)
-  if (w.endsWith("ly") && w.length > 4) return w.slice(0, -2)
-  if (w.endsWith("s") && !w.endsWith("ss") && w.length > 3) return w.slice(0, -1)
-  return w
-}
-
-/**
- * Technical unigrams + adjacent bigrams: keeps 2-letter acronyms ("dp", "sa", "lp", "cv", "l2") and
- * alphanumeric method tokens ("sr4", "fit2"), splits hyphen/underscore compounds into both parts and the
- * compact compound, stems inflectional endings, and strips bare numbers and hex job IDs.
- */
-export function termsOf(text: string): string[] {
-  const cleaned = text.toLowerCase()
-    .replace(/job-[0-9a-f]+|\b[0-9a-f]{10,}\b/g, " ")
-    .replace(/\b\d+(?:\.\d+)?(?:e[-+]?\d+)?%?\b/g, " ")
-  const raw = cleaned.match(/[a-z][a-z0-9_-]{1,}/g) ?? []
-  const words: string[] = []
-  for (const tok of raw) {
-    const parts = tok.split(/_+/).filter(Boolean)
-    for (const p of parts) {
-      const clean = p.replace(/^-+|-+$/g, "")
-      if (clean.length >= 2 && /[a-z]/.test(clean) && !STOP.has(clean)) words.push(stemWord(clean))
-    }
-  }
-  const out = [...words]
-  for (let i = 0; i + 1 < words.length; i++) out.push(`${words[i]} ${words[i + 1]}`)
-  return out
-}
 
 /**
  * Mean-center a set of dense unit vectors when they collapse into a narrow single-domain cone
@@ -280,6 +249,7 @@ export function lsaVectors(sparse: ReadonlyArray<Map<string, number>>, dim = 20)
       for (let i = 0; i < vc.length; i++) norm += vc[i]! * vc[i]!
       norm = Math.sqrt(norm)
       if (norm > 1e-12) for (let i = 0; i < vc.length; i++) vc[i]! /= norm
+      else vc.fill(0)
     }
   }
   ortho(Y)
@@ -301,33 +271,20 @@ export function lsaVectors(sparse: ReadonlyArray<Map<string, number>>, dim = 20)
     }
     ortho(Y)
   }
-  const sig = new Float64Array(p)
+  // The columns span a good subspace but are not themselves singular vectors.
+  // Form QᵀXXᵀQ one column at a time, without allocating a dense vocabulary matrix.
+  const gram = Array.from({ length: p }, () => new Float64Array(p))
   for (let c = 0; c < p; c++) {
     tmpV.fill(0)
-    const qc = Y[c]!
+    for (let i = 0; i < n; i++) for (const [j, w] of rows[i]!) tmpV[j]! += w * Y[c]![i]!
     for (let i = 0; i < n; i++) {
-      const qi = qc[i]!
-      if (!qi) continue
-      for (const [j, w] of rows[i]!) tmpV[j]! += w * qi
+      let x = 0
+      for (const [j, w] of rows[i]!) x += w * tmpV[j]!
+      for (let h = 0; h <= c; h++) gram[c]![h]! += x * Y[h]![i]!
     }
-    let s = 0
-    for (let j = 0; j < V; j++) s += tmpV[j]! * tmpV[j]!
-    sig[c] = Math.sqrt(s)
+    for (let h = 0; h < c; h++) gram[h]![c] = gram[c]![h]!
   }
-  const order = Array.from({ length: p }, (_, c) => c).sort((a, b) => sig[b]! - sig[a]!).slice(0, k)
-  return Array.from({ length: n }, (_, i) => {
-    const v = new Float32Array(order.length)
-    let norm = 0
-    for (let m = 0; m < order.length; m++) {
-      const c = order[m]!
-      const val = Y[c]![i]! * sig[c]!
-      v[m] = val
-      norm += val * val
-    }
-    norm = Math.sqrt(norm)
-    if (norm > 1e-12) for (let m = 0; m < v.length; m++) v[m]! /= norm
-    return v
-  })
+  return principalAxes(gram, Y, k)
 }
 
 function sparseDist(a: Map<string, number>, b: Map<string, number>): number {
@@ -339,8 +296,8 @@ function sparseDist(a: Map<string, number>, b: Map<string, number>): number {
 }
 
 function denseDist(a: Float32Array, b: Float32Array): number {
-  const n = Math.min(a.length, b.length)
-  if (!n) return 1
+  const n = a.length
+  if (!n || n !== b.length) return 1
   let dot = 0
   for (let i = 0; i < n; i++) dot += a[i]! * b[i]!
   return Math.max(0, Math.min(1, 1 - dot))
@@ -518,14 +475,14 @@ function withoutPathPrefix(note: string, path: string): string {
 /** A try by the lead whose note says it merged the paths' files: kept apart from research approaches. */
 export function isMergePoint(space: { points: readonly SpacePoint[] }, i: number): boolean {
   const p = space.points[i]
-  return !!p && p.kind === "attempt" && !(p.path && p.sessionId) && /\bmerg/i.test(p.note)
+  return !!p && p.kind === "attempt" && !p.outside && (!p.path || /^(?:lead|leader)$/i.test(p.path) && !p.sessionId) && /\bmerg(?:e|es|ed|ing)\b/i.test(p.note)
 }
 
 /**
  * Leading clauses of 3+ words that appear verbatim in notes of 3+ distinct paths are rule/protocol boilerplate
  * (e.g. "no public program used", "5-fold stratified CV"), not what distinguishes an approach.
  */
-function stockClausesOf(points: readonly SpacePoint[]): Set<string> {
+export function stockClausesOf(points: readonly SpacePoint[]): Set<string> {
   const byClause = new Map<string, Set<string>>()
   const key = (s: string) => s.trim().toLowerCase().replace(/[.;:,\s]+$/g, "")
   for (const p of points) {
@@ -596,10 +553,11 @@ export function spaceOf(
   const goal = opts.goal ?? "max"
   const order = given.map((p, i) => ({ p, v: opts.vectors?.[i] })).sort((a, b) => a.p.ts - b.p.ts || (a.p.row ?? 0) - (b.p.row ?? 0))
   const points = order.map(x => x.p)
-  const vecs = order.map(x => x.v)
+  const width = order.find(x => x.v?.length)?.v?.length
+  const vecs = order.map(x => x.v?.length === width && x.v?.every(Number.isFinite) ? x.v : undefined)
   const n = points.length
   const useDense = n > 0 && vecs.filter(Boolean).length >= Math.ceil(n * 0.6)
-  const spaceLabel = useDense && opts.spaceLabel ? opts.spaceLabel : WORDS_LABEL
+  let spaceLabel = useDense && opts.spaceLabel ? opts.spaceLabel : WORDS_LABEL
 
   if (!n) {
     return {
@@ -609,12 +567,7 @@ export function spaceOf(
     }
   }
 
-  // Deduplicate identical normalized texts (collapsing bare numeric/seed tweaks on large runs >400 so 100k sweeps stay O(N)).
-  const collapseNums = n > 400
-  const normText = (s: string) => {
-    const base = s.replace(/\s+/g, " ").trim().toLowerCase()
-    return collapseNums ? base.replace(/\b\d+(?:\.\d+)?(?:e[-+]?\d+)?\b/gi, "#") : base
-  }
+  const normText = (s: string) => templateText(s).toLowerCase()
   const uniqueTexts: string[] = []
   const uniqueVecs: Array<Float32Array | undefined> = []
   const textToUnique = new Map<string, number>()
@@ -641,23 +594,20 @@ export function spaceOf(
 
   const U = uniqueTexts.length
   const { vectors: centeredUniqueVecs, centered: hybridDense } = useDense ? centerVectors(uniqueVecs) : { vectors: uniqueVecs, centered: false }
-  const sparse = !useDense || hybridDense ? bigramVectors(uniqueTexts) : undefined
+  const sparse = bigramVectors(uniqueTexts)
   // On offline runs with enough distinct notes, add pure-TS LSA latent vectors so co-occurring method
   // terms pull related notes into real semantic islands instead of a uniform high-dimensional sphere.
-  const lsaU = !useDense && sparse && U >= 16 && U <= 4000 ? lsaVectors(sparse, 20) : undefined
+  const lsaU = !useDense && U >= 16 && U <= 4000 ? lsaVectors(sparse, 20) : undefined
+  if (lsaU) spaceLabel = "words and local LSA"
   const distU = (a: number, b: number): number => {
     if (a === b) return 0
     if (useDense && centeredUniqueVecs[a] && centeredUniqueVecs[b]) {
       const dd = denseDist(centeredUniqueVecs[a]!, centeredUniqueVecs[b]!)
-      if (hybridDense && sparse) return 0.5 * sparseDist(sparse[a]!, sparse[b]!) + 0.5 * dd
+      if (hybridDense) return 0.5 * sparseDist(sparse[a]!, sparse[b]!) + 0.5 * dd
       return dd
     }
-    if (sparse) {
-      const ds = sparseDist(sparse[a]!, sparse[b]!)
-      if (lsaU) return 0.45 * ds + 0.55 * denseDist(lsaU[a]!, lsaU[b]!)
-      return ds
-    }
-    return 1
+    const ds = sparseDist(sparse[a]!, sparse[b]!)
+    return lsaU ? 0.45 * ds + 0.55 * denseDist(lsaU[a]!, lsaU[b]!) : ds
   }
 
   // Exact MDS + UPGMA for U <= MAX_EXACT; landmark sampling for very large runs.
@@ -665,7 +615,6 @@ export function spaceOf(
   let uniqueAt: Array<readonly [number, number]>
   let cut: number
   let landmarks: number[] = []
-  let nearestLand: Int32Array | undefined
 
   if (U <= MAX_EXACT) {
     const d = Array.from({ length: U }, () => new Array<number>(U).fill(0))
@@ -674,9 +623,12 @@ export function spaceOf(
     uniqueGroup = groupsOf(d, cut)
     uniqueAt = refineManifold(placesOf(d), U, (i, j) => d[i]![j]!, cut)
   } else {
-    // Select landmarks: all new-best unique texts + most recent + farthest-point coverage.
+    // Sample new bests, recent notes and farthest-point coverage.
     const chosen = new Set<number>()
-    for (let u = 0; u < U; u++) if (hasNewBestUnique[u]) chosen.add(u)
+    const bests = hasNewBestUnique.flatMap((best, i) => best ? [i] : [])
+    // A run can improve on every row. Bound layout work, never the recorded research.
+    const slots = Math.min(bests.length, LANDMARKS - 30)
+    for (let i = 0; i < slots; i++) chosen.add(bests[Math.round(i * (bests.length - 1) / Math.max(1, slots - 1))]!)
     for (let u = Math.max(0, U - 30); u < U && chosen.size < LANDMARKS; u++) chosen.add(u)
     if (!chosen.size) chosen.add(0)
     const minDist = new Float32Array(U).fill(Infinity)
@@ -693,7 +645,7 @@ export function spaceOf(
     const dL = Array.from({ length: L }, () => new Array<number>(L).fill(0))
     for (let i = 0; i < L; i++) for (let j = i + 1; j < L; j++) dL[i]![j] = dL[j]![i] = distU(landmarks[i]!, landmarks[j]!)
     cut = clampedCut(dL)
-    const landGroups = groupsOf(dL, cut)
+    const landGroups = averageGroups(L, (i, j) => dL[i]![j]!, cut)
     const landAt = refineManifold(placesOf(dL), L, (i, j) => dL[i]![j]!, cut)
     const distCache = Array.from({ length: U }, (_, u) => landmarks.map(lm => distU(u, lm)))
     uniqueAt = placeByLandmarks(U, landmarks, landAt, (u, li) => distCache[u]![li]!)
@@ -702,7 +654,6 @@ export function spaceOf(
     let nextGroup = 0
     for (const g of landGroups) if (g >= nextGroup) nextGroup = g + 1
     uniqueGroup = new Array<number>(U)
-    nearestLand = new Int32Array(U)
     // A note far from every landmark joins the nearest other such note within the cut, and starts a group only where
     // there is none. Before, each started its own: on the Santa run, 944 of 1,058 groups held one note, though half
     // the notes had another within 0.45 (2026-12-17).
@@ -710,10 +661,9 @@ export function spaceOf(
     for (let u = 0; u < U; u++) {
       let bestLi = 0, bestD = Infinity
       for (let li = 0; li < L; li++) if (distCache[u]![li]! < bestD) { bestD = distCache[u]![li]!; bestLi = li }
-      nearestLand[u] = bestLi
       const existing = landMap.get(u)
       if (existing !== undefined) { uniqueGroup[u] = existing; continue }
-      if (bestD <= MAX_CUT) { uniqueGroup[u] = landGroups[bestLi]!; continue }
+      if (bestD <= cut) { uniqueGroup[u] = landGroups[bestLi]!; continue }
       let near = -1, nearD = Infinity
       for (let k = 0; k < leaders.length; k++) { const dk = distU(u, leaders[k]!); if (dk < nearD) { nearD = dk; near = k } }
       if (near >= 0 && nearD <= cut) { uniqueGroup[u] = leaderGroup[near]!; continue }
@@ -750,69 +700,16 @@ export function spaceOf(
     at[i] = [Math.max(0.015, Math.min(0.985, base[0] + r * Math.cos(angle))), Math.max(0.015, Math.min(0.985, base[1] + r * Math.sin(angle)))] as const
   }
 
-  // Per-point novelty: O(1) for repeat unique texts, bucketed by nearest landmark when U > MAX_EXACT.
-  // Measure point-to-point novelty on crisp lexical (or dense) distance so 20D LSA does not compress
-  // novelty into a narrow band.
-  const distNov = (a: number, b: number): number => {
-    if (a === b) return 0
-    if (useDense && centeredUniqueVecs[a] && centeredUniqueVecs[b]) return distU(a, b)
-    if (sparse) return sparseDist(sparse[a]!, sparse[b]!)
-    return 1
-  }
-  const novelty = new Array<number>(n).fill(1)
-  const nearestPrior: Array<number | undefined> = new Array(n).fill(undefined)
-  const firstSeenPt = new Int32Array(U).fill(-1)
-  const seenPriorUnique: Array<{ u: number; pt: number }> = []
-  const landSeen: Array<Array<{ u: number; pt: number }>> | undefined = nearestLand ? Array.from({ length: landmarks.length }, () => []) : undefined
+  const { novelty, nearestPrior, noveltyTrend, weights } = attemptNovelty(points)
 
-  for (let i = 0; i < n; i++) {
-    const ui = uniqueOf[i]!
-    const earlier = firstSeenPt[ui]!
-    if (earlier >= 0) {
-      novelty[i] = 0
-      nearestPrior[i] = earlier
-      continue
-    }
-    if (i > 0) {
-      let bestD = Infinity, bestPt: number | undefined
-      if (landSeen && nearestLand) {
-        const bucket = landSeen[nearestLand[ui]!]!
-        const check = (list: Array<{ u: number; pt: number }>, cap: number) => {
-          const step = list.length > cap ? Math.ceil(list.length / cap) : 1
-          for (let k = 0; k < list.length; k += step) {
-            const prev = list[k]!
-            const d = distNov(ui, prev.u)
-            if (d < bestD) { bestD = d; bestPt = prev.pt; if (bestD === 0) break }
-          }
-        }
-        check(bucket, 48)
-        if (bestD > 0.15) check(seenPriorUnique, 32)
-      } else {
-        for (const prev of seenPriorUnique) {
-          const d = distNov(ui, prev.u)
-          if (d < bestD) { bestD = d; bestPt = prev.pt; if (bestD === 0) break }
-        }
-      }
-      novelty[i] = Number.isFinite(bestD) ? bestD : 1
-      nearestPrior[i] = bestPt
-    }
-    firstSeenPt[ui] = i
-    seenPriorUnique.push({ u: ui, pt: i })
-    if (landSeen && nearestLand) landSeen[nearestLand[ui]!]!.push({ u: ui, pt: i })
-  }
-
-  // Group points into basins, by unit. The points of one research path are one unit: a path works at the one task the
-  // lead gave it, and its notes, long and full of settings, read apart by their words alone. On the Santa run half
-  // the tries of a path fell outside the group of most of its tries, and the tries made 472 groups; with a path
-  // whole, 181 (2026-12-17). The lead's points, and any with no path session of their own, are a unit to each
-  // text. A point is a path's when it has both a path's name and a session. Every run is grouped so, up to 2,000
-  // units, a run with no path too, so that the groups do not change their measure with the shape of the run.
+  // A session can pivot when it announces another idea. Keep its rows together until then.
+  // A name can be reused. Without a path session group by text alone.
   const unitOf = new Int32Array(n)
   const unitIndex = new Map<string, number>()
   const unitTexts: Array<Set<number>> = []
   for (let i = 0; i < n; i++) {
     const p = points[i]!
-    const key = p.path && p.sessionId ? `path\0${p.path}` : `text\0${uniqueOf[i]}`
+    const key = p.path && p.sessionId ? `path\0${p.sessionId}\0${p.ideaAt ?? 0}` : `text\0${uniqueOf[i]}`
     let k = unitIndex.get(key)
     if (k === undefined) { k = unitTexts.length; unitIndex.set(key, k); unitTexts.push(new Set()) }
     unitOf[i] = k
@@ -860,7 +757,7 @@ export function spaceOf(
     cut = Math.max(unitLsa ? 0.30 : MIN_CUT, Math.min(MAX_CUT, pairs.length ? pairs[Math.floor(0.25 * (pairs.length - 1))]! : MAX_CUT))
     const unitGroup = averageGroups(K, distK, cut)
     groupOfPoint = i => unitGroup[unitOf[i]!]!
-  } else if (K < U) {
+  } else {
     // too many to measure every pair: a path takes the group of its first text
     const firstText = unitTexts.map(s => s.values().next().value as number)
     groupOfPoint = i => uniqueGroup[firstText[unitOf[i]!]!]!
@@ -877,14 +774,14 @@ export function spaceOf(
   const made = [...rawBasins.entries()].map(([g, indices]) => {
     const newestFirst = [...indices].reverse()
     const attemptPts = indices.filter(i => points[i]!.kind === "attempt")
-    const ideaPts = indices.length - attemptPts.length
+    const ideaPts = indices.filter(i => points[i]!.kind === "idea").length
     const newBests = indices.filter(i => points[i]!.isNewBest).length
-    const tries = attemptPts.map((i, seq) => ({
+    const tries = attemptPts.filter(i => !points[i]!.outside && !points[i]!.excluded && points[i]!.score !== undefined).map((i, seq) => ({
       n: points[i]!.row ?? seq + 1,
-      ...(points[i]!.score !== undefined && !points[i]!.excluded ? { score: points[i]!.score } : {}),
+      score: points[i]!.score, noise: points[i]!.noise,
     }))
     const own = ownOf(tries, goal)
-    const status: BasinStatus = attemptPts.length < 5
+    const status: BasinStatus = tries.length < 5
       ? "sparse"
       : own && own.gains > 0 && own.since <= 5
         ? "climbing"
@@ -895,25 +792,28 @@ export function spaceOf(
     const byPath = new Map<string, BasinPath>()
     for (const i of indices) {
       const p = points[i]!
-      const key = p.path || "(lead)"
+      const key = p.outside ? "outside\0" : p.sessionId ?? p.path
       let bp = byPath.get(key)
       if (!bp) {
-        bp = { name: key, sessionId: p.sessionId, agent: p.agent, model: p.model, attempts: 0, ideas: 0, newBests: 0, atWork: !!p.atWork }
+        bp = p.outside
+          ? { name: "(outside)", agent: "outside", attempts: 0, ideas: 0, newBests: 0, atWork: false }
+          : { name: p.path || "(lead)", sessionId: p.sessionId, agent: p.agent, model: p.model, attempts: 0, ideas: 0, newBests: 0, atWork: !!p.atWork }
         byPath.set(key, bp)
       }
-      if (p.sessionId && !bp.sessionId) bp.sessionId = p.sessionId
-      if (p.atWork) bp.atWork = true
+      if (!p.outside && p.sessionId && !bp.sessionId) bp.sessionId = p.sessionId
+      if (!p.outside && p.atWork) bp.atWork = true
       if (p.kind === "attempt") bp.attempts++
-      else bp.ideas++
+      else if (p.kind === "idea") bp.ideas++
       if (p.isNewBest) bp.newBests++
       if (p.score !== undefined && !p.excluded && (bp.best === undefined || beats(p.score, bp.best, goal))) bp.best = p.score
     }
     const paths = [...byPath.values()].sort((a, b) => Number(b.atWork) - Number(a.atWork) || b.newBests - a.newBests || b.attempts - a.attempts)
     const atWork = paths.filter(p => p.atWork).map(p => p.name)
-    const agents = [...new Set(indices.map(i => points[i]!.agent).filter(Boolean))]
+    const agents = [...new Set(indices.filter(i => !points[i]!.outside).map(i => points[i]!.agent).filter(Boolean))]
     // who tried the ideas of this group: each model and how many of its tries are here (its ideas where it has no tries)
     const byModel = new Map<string, { agent: string; label: string; tries: number }>()
     for (const i of attemptPts.length ? attemptPts : indices) {
+      if (points[i]!.outside || points[i]!.kind === "finding") continue
       const p = points[i]!, key = p.model && p.model !== "default" ? `${p.agent}\0${p.model}` : p.agent
       const had = byModel.get(key)
       if (had) had.tries++
@@ -947,22 +847,29 @@ export function spaceOf(
   const modelKeyOf = (p: SpacePoint) => (p.model && p.model !== "default" ? `${p.agent}\0${p.model}` : p.agent)
   const modelPoints = new Map<string, number[]>()
   for (let i = 0; i < n; i++) {
+    if (points[i]!.outside || points[i]!.kind === "finding") continue
     const k = modelKeyOf(points[i]!)
     const list = modelPoints.get(k)
     if (list) list.push(i)
     else modelPoints.set(k, [i])
   }
 
-  // Precompute unique text indices per model for fast cross-model novelty.
-  const modelUniques = new Map<string, number[]>()
-  for (const [k, indices] of modelPoints) modelUniques.set(k, [...new Set(indices.map(i => uniqueOf[i]!))])
-
-  const multiModel = modelPoints.size >= 2
+  const modelTexts = new Map<string, Set<string>>()
+  for (const [key, indices] of modelPoints) {
+    const texts = new Set<string>()
+    for (const i of indices) {
+      const p = points[i]!
+      if (p.kind !== "attempt") continue
+      const text = attemptKey(p)
+      if (weights.get(text)?.size) texts.add(text)
+    }
+    modelTexts.set(key, texts)
+  }
   const models: ModelDiversity[] = [...modelPoints.entries()].map(([key, indices]) => {
     const sample = points[indices[0]!]!
     const label = sample.model && sample.model !== "default" ? sample.model : sample.agent
     const attempts = indices.filter(i => points[i]!.kind === "attempt").length
-    const ideas = indices.length - attempts
+    const ideas = indices.filter(i => points[i]!.kind === "idea").length
     const newBests = indices.filter(i => points[i]!.isNewBest).length
     let best: number | undefined
     for (const i of indices) {
@@ -970,38 +877,16 @@ export function spaceOf(
       if (p.score !== undefined && !p.excluded && (best === undefined || beats(p.score, best, goal))) best = p.score
     }
 
-    let crossModelNovelty: number | undefined
-    if (multiModel) {
-      const others: number[] = []
-      for (const [ok, uList] of modelUniques) if (ok !== key) others.push(...uList)
-      if (others.length) {
-        // Compute per unique text weighted by frequency, sampling comparison set when huge so 100k stays <5ms.
-        const otherStep = others.length > 96 ? Math.ceil(others.length / 96) : 1
-        const freq = new Map<number, number>()
-        for (const i of indices) freq.set(uniqueOf[i]!, (freq.get(uniqueOf[i]!) ?? 0) + 1)
-        const myUniques = [...freq.entries()]
-        const myStep = myUniques.length > 160 ? Math.ceil(myUniques.length / 160) : 1
-        let sum = 0, weight = 0
-        for (let k = 0; k < myUniques.length; k += myStep) {
-          const [ui, countU] = myUniques[k]!
-          let least = Infinity
-          for (let j = 0; j < others.length; j += otherStep) {
-            const d = distU(ui, others[j]!)
-            if (d < least) { least = d; if (least === 0) break }
-          }
-          sum += (Number.isFinite(least) ? least : 1) * countU
-          weight += countU
-        }
-        if (weight > 0) crossModelNovelty = sum / weight
-      }
-    }
+    const others = new Set<string>()
+    for (const [k, texts] of modelTexts) if (k !== key) for (const t of texts) others.add(t)
+    const crossModelNovelty = crossNovelty(modelTexts.get(key)!, others, weights)
 
     // Unique basins visited ONLY by this model, and top basin by count.
     const basinCounts = new Map<number, number>()
-    for (const i of indices) basinCounts.set(basinOf[i]!, (basinCounts.get(basinOf[i]!) ?? 0) + 1)
+    for (const i of indices) if (points[i]!.kind === "attempt" && !isMergePoint({ points }, i)) basinCounts.set(basinOf[i]!, (basinCounts.get(basinOf[i]!) ?? 0) + 1)
     let uniqueBasins = 0
     for (const bIdx of basinCounts.keys()) {
-      if (basins[bIdx]!.points.every(pi => modelKeyOf(points[pi]!) === key)) uniqueBasins++
+      if (basins[bIdx]!.points.every(pi => points[pi]!.kind !== "attempt" || points[pi]!.outside || isMergePoint({ points }, pi) || modelKeyOf(points[pi]!) === key)) uniqueBasins++
     }
     const topBIdx = [...basinCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
     return {
@@ -1012,27 +897,14 @@ export function spaceOf(
     }
   }).sort((a, b) => b.newBests - a.newBests || (a.best !== undefined && b.best !== undefined ? (beats(b.best, a.best, goal) ? 1 : beats(a.best, b.best, goal) ? -1 : 0) : Number(b.best !== undefined) - Number(a.best !== undefined)) || b.attempts - a.attempts)
 
-  // Novelty trend across attempts.
-  const attemptIndices = points.map((p, i) => (p.kind === "attempt" ? i : -1)).filter(i => i >= 0)
-  const afterFirst = attemptIndices.slice(1)
-  const earlySlice = afterFirst.slice(0, Math.max(1, Math.floor(afterFirst.length * 0.25)))
-  const recentSlice = afterFirst.slice(-20)
-  const avg = (list: number[]) => (list.length ? list.reduce((s, i) => s + novelty[i]!, 0) / list.length : undefined)
-  const noveltyTrend: NoveltySummary = {
-    ...(earlySlice.length >= 2 ? { earlyAvg: avg(earlySlice) } : {}),
-    ...(recentSlice.length >= 2 ? { recentAvg: avg(recentSlice) } : {}),
-    recentCount: recentSlice.length,
-    insideExisting: recentSlice.filter(i => novelty[i]! < cut).length,
-  }
-
   // Score bounds for heat-map coloring.
   const validScores = points.filter(p => p.score !== undefined && !p.excluded).map(p => p.score!)
   const bestScore = validScores.length ? validScores.reduce((a, b) => (beats(b, a, goal) ? b : a)) : undefined
   const worstScore = validScores.length ? validScores.reduce((a, b) => (beats(a, b, goal) ? b : a)) : undefined
 
-  const attempts = attemptIndices.length
-  const ideas = n - attempts
-  const spread = spreadOf(basins.map(b => b.attempts || b.ideas))
+  const attempts = points.filter(p => p.kind === "attempt").length
+  const ideas = points.filter(p => p.kind === "idea").length
+  const spread = spreadOf(basins.map(b => b.attempts))
 
   // Build whisper-faint semantic k-NN edges (over all points when small, over representative landmarks when >250).
   const edgeSeen = new Set<string>()
@@ -1074,7 +946,7 @@ export function spaceCounts(s: ExplorationSpace): string {
     s.attempts ? `${count(s.attempts)} ${s.attempts === 1 ? "attempt" : "attempts"}` : "",
     s.ideas ? `${count(s.ideas)} ${s.ideas === 1 ? "idea" : "ideas"}` : "",
   ].filter(Boolean).join(" and ")
-  return `${parts} in ${s.basins.length === 1 ? "1 group" : `${count(s.basins.length)} groups`}.`
+  return `${parts || "Paths awaiting a first try"} in ${s.basins.length === 1 ? "1 group" : `${count(s.basins.length)} groups`}.`
 }
 
 /** Headline of the exploration space: what it holds, and how new its latest tries were. */
@@ -1087,11 +959,13 @@ export function spaceHead(s: ExplorationSpace): string {
  * How new the latest tries were: how many came close to an earlier try, and their novelty against the first quarter
  * of the run. Novelty is a try's distance to the nearest earlier one: 0 the same, 1 nothing alike before.
  */
-export function noveltyLine(s: ExplorationSpace): string {
+export function noveltyLine(s: Pick<ExplorationSpace, "noveltyTrend" | "attempts">): string {
   const t = s.noveltyTrend
   if (t.recentAvg === undefined || t.recentCount < 3) return ""
   const early = t.earlyAvg !== undefined && s.attempts >= 12 ? `, against ${t.earlyAvg.toFixed(2)} in the first quarter of the run` : ""
-  return `Of the last ${t.recentCount} tries, ${t.insideExisting} came close to an earlier try (novelty ${t.recentAvg.toFixed(2)}${early}).`
+  const hit = t.latestMatch
+  const example = hit ? ` Row ${hit.row} has its closest word match in row ${hit.earlier} (${hit.similarity.toFixed(2)} similarity).` : ""
+  return `Of the last ${t.recentCount} tries with comparable notes, ${t.insideExisting} came close to an earlier try (novelty ${t.recentAvg.toFixed(2)}${early}).${example}`
 }
 
 /** Concise label clipped cleanly at a word or clause boundary for CLI summaries. */
@@ -1103,27 +977,41 @@ function briefLabel(label: string, max = 64): string {
   return (sep >= Math.floor(max * 0.45) ? cut.slice(0, sep) : cut).replace(/[;:,.\s]+$/, "") + "..."
 }
 
-/** Last-quarter gain and scored attempt count for a set of point indices (matches ui/kit/space-parts.ts `lately`). */
-function recentYield(s: ExplorationSpace, indices: readonly number[], from: number): { tries: number; gain: number } {
-  let before: number | undefined, after: number | undefined, first: number | undefined, tries = 0
+/** The reporting window is the last quarter of the attempt file. Only comparable scores count inside it. */
+export function lateFrom(s: ExplorationSpace): number {
+  const attempts = s.points.flatMap((p, i) => p.kind === "attempt" ? [i] : [])
+  return attempts[Math.floor(attempts.length * 0.75)] ?? 0
+}
+
+/** Inputs can arrive newest first. An approach that starts in the window needs a second score to measure gain. */
+export function lately(s: ExplorationSpace, indices: readonly number[], from = lateFrom(s)) {
+  let before: number | undefined, first = Infinity, tries = 0
+  const late: number[] = []
   for (const i of indices) {
     const p = s.points[i]!
-    if (p.kind !== "attempt" || p.score === undefined || p.excluded) continue
-    const late = i >= from
-    if (late) tries++
-    if (!late) { if (before === undefined || beats(p.score, before, s.goal)) before = p.score }
-    else { first ??= p.score; if (after === undefined || beats(p.score, after, s.goal)) after = p.score }
+    if (p.kind !== "attempt" || p.score === undefined || p.excluded || p.outside) continue
+    if (i >= from) { first = Math.min(first, i); late.push(i); tries++ }
+    else if (before === undefined || beats(p.score, before, s.goal)) before = p.score
   }
-  before ??= first
-  const gain = before !== undefined && after !== undefined && beats(after, before, s.goal) ? Math.abs(after - before) : 0
+  if (before === undefined && tries === 1) return { tries, gain: 0, baselineOnly: true }
+  before ??= s.points[first]?.score
+  let gain = 0
+  if (before !== undefined) {
+    let best = before, mark = before
+    for (const i of late.sort((a, b) => a - b)) {
+      const p = s.points[i]!
+      if (!beats(p.score!, best, s.goal)) continue
+      best = p.score!
+      if (beyond(best, mark, s.goal, p.noise)) { mark = best; gain = Math.abs(best - before) }
+    }
+  }
   return { tries, gain }
 }
 
 /** Concise plain-text summary of the exploration space (for CLI output and lead context). */
 export function spaceSummaryLines(s: ExplorationSpace): string[] {
   if (!s.points.length) return []
-  const attemptIdx = s.points.flatMap((p, i) => (p.kind === "attempt" ? [i] : []))
-  const lateFrom = attemptIdx[Math.floor(attemptIdx.length * 0.75)] ?? 0
+  const from = lateFrom(s)
   const mergeIdx: number[] = []
   let mergeBest: number | undefined
   for (let i = 0; i < s.points.length; i++) {
@@ -1146,8 +1034,8 @@ export function spaceSummaryLines(s: ExplorationSpace): string[] {
       if (p.kind === "attempt" && p.score !== undefined && !p.excluded && (best === undefined || beats(p.score, best, s.goal))) best = p.score
     }
     const label = labelOfPoints(members, s.points, s.goal, stockClauses)
-    const y = recentYield(s, members, lateFrom)
-    return [{ id: b.id, label, tries, best, status: b.status, lateTries: y.tries, lateGain: y.gain }]
+    const y = lately(s, members, from)
+    return [{ id: b.id, label, tries, best, status: b.status, lateTries: y.tries, lateGain: y.gain, baselineOnly: y.baselineOnly }]
   }).sort((a, b) => {
     if (a.best === undefined || b.best === undefined) return (a.best === undefined ? 1 : 0) - (b.best === undefined ? 1 : 0) || b.tries - a.tries
     return beats(a.best, b.best, s.goal) ? -1 : beats(b.best, a.best, s.goal) ? 1 : b.tries - a.tries
@@ -1163,7 +1051,8 @@ export function spaceSummaryLines(s: ExplorationSpace): string[] {
   }
 
   const sign = s.goal === "min" ? "-" : "+"
-  const yieldTag = (a: { lateTries: number; lateGain: number; status: BasinStatus }) => {
+  const yieldTag = (a: { lateTries: number; lateGain: number; baselineOnly?: boolean; status: BasinStatus }) => {
+    if (a.baselineOnly) return "first score only"
     if (a.lateTries <= 0) return a.status
     return a.lateGain > 0 ? `${sign}${precise(a.lateGain)} in ${count(a.lateTries)} recent tries` : `flat in ${count(a.lateTries)} recent tries`
   }
@@ -1188,9 +1077,9 @@ export function spaceSummaryLines(s: ExplorationSpace): string[] {
   }
 
   if (mergeIdx.length) {
-    const my = recentYield(s, mergeIdx, lateFrom)
+    const my = lately(s, mergeIdx, from)
     const best = mergeBest !== undefined ? `, best ${precise(mergeBest)}` : ""
-    const recent = my.tries > 0 ? (my.gain > 0 ? `, ${sign}${precise(my.gain)} in ${count(my.tries)} recent tries` : `, flat in ${count(my.tries)} recent tries`) : ""
+    const recent = my.baselineOnly ? ", first score only" : my.tries > 0 ? (my.gain > 0 ? `, ${sign}${precise(my.gain)} in ${count(my.tries)} recent tries` : `, flat in ${count(my.tries)} recent tries`) : ""
     out.push(`Lead merges: ${count(mergeIdx.length)} tries${best}${recent}.`)
   }
   return out

@@ -72,7 +72,7 @@ export function wordsSimilarity(texts: readonly string[], rare = 1): (i: number,
 export function vectorSimilarity(vectors: ReadonlyArray<Float32Array | undefined>): (i: number, j: number) => number {
   return (i, j) => {
     const a = vectors[i], b = vectors[j]
-    if (!a || !b) return -1
+    if (!a || !b || a.length !== b.length) return -1
     let dot = 0
     for (let k = 0; k < Math.min(a.length, b.length); k++) dot += a[k]! * b[k]!
     return dot

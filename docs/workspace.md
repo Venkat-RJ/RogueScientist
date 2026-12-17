@@ -340,19 +340,19 @@ Beside the map, each in its own box:
   those that moved the best the most, in the order they came: the latest
   tries are on the Board's attempts panel. Where the best try is within the
   noise of the new best before it, a last row says so.
-- **Where the scores landed**: how many tries scored where, from where the
-  colours of the score begin to the best.
-- **How new the tries were**: how far each try was from every try before
-  it, along the run, and how many were like an earlier try at first and
-  lately.
-- **Information yield**: each approach with tries in the last quarter of
-  the run, how many and how far they moved its best in that quarter, the
-  lead's merges in a row of their own, and how many approaches had no tries
-  then.
-- **Model territory**: each model maker's area of the map, an outline round
-  where its tries landed, and beside it each model's tries, new bests, the
-  share of the area only it reached, and its approaches. Under that, how
-  much of the area and how many approaches more than one model reached.
+- **Where the scores landed** counts every eligible score. The end bin
+  marked ≤ or ≥ includes the tail outside the map's colour range.
+- **How new the tries were** compares each original note to earlier
+  attempt notes with usable words. It ignores announcements and map
+  positions. A close match means similar wording.
+- **Information yield** measures score gain beyond noise. The last quarter
+  starts three quarters of the way through all attempts. Only eligible
+  local scores count inside that window. A new approach needs a second
+  score to measure progress. Outside results stay on the score history
+  with their own label.
+- **Model territory** shows the share of attempted approaches tried by
+  each maker alone and how many were shared. The outlines show where
+  those attempts landed.
 
 Where the window is narrow the boxes go under the map. Each takes its room
 in the order above, and one that does not fit in what is left is left out,
@@ -367,11 +367,10 @@ each as a dot (300 times the zoom, up to 2,000), so the cloud parts into its
 tries. Pointing at a try shows a box with who made it and when, its note,
 its novelty, the try it is closest to, and how it stood against the best at
 the time. A click on a try, a card or a row picks it, `J` and `K` move from
-one approach to the next, and `Enter` opens the path it came from. Where
-Google AI Studio or NVIDIA is signed in, the notes are placed by its free
-embedding model, which is named at the bottom right; otherwise by the words
-they share. `roguescientist lines` prints the lines of work and the same
-space in words.
+one approach to the next, and `Enter` opens the path it came from. The map uses words and local analysis by default. Configuring an
+embedding service explicitly allows Analytics, `roguescientist lines`
+and idea matching to send notes, ideas and task excerpts to that service.
+The lead's novelty calculation always stays local.
 [How it is computed](architecture.md#the-exploration-space)
 
 **Prior work** shows the literature survey of the run:

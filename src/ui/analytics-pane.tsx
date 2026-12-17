@@ -13,8 +13,7 @@
  * the figures, Information yield), kit/space-time.ts (how the best was reached), kit/space-charts.ts (the charts) and
  * kit/space-territory.ts (Model territory).
  *
- * Uses cached free-tier semantic embeddings when available (providers/embed.ts) and falls back cleanly to word and
- * word-pair vectors when offline or in tests.
+ * Uses local word matching and latent projection unless an embedding service is explicitly configured.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { statSync } from "node:fs"
@@ -22,12 +21,13 @@ import { join } from "node:path"
 import type { BoxRenderable, KeyEvent, MouseEvent } from "@opentui/core"
 import { readScoreFile } from "../board/judge"
 import { rowWriters, seenTimes } from "../board/provenance"
+import { NOVELTY_CUT } from "../board/novelty"
 import { spaceOf, WORDS_LABEL } from "../board/space"
 import { collectSpacePoints } from "../collab/space"
 import { precise } from "../core/format"
 import { agentMark } from "../core/marks"
 import { SCORE_FILE } from "../core/name"
-import { embedTexts } from "../providers/embed"
+import { configuredEmbedCache, embedTexts } from "../providers/embed"
 import { plain, useApp, useKeys, useStoreStamp, useTheme, useTopic } from "./context"
 import { Section } from "./section"
 import { Picture, useImageMode } from "./kit/chart"
@@ -84,19 +84,20 @@ export function AnalyticsPane({ sessionId, width, height }: { sessionId: string;
   }, [sessionId, at, stamp, read, cwd])
 
   // Lightweight signature so React never builds a multi-megabyte string on 100k-attempt runs.
-  const textSig = `${collected.points.length}:${collected.points[0]?.id ?? ""}:${collected.points.at(-1)?.id ?? ""}:${written}:${stamp}`
-  const [embedded, setEmbedded] = useState<{ kept: Embedded; label: string } | undefined>()
+  const backendKey = configuredEmbedCache(app.lab.config)?.cacheKey
+  const textSig = `${sessionId}:${backendKey ?? "local"}:${collected.points.length}:${collected.points[0]?.id ?? ""}:${collected.points.at(-1)?.id ?? ""}:${written}:${stamp}`
+  const [embedded, setEmbedded] = useState<{ kept: Embedded; label: string; backendKey: string } | undefined>()
   useEffect(() => {
-    if (!collected.points.length) { setEmbedded(undefined); return }
+    if (!backendKey || !collected.points.length) { setEmbedded(undefined); return }
     const ac = new AbortController()
     const texts = collected.points.map(p => p.text)
     void embedTexts(texts, { config: app.lab.config, store: app.lab.store, signal: ac.signal })
-      .then(res => { if (!ac.signal.aborted && res) setEmbedded({ kept: embeddedOf(textSig, texts, res.vectors), label: res.label }) })
+      .then(res => { if (!ac.signal.aborted && res) setEmbedded({ backendKey, kept: embeddedOf(textSig, texts, res.vectors), label: res.label }) })
       .catch(() => { /* offline fallback stays active */ })
     return () => ac.abort()
   }, [textSig])
 
-  const vectors = useMemo(() => vectorsFor(collected.points, textSig, embedded?.kept), [embedded, textSig, collected.points])
+  const vectors = useMemo(() => vectorsFor(collected.points, textSig, embedded?.backendKey === backendKey ? embedded?.kept : undefined), [embedded, textSig, collected.points])
   const space = useMemo(
     () => spaceOf(collected.points, { goal: collected.goal, vectors, spaceLabel: embedded?.label }),
     [collected.points, collected.goal, vectors, embedded?.label],
@@ -368,15 +369,15 @@ export function AnalyticsPane({ sessionId, width, height }: { sessionId: string;
       {(() => { const axis = barsAxis(bars, barsW), k = axis.lastIndexOf("★"); return <text height={1} flexShrink={0} wrapMode="none" selectable={false}><span fg={c.faint}>{axis.slice(0, k)}</span><span fg={c.good}>{axis.slice(k)}</span></text> })()}
     </>)}
     {boxed("novel", chartsH, colW - 1 - halfW, "How new the tries were", "high: new", <>
-      <box height={CHART_ROWS} flexShrink={0}><Picture draw={(w, h, f) => drawNovelty(novelty, space.cut, w, h, f, ink)} id={`novel:${novelW}:${c.name}:${space.points.length}:${textSig}`} width={novelW} height={CHART_ROWS} /></box>
+      <box height={CHART_ROWS} flexShrink={0}><Picture draw={(w, h, f) => drawNovelty(novelty, NOVELTY_CUT, w, h, f, ink)} id={`novel:${novelW}:${c.name}:${space.points.length}:${textSig}`} width={novelW} height={CHART_ROWS} /></box>
       <text height={1} flexShrink={0} wrapMode="none" selectable={false} fg={c.muted}>{fit(noveltySaid(novelty, novelW), novelW)}</text>
     </>)}
   </box> : null
   const record = <box width={colW} flexShrink={0} minHeight={0}>
     {boxed("steps", stepsH, colW, "How the best was reached", stepsSaid(space, stepsH - 2), steps.map(r => rowView(r, rowsW)))}
     {charts}
-    {boxed("yield", yieldH, colW, "Information yield", "what each approach gained in the last quarter of the run", yieldRows(space, ap, rowsW, yieldH - 2).map(r => rowView(r, rowsW)))}
-    {boxed("territory", terrH, colW, "Model territory", "where each model's tries landed on the map", <box flexDirection="row" gap={2} flexGrow={1} minHeight={0}>
+    {boxed("yield", yieldH, colW, "Information yield", "score gains in the last quarter of attempts", yieldRows(space, ap, rowsW, yieldH - 2).map(r => rowView(r, rowsW)))}
+    {boxed("territory", terrH, colW, "Model territory", "where each maker's tries landed on the map", <box flexDirection="row" gap={2} flexGrow={1} minHeight={0}>
       <box width={picCols} height={picRows} flexShrink={0}><Picture draw={(w, h, f) => drawTerritory(space, territories, w, h, f, bg)} id={`terr:${picCols}x${picRows}:${c.name}:${space.points.length}:${textSig}`} width={picCols} height={picRows} /></box>
       <box flexGrow={1} minHeight={0} overflow="hidden">{territoryRows(territories, ap, legendW).map(r => rowView(r, legendW))}</box>
     </box>)}

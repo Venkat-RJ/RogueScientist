@@ -23,7 +23,7 @@
  *
  * What it does not know: it groups by what the one that leads wrote, and not by what a path found.
  */
-import { beats, bestSteps, type ScoreRead } from "./score"
+import { beats, beyond, bestSteps, type ScoreRead } from "./score"
 import { preciseAll } from "../core/format"
 
 export interface LinePath {
@@ -36,7 +36,7 @@ export interface LinePath {
   rows: number
   improved: number
   /** Its rows in the order they were written: where each stands in the file, and its score where it has one that counts. */
-  tries?: Array<{ n: number; score?: number; up?: true }>
+  tries?: Array<{ n: number; score?: number; noise?: number; up?: true }>
   /** Whether a lower or a higher score is better, as the score file says. */
   goal?: "min" | "max"
 }
@@ -78,13 +78,16 @@ export interface Lines {
 }
 
 /** A line of work against itself, from the attempts of its paths in the order they were written. */
-export function ownOf(tries: Array<{ n: number; score?: number }>, goal: "min" | "max" | undefined): Own | undefined {
-  let first: number | undefined, best: number | undefined, gains = 0, since = 0
+export function ownOf(tries: Array<{ n: number; score?: number; noise?: number }>, goal: "min" | "max" | undefined): Own | undefined {
+  let first: number | undefined, best: number | undefined, mark: number | undefined, gains = 0, since = 0
   for (const t of [...tries].sort((a, b) => a.n - b.n)) {
     if (best !== undefined) since++
     if (t.score === undefined || !Number.isFinite(t.score)) continue
-    if (best === undefined) { first = best = t.score; continue }
-    if (goal === "max" ? t.score > best : t.score < best) { best = t.score; gains++; since = 0 }
+    if (best === undefined || mark === undefined) { first = best = mark = t.score; continue }
+    if (beats(t.score, best, goal ?? "min")) {
+      best = t.score
+      if (beyond(best, mark, goal ?? "min", t.noise)) { mark = best; gains++; since = 0 }
+    }
   }
   return first === undefined || best === undefined ? undefined : { first, best, gains, since }
 }

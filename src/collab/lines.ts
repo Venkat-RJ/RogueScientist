@@ -4,7 +4,7 @@
  * The Analytics page and `roguescientist lines` both read here, so that the person and the one that leads see one thing.
  */
 import type { Store } from "../store/db"
-import type { ScoreRead } from "../board/score"
+import { noiseOf, type ScoreRead } from "../board/score"
 import { gainRows, type LinePath } from "../board/lines"
 import { sharesOf } from "../compute/share"
 import { pathTimeKey, rowsBy, type PathTime } from "./reports"
@@ -38,7 +38,7 @@ export function linePaths(store: Store, leadId: string, read: ScoreRead | undefi
     const tries = rows.map(row => ({
       n: at.get(row.n)!,
       // a row that was taken back, or is a result from outside, is an attempt with no score of the line's own
-      ...(!row.out && !row.outside && !row.none && Number.isFinite(row.score) ? { score: row.score } : {}),
+      ...(!row.out && !row.outside && !row.none && Number.isFinite(row.score) ? { score: row.score, noise: noiseOf(row, read ?? {}) } : {}),
       ...(gains.has(row.n) ? { up: true as const } : {}),
     }))
     return { name: x.share.path, task, started: time?.started ?? x.share.at, atWork: x.status === "working" || x.status === "waiting", rows: rows.length, improved: tries.filter(t => t.up).length, ...(tries.length ? { tries } : {}), ...(read?.goal ? { goal: read.goal } : {}) }

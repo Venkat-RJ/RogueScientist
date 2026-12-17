@@ -24,7 +24,8 @@ const embed = process.argv.includes("--embed")
 
 const store = new Store(db)
 const tasks = new Map<string, string>()
-const { points } = collectSpacePoints(store, lead, readScoreFile(project), { tasks, writers: rowWriters(project) })
+const record = readScoreFile(project)
+const { points } = collectSpacePoints(store, lead, record, { tasks, writers: rowWriters(project) })
 const ofPaths = points.filter(p => p.sessionId && p.sessionId !== lead && p.path)
 // the names of the research paths; the lead's own rows name no path of its own
 const names = [...new Set(ofPaths.map(p => p.path))]
@@ -46,15 +47,20 @@ const { embedTexts } = embed ? await import("../src/providers/embed") : { embedT
 const { loadConfig } = embed ? await import("../src/config/config") : { loadConfig: undefined }
 
 for (const kind of ["attempt", "idea"] as const) {
-  const pts = ofPaths.filter(p => p.kind === kind)
+  const pts = ofPaths.filter(p => p.kind === kind && (kind === "idea" || p.rawNote?.trim()))
   if (!pts.length) continue
-  const written: CheckText[] = pts.map(p => ({ sessionId: p.sessionId!, text: p.text }))
+  const written: CheckText[] = pts.map(p => ({ sessionId: p.sessionId!, text: kind === "attempt" ? p.rawNote! : p.text }))
   const off = written.map(t => ({ ...t, text: withoutNames(t.text, names) }))
   const head = checkSpace(off, plain, all => wordsSimilarity(all))
   console.log(`\n${kind === "attempt" ? "Tries" : "Ideas"} of research paths, ${head.texts} of ${head.paths} paths (a guess finds its own task ${pct(head.chance).trim()})`)
   console.log(`  ${"".padEnd(48)} first  in 3   mean of 1/place`)
   row("words, notes as written (a name finds its task)", checkSpace(written, tasks, all => wordsSimilarity(all)))
   row("words, names off", head)
+  const frequencies = new Map<string, number>()
+  for (const t of plain.values()) frequencies.set(t, (frequencies.get(t) ?? 0) + 1)
+  const unique = off.filter(t => plain.get(t.sessionId)?.trim() && frequencies.get(plain.get(t.sessionId)!) === 1)
+  console.log(`  ${head.texts - unique.length} queries have a repeated task after removing names.`)
+  if (unique.length && unique.length < head.texts) row("words, unambiguous queries, all tasks", checkSpace(unique, plain, wordsSimilarity))
   row("words, names off, against the task's own part", checkSpace(off, own, all => wordsSimilarity(all)))
   if (embed && embedTexts && loadConfig) {
     const bare = withoutStock(off)
@@ -68,7 +74,7 @@ for (const kind of ["attempt", "idea"] as const) {
   }
 }
 const t0 = performance.now()
-const sp = spaceOf(points, { goal: readScoreFile(project)?.goal ?? "max" })
+const sp = spaceOf(points, { goal: record?.goal ?? "max" })
 console.log(`\nLive space (${(performance.now() - t0).toFixed(0)} ms):`)
 for (const line of spaceSummaryLines(sp)) console.log(`  ${line}`)
 store.close()

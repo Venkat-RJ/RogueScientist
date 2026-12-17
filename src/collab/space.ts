@@ -8,7 +8,7 @@
  */
 import type { Store } from "../store/db"
 import { gainRows } from "../board/lines"
-import { outWords, outsideWords, type ScoreRead } from "../board/score"
+import { bestSteps, noiseOf, outWords, type ScoreRead } from "../board/score"
 import type { SpacePoint } from "../board/space"
 import { ownParts } from "../board/space-check"
 import { sharesOf } from "../compute/share"
@@ -88,7 +88,7 @@ export function collectSpacePoints(
 
   const shares = sharesOf(store, leadId, allSessions)
   const metaBySession = new Map<string, PathMeta>()
-  const metaByPath = new Map<string, PathMeta>()
+  const metaByPath = new Map<string, PathMeta[]>()
 
   for (const x of shares) {
     const r = byId.get(x.sessionId)
@@ -113,30 +113,19 @@ export function collectSpacePoints(
       task,
     }
     metaBySession.set(x.sessionId, meta)
-    // Prefer an active path over an older ended path of the same name.
-    const prev = metaByPath.get(meta.path)
-    if (!prev || (!prev.atWork && meta.atWork) || meta.started >= prev.started) metaByPath.set(meta.path, meta)
+    const sameName = metaByPath.get(meta.path) ?? []
+    sameName.push(meta)
+    metaByPath.set(meta.path, sameName)
   }
+  for (const list of metaByPath.values()) list.sort((a, b) => b.started - a.started)
 
   // Ideas announced by lead or paths (chronological).
   const rawIdeas = ideasOf(store, leadId).filter(i => i.at >= since).sort((a, b) => a.at - b.at)
-  const ideasByPath = new Map<string, Idea[]>()
+  const byAuthor = new Map<string, Idea[]>()
   for (const idea of rawIdeas) {
-    const k = idea.path || ""
-    const list = ideasByPath.get(k)
-    if (list) list.push(idea)
-    else ideasByPath.set(k, [idea])
-  }
-
-  const latestIdeaBefore = (path: string, ts: number): string | undefined => {
-    const list = ideasByPath.get(path)
-    if (!list?.length) return undefined
-    let found: string | undefined
-    for (const idea of list) {
-      if (idea.at <= ts + 60_000) found = idea.text
-      else break
-    }
-    return found ?? list[0]?.text
+    const list = byAuthor.get(idea.from) ?? []
+    list.push(idea)
+    byAuthor.set(idea.from, list)
   }
 
   // Extract each path's distinctive task sentences (stripped of shared problem preamble) so short notes and
@@ -151,6 +140,7 @@ export function collectSpacePoints(
   const points: SpacePoint[] = []
   const pathsWithPoints = new Set<string>()
   const gains = gainRows(read)
+  const steps = read && bestSteps(read)
   const baseTs = leadMeta.started || (shares[0]?.share.at ?? Date.now())
 
   // 1. Score-file rows -> attempt points. A row is as old as Rogue Scientist saw it, and only where it never saw it
@@ -180,13 +170,20 @@ export function collectSpacePoints(
         if (hit && (!pathName || hit.path === pathName)) { meta = hit; break }
       }
     }
-    if (!meta && pathName) meta = metaByPath.get(pathName)
     const held = heldAt.get(r.n)
-    const ts = held !== undefined && Number.isFinite(held) ? held : (meta?.started ?? baseTs) + r.n * 1000
+    const ts = held !== undefined && Number.isFinite(held) ? held : baseTs + r.n * 1000
+    // Never attach a reused path name to a later session. A synthetic time only orders rows.
+    const timed = Number.isFinite(held) && (opts.seen?.has(r.n) || (typeof r.row.time === "string" && Number.isFinite(Date.parse(r.row.time))))
+    if (!meta && pathName && !wIds?.length) {
+      const candidates = metaByPath.get(pathName)
+      meta = candidates?.length === 1 ? candidates[0] : timed ? candidates?.find(m => m.started <= ts) : undefined
+    }
     if (since > 0 && ts < since && !meta) continue
 
     const rawNote = typeof r.row.note === "string" || typeof r.row.note === "number" ? String(r.row.note).replace(/\s+/g, " ").trim() : ""
-    const idea = latestIdeaBefore(pathName, ts)
+    const author = meta?.sessionId ?? (!pathName || pathName === "lead" ? leadId : undefined)
+    const announced = timed && author ? byAuthor.get(author)?.findLast(i => i.at <= ts) : undefined
+    const idea = announced?.text
     const note = rawNote || idea || (pathName ? `attempt on ${pathName}` : `row ${r.n}`)
     // Enrich terse notes (e.g. "v2", "tuned") with the path's latest announced idea or distinctive task sentences.
     const snippet = !idea ? taskSnippet(meta) : undefined
@@ -194,15 +191,19 @@ export function collectSpacePoints(
       ? rawNote
       : [rawNote, idea && idea !== rawNote ? idea : undefined, snippet].filter(Boolean).join(". ") || note
 
-    const excluded = !!r.out || !!r.outside || (!r.none && !Number.isFinite(r.score))
-    const excludedWhy = r.out ? outWords(r.out) : r.outside ? outsideWords(r.outside) : !r.none && !Number.isFinite(r.score) ? "failed" : undefined
+    const excluded = !!r.out || (!r.none && !Number.isFinite(r.score))
+    const excludedWhy = r.out ? outWords(r.out) : !r.none && !Number.isFinite(r.score) ? "failed" : undefined
     const validScore = !excluded && !r.none && Number.isFinite(r.score) ? r.score : undefined
 
-    if (pathName) pathsWithPoints.add(pathName)
+    if (meta) pathsWithPoints.add(meta.sessionId)
     points.push({
       id: `row:${r.n}`,
       kind: "attempt",
       text: rich,
+      rawNote,
+      noise: noiseOf(r, read!),
+      ...(announced && meta ? { ideaAt: announced.at } : {}),
+      ...(r.outside ? { outside: true, outsideStep: steps?.real.has(r.n) } : {}),
       note,
       ts,
       row: r.n,
@@ -220,12 +221,13 @@ export function collectSpacePoints(
   // 2. Announced ideas -> unscored thinking-space points.
   for (let idx = 0; idx < rawIdeas.length; idx++) {
     const idea = rawIdeas[idx]!
-    const meta = metaBySession.get(idea.from) ?? (idea.path ? metaByPath.get(idea.path) : undefined)
-    if (idea.path) pathsWithPoints.add(idea.path)
+    const meta = metaBySession.get(idea.from)
+    if (meta) pathsWithPoints.add(meta.sessionId)
     points.push({
       id: `idea:${idx}:${idea.at}`,
       kind: "idea",
       text: idea.text,
+      ideaAt: idea.at,
       note: idea.text,
       ts: idea.at,
       path: idea.path,
@@ -237,14 +239,14 @@ export function collectSpacePoints(
   }
 
   // 3. Paths that started but have not yet logged an attempt or idea -> show from their distinctive task prompt.
-  for (const meta of metaByPath.values()) {
-    if (pathsWithPoints.has(meta.path)) continue
+  for (const meta of metaBySession.values()) {
+    if (pathsWithPoints.has(meta.sessionId)) continue
     const own = distinctTask.get(meta.sessionId)?.trim()
     const body = own || meta.task
     const note = body ? body.replace(/\s+/g, " ").trim().slice(0, 140) : meta.path
     points.push({
       id: `path:${meta.sessionId}`,
-      kind: "idea",
+      kind: "finding",
       text: body || meta.path,
       note,
       ts: meta.started,
