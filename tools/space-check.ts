@@ -12,7 +12,8 @@
  */
 import { readScoreFile } from "../src/board/judge"
 import { rowWriters } from "../src/board/provenance"
-import { checkList, checkSpace, ownParts, vectorSimilarity, withoutNames, wordsSimilarity, type CheckText, type SpaceCheck } from "../src/board/space-check"
+import { checkList, checkSpace, hybridSimilarity, ownParts, vectorSimilarity, withoutNames, wordsSimilarity, type CheckText, type SpaceCheck } from "../src/board/space-check"
+import { spaceOf, spaceSummaryLines } from "../src/board/space"
 import { collectSpacePoints } from "../src/collab/space"
 import { Store } from "../src/store/db"
 
@@ -62,7 +63,12 @@ for (const kind of ["attempt", "idea"] as const) {
       const res = await embedTexts(all, { config: loadConfig().config, store })
       if (!res) { console.log("  no embedding service answered"); break }
       row(`${res.label}, ${label}`, checkSpace(texts, key, () => vectorSimilarity(res.vectors)))
+      row(`hybrid(${res.label}), ${label}`, checkSpace(texts, key, a => hybridSimilarity(a, res.vectors)))
     }
   }
 }
+const t0 = performance.now()
+const sp = spaceOf(points, { goal: readScoreFile(project)?.goal ?? "max" })
+console.log(`\nLive space (${(performance.now() - t0).toFixed(0)} ms):`)
+for (const line of spaceSummaryLines(sp)) console.log(`  ${line}`)
 store.close()

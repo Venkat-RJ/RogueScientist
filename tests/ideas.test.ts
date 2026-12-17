@@ -2,7 +2,8 @@ import { expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { closeTo, ideaWords, saidNotRun } from "../src/collab/ideas"
+import { closeTo, ideaWords, saidNotRun, semanticClosest } from "../src/collab/ideas"
+import { normalizeVector } from "../src/providers/embed"
 import { readScore, rowFacts, rowSaid } from "../src/board/score"
 import { rowHash } from "../src/board/row-identity"
 import { setShare } from "../src/compute/share"
@@ -29,6 +30,28 @@ test("what is close to an idea is shown to the path that states it, said or meas
   expect(closeTo("Search generalized staircase families with a 45-degree band", others)).toEqual([])
   // one word is too little to compare
   expect(closeTo("bands", others)).toEqual([])
+})
+
+test("semanticClosest catches technical acronyms/alphanumeric tokens and dense paraphrases without false positives", () => {
+  const pool = [
+    { who: 'path "a"', text: "CP-SAT exact joint finisher with sr4 writer over large puzzles" },
+    { who: 'path "b"', text: "Per-puzzle merge of candidate programs from all builder lines" },
+    { who: 'path "c"', text: "Simulated annealing geometric cooling schedule over swap moves" },
+  ]
+  // Acronym + alphanumeric token match ("CP-SAT", "sr4") caught even when short
+  const tech = semanticClosest("try CP-SAT finisher using sr4", pool)
+  expect(tech.map(x => x.who)).toContain('path "a"')
+  expect(tech.map(x => x.who)).not.toContain('path "c"')
+
+  // Dense embedding paraphrase ("portfolio" <-> "merge") caught when vectors are supplied
+  const vecs = [
+    normalizeVector([0, 1, 0])!, // query: portfolio
+    normalizeVector([1, 0, 0])!, // pool[0]: CP-SAT
+    normalizeVector([0.05, 0.99, 0])!, // pool[1]: merge (paraphrase!)
+    normalizeVector([0, 0, 1])!, // pool[2]: SA
+  ]
+  const dense = semanticClosest("best portfolio of all candidates", pool, { vectors: vecs })
+  expect(dense.map(x => x.who)).toEqual(['path "b"'])
 })
 
 test("ideas said one after another with no experiment between them are counted back to the one that said them", () => {

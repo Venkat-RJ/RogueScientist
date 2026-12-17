@@ -597,39 +597,42 @@ new best stood among later and better ones in "How the best was reached",
 as a step back from 124,523 to 129,157. `spaceOf` in `src/board/space.ts`
 places them:
 
-- **What a point is, as numbers.** Where Google AI Studio or NVIDIA is
-  signed in, `embedTexts` in `src/providers/embed.ts` asks its free
-  embedding model (`gemini-embedding-001` at 256 numbers, or NVIDIA's
-  `llama-3.2-nv-embedqa-1b-v2`) once for each text and keeps the answer in
-  the database, so a note is asked about once across looks and restarts. A
-  service named in the settings (`providers.embeddings`, or
-  `ROGUESCIENTIST_EMBED_URL`) comes first. With none, or with the simulated
-  agent or in the tests, a point is its words and pairs of words, weighed by
-  how few notes have them. Past 400 texts every number in a note is read as
-  one sign, so the notes of a sweep that differ only by a setting or a seed
-  are one text.
+- **What a point is, as numbers.** By default nothing leaves the computer:
+  a point is its stemmed technical words, acronyms, alphanumeric method
+  tokens and adjacent word pairs (`termsOf`, `bigramVectors`), plus
+  deterministic latent semantic axes (`lsaVectors`) once a run has 16 or
+  more distinct texts. An embedding service (`embedTexts` in
+  `src/providers/embed.ts`) runs only when explicitly configured in the
+  settings or environment (`providers.embeddings.base_url` /
+  `ROGUESCIENTIST_EMBED_URL` for a local endpoint such as Ollama, or
+  `providers.embeddings.provider` / `ROGUESCIENTIST_EMBED_PROVIDER` set to
+  `"google"` or `"nvidia"`). Answers are cached in the database, truncated
+  at 8,000 characters, mean-centered automatically when a run's vectors
+  collapse into a single-domain cone (`centerVectors`), and blended with
+  lexical bigrams so exact technical terms stay sharp. Past 400 texts every
+  number in a note is read as one sign, so the notes of a sweep that differ
+  only by a setting or a seed are one text.
 - **Basins** (groups, on the screen). A research path is one unit, whatever
   its notes say: it works at the one task the lead gave it, and its notes,
   long and full of settings, read apart by their words alone. The lead's
   tries, and any point with no path session of its own, are a unit to each
-  text. Units closer on average than a cut are one basin; the cut is the
-  distance a quarter of all pairs of units lie under, held between 0.2 and
-  0.65. Two units whose every text has a vector from the embedding service
-  are measured by the mean of them; any other pair by words, a path's notes
-  read as one text, with a rare word weighed by the square root of the
-  usual weight: a merge by the lead names the paths it took from, and by
-  the usual weight those names decided. Every pair of units is measured
-  (`averageGroups`: the joins of `groupsOf` made by the chain of nearest
-  neighbours, in time n² and not n³), up to 2,000 units, in a run with no
-  path too; past that, a path takes the group of its first text.
+  text. Known path names are stripped from unit texts before grouping so
+  paths and merges are grouped by what they tried rather than who they
+  named. Units closer on average than a cut are one basin; the cut is the
+  distance a quarter of all pairs of units lie under, held between 0.2
+  (0.3 with LSA) and 0.65. Two units whose every text has a vector from a
+  configured embedding service are measured by the mean of them (blended
+  with words when centered); otherwise by words with rare terms weighed by
+  the square root, blended with deterministic LSA axes (`lsaVectors`).
+  Every pair of units is measured (`averageGroups`: the joins of `groupsOf`
+  made by the chain of nearest neighbours, in time n² and not n³), up to
+  2,000 units, in a run with no path too; past that, a path takes the group
+  of its first text.
 
-  On the Santa run, read text by text, half the tries of a path fell
-  outside the group of most of its tries, and the tries made 472 groups,
-  251 of one try; the lead's 229 merges made 36. Now 139 groups, 37 of one,
-  the merges one group, in the same 1.3 seconds. On ShareChat 655 groups
-  became 54, on Titanic tt12 161 became 12. Counting the first words of a
-  note twice, and splitting a path where its own notes part, were tried and
-  made more groups and no clearer ones.
+  On the Santa run this groups 112 paths into 18 approaches (22 groups
+  including lead merges, with 2 approaches shared across Claude and GPT) in
+  about 1.5 seconds. On ShareChat 45 paths form 29 approaches in 370 ms,
+  and on Titanic tt12 12 approaches in 150 ms.
 
   The texts are also grouped one by one, for a run past 2,000 units. Up to
   220 texts every pair is measured. Past that, 160 landmarks (every new
@@ -638,15 +641,18 @@ places them:
   landmarks are. A text far from every landmark joins the nearest other
   such text within the cut, and starts a group only where there is none: on
   the Santa run, by texts, that took 1,058 groups to 706.
-- **Novelty.** A point's distance to the nearest point before it. The space
-  in words (`roguescientist lines`) says the novelty of the last 20 tries
-  against the first quarter of the run, and how many of them fell inside a
-  basin already there (`noveltyLine`). The same sentence is added to what
-  the lead is told at a plateau (`src/boot.ts`); there it is measured by
-  words, with no call to a service, so where the page uses an embedding the
-  two may differ. The page draws the novelty of every attempt along the run
-  instead, and says what share of the first and of the last quarter lay
-  nearer an earlier try than the cut between basins.
+- **Novelty.** A point's distance to the nearest point before it, measured
+  on crisp lexical (or configured dense) distance so LSA does not compress
+  the curve. The space in words (`roguescientist lines`) says the novelty
+  of the last 20 tries against the first quarter of the run, how many of
+  them fell inside a basin already there (`noveltyLine`), top approaches
+  with their last-quarter yield, high-spend flat approaches, and lead
+  merges apart. The same novelty sentence is added to what the lead is told
+  at a plateau (`src/boot.ts`), reading any already-cached vectors from a
+  configured embedding backend with no network wait. The page draws the
+  novelty of every attempt along the run instead, and says what share of
+  the first and of the last quarter lay nearer an earlier try than the cut
+  between basins.
 - **Models.** Each model's tries, new bests, how far its notes are from the
   nearest of every other model's, and the basins only it explored.
 

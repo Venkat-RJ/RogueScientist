@@ -43,6 +43,7 @@ import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, foundFor, freshAsks,
 import { foundText } from "./collab/reports"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
 import { noveltyLine, spaceOf } from "./board/space"
+import { configuredEmbedCache, readCachedVectors } from "./providers/embed"
 import { collectSpacePoints } from "./collab/space"
 import { namedATime, stillReached } from "./core/limits"
 import { linePaths } from "./collab/lines"
@@ -768,7 +769,16 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
                   const landed = landedSaid(linesOf(studyPaths(s, linePaths(store, id, scoreNow, undefined, writersNow))))
                   if (landed) step.fact = `${step.fact} ${landed}`
                   const sp = collectSpacePoints(store, id, scoreNow, { writers: writersNow, seen: seenTimes(s.record.cwd, { watched: true }), since: k.since })
-                  const nov = noveltyLine(spaceOf(sp.points, { goal: sp.goal }))
+                  let cachedVecs: Array<Float32Array | undefined> | undefined
+                  let cachedLabel: string | undefined
+                  try {
+                    const cached = configuredEmbedCache(lab.config)
+                    if (cached && sp.points.length) {
+                      const hit = readCachedVectors(sp.points.map(p => p.text), cached.cacheKey, store)
+                      if (hit.hits >= Math.ceil(sp.points.length * 0.6)) { cachedVecs = hit.vectors; cachedLabel = cached.label }
+                    }
+                  } catch { /* stay on built-in lexical space */ }
+                  const nov = noveltyLine(spaceOf(sp.points, { goal: sp.goal, vectors: cachedVecs, spaceLabel: cachedLabel }))
                   if (nov) step.fact = `${step.fact} ${nov}`
                 } catch { /* the sentence is said without it */ }
                 // and what was found, from the brief and the paths' latest reports of this goal, read once here for the

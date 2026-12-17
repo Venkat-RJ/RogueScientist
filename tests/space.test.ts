@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { readScoreFile } from "../src/board/judge"
-import { averageGroups, clampedCut, noveltyLine, spaceHead, spaceOf, spaceSummaryLines, withoutSettings, type SpacePoint } from "../src/board/space"
+import { averageGroups, bigramVectors, centerVectors, clampedCut, lsaVectors, noveltyLine, spaceHead, spaceOf, spaceSummaryLines, termsOf, withoutSettings, type SpacePoint } from "../src/board/space"
 import { groupsOf } from "../src/board/lines"
 import { collectSpacePoints, heldToFileOrder } from "../src/collab/space"
 import { setShare } from "../src/compute/share"
 import { SCORE_FILE } from "../src/core/name"
-import { decodeVector, embedTexts, encodeVector, normalizeVector, type EmbedBackend } from "../src/providers/embed"
+import { decodeVector, embedTexts, encodeVector, normalizeVector, resolveEmbedBackend, type EmbedBackend } from "../src/providers/embed"
 import { Store } from "../src/store/db"
 import { hexRgb, rasterDots } from "../src/ui/kit/raster"
 import { CLOUD_FROM, cloudFrom, embeddedOf, newBestGlow, pointAt, scoreColor, scoreFloor, shortName, spaceMap, vectorsFor } from "../src/ui/kit/space-view"
@@ -16,7 +16,7 @@ import { drawTerritory, territoriesOf, territoryRows } from "../src/ui/kit/space
 import { barsAxis, drawNovelty, drawScale, noveltySaid, noveltySeries, scoreBars } from "../src/ui/kit/space-charts"
 import { bestSteps, shownSteps, stepGains, stepRows, stepsSaid } from "../src/ui/kit/space-time"
 import { MOST_ZOOM, WHOLE, bestBefore, cellAt, hoverLines, hoverRows, keepView, panBy, placeAt, pointNear, shownCount, toView, viewOn, zoomAt } from "../src/ui/kit/space-zoom"
-import { checkList, checkSpace, ownParts, vectorSimilarity, withoutNames, wordsSimilarity } from "../src/board/space-check"
+import { checkList, checkSpace, hybridSimilarity, ownParts, vectorSimilarity, withoutNames, wordsSimilarity } from "../src/board/space-check"
 import { tempDir } from "./helpers"
 
 describe("semantic embedding client (providers/embed.ts)", () => {
@@ -874,6 +874,149 @@ describe("whether the space places a try by what it tried (board/space-check.ts)
       expect(tasks.get(s)).toContain(t)
     }
     expect(own.get("s-beam")).toContain("beam search")
+  })
+
+  test("technical tokenizer keeps acronyms, alphanumeric method IDs, code identifiers, and stems variants", () => {
+    const t = termsOf("writer sr4: divisor DP + target_encoding order annealing, merged fit2")
+    expect(t).toContain("sr4")
+    expect(t).toContain("dp")
+    expect(t).toContain("fit2")
+    expect(t).toContain("target")
+    expect(t).toContain("encod")
+    expect(t).toContain("target encod")
+    expect(t).toContain("anneal")
+    expect(t).toContain("merg")
+  })
+
+  test("centerVectors leaves orthogonal vectors untouched and separates an anisotropic single-domain cone", () => {
+    // Orthogonal vectors: meanNorm <= 0.65 -> untouched
+    const ortho = Array.from({ length: 12 }, (_, i) => {
+      const a = new Array<number>(12).fill(0); a[i] = 1
+      return normalizeVector(a)!
+    })
+    expect(centerVectors(ortho).centered).toBe(false)
+
+    // Single-domain cone: every vector has 0.92 along shared axis 0, plus small method signal on axis 1 or 2
+    const cone = Array.from({ length: 14 }, (_, i) =>
+      normalizeVector([0.92, i % 2 === 0 ? 0.35 : -0.05, i % 2 === 1 ? 0.35 : -0.05, 0.01 * (i % 3)])!,
+    )
+    const { vectors: centered, centered: didCenter } = centerVectors(cone)
+    expect(didCenter).toBe(true)
+    // Before centering, even/odd points had cosine > 0.80; after centering, same-parity > 0.8 and opposite-parity < 0
+    const rawSim = vectorSimilarity(cone)
+    const cenSim = vectorSimilarity(centered)
+    expect(rawSim(0, 1)).toBeGreaterThan(0.8)
+    expect(cenSim(0, 2)).toBeGreaterThan(0.8)
+    expect(cenSim(0, 1)).toBeLessThan(0)
+  })
+
+  test("resolveEmbedBackend is opt-in only and never sends notes unless configured", async () => {
+    const prevUrl = process.env.ROGUESCIENTIST_EMBED_URL
+    const prevProv = process.env.ROGUESCIENTIST_EMBED_PROVIDER
+    delete process.env.ROGUESCIENTIST_EMBED_URL
+    delete process.env.ROGUESCIENTIST_EMBED_PROVIDER
+    try {
+      expect(await resolveEmbedBackend(undefined)).toBeUndefined()
+      const custom = await resolveEmbedBackend({ providers: { embeddings: { base_url: "http://localhost:11434/v1", model: "nomic-embed-text" } } } as any)
+      expect(custom).toMatchObject({ id: "custom", baseUrl: "http://localhost:11434/v1", model: "nomic-embed-text" })
+    } finally {
+      if (prevUrl !== undefined) process.env.ROGUESCIENTIST_EMBED_URL = prevUrl
+      if (prevProv !== undefined) process.env.ROGUESCIENTIST_EMBED_PROVIDER = prevProv
+    }
+  })
+
+  test("short notes are enriched with the path's distinctive task sentences rather than shared problem preamble", () => {
+    const dir = tempDir("rs-space-own-")
+    const store = new Store(join(dir, "test.db"))
+    try {
+      store.saveSession({ id: "lead1", title: "Lead", provider: "claude-cli", cwd: dir, origin: "roguescientist", status: "working", createdAt: 1000, updatedAt: 2000, space: "laboratory" })
+      store.saveSession({ id: "p1", title: "↳ anneal", provider: "codex-cli", cwd: dir, origin: "roguescientist", status: "working", createdAt: 1500, updatedAt: 2500, parentId: "lead1", space: "laboratory" })
+      store.saveSession({ id: "p2", title: "↳ beam", provider: "google", cwd: dir, origin: "roguescientist", status: "working", createdAt: 1600, updatedAt: 2600, parentId: "lead1", space: "laboratory" })
+      setShare(store, "p1", { lead: "lead1", path: "anneal", machines: [{ id: "local" }], at: 1500 })
+      setShare(store, "p2", { lead: "lead1", path: "beam", machines: [{ id: "local" }], at: 1600 })
+      const preamble = "Problem: pack the presents into the sleigh with the fewest trips, scored on every one of the 1000 puzzles. Keep all rules and never rewrite the score file. "
+      store.saveItems("p1", [{ seq: 1, item: { id: "u1", kind: "user", source: "collab", text: `Context\n\nTask:\n${preamble}Use simulated annealing with geometric cooling over stop permutations.`, ts: 1500 } }])
+      store.saveItems("p2", [{ seq: 1, item: { id: "u2", kind: "user", source: "collab", text: `Context\n\nTask:\n${preamble}Use beam search over partial routes with frontier width 400.`, ts: 1600 } }])
+      writeFileSync(join(dir, SCORE_FILE), [
+        JSON.stringify({ score: 120, goal: "min", name: "trips", path: "anneal", note: "v2", time: new Date(1700).toISOString() }),
+      ].join("\n") + "\n")
+      const collected = collectSpacePoints(store, "lead1", readScoreFile(dir))
+      const pt = collected.points.find(p => p.path === "anneal")!
+      expect(pt.text).toContain("simulated annealing")
+      expect(pt.text).not.toContain("Problem: pack")
+    } finally {
+      store.close()
+    }
+  })
+
+  test("hybridSimilarity combines words and centered dense vectors", () => {
+    const texts = ["simulated annealing cooling", "beam search frontier", "simulated annealing schedule"]
+    const vecs = [normalizeVector([1, 0])!, normalizeVector([0, 1])!, normalizeVector([0.95, 0.05])!]
+    const sim = hybridSimilarity(texts, vecs, 0.5)
+    expect(sim(0, 2)).toBeGreaterThan(sim(0, 1))
+  })
+
+  test("lsaVectors is deterministic and aligns co-occurring method terms onto shared latent axes", () => {
+    const docs = [
+      "gpu walk large program cuda kernel",
+      "cuda kernel lateral rebuild on gpu",
+      "gpu bench throughput walk",
+      "simulated annealing geometric cooling schedule",
+      "annealing temperature cooling swap moves",
+      "geometric cooling schedule order swap",
+    ]
+    const sp = bigramVectors(docs)
+    const a = lsaVectors(sp, 4)
+    const b = lsaVectors(sp, 4)
+    expect(a).toEqual(b)
+    const sim = vectorSimilarity(a)
+    // GPU docs sit closer to each other than to annealing docs
+    expect(sim(0, 2)).toBeGreaterThan(sim(0, 3))
+    expect(sim(3, 5)).toBeGreaterThan(sim(3, 0))
+  })
+
+  test("basin labels strip leading path-name prefixes and skip pure-failure notes", () => {
+    const t0 = 1_700_000_000_000
+    const pts: SpacePoint[] = [
+      { id: "p1", kind: "attempt", text: "gpu-walk: failed before fitting", note: "gpu-walk: failed before fitting", ts: t0, row: 1, excluded: true, path: "gpu-walk", sessionId: "s1", agent: "claude-cli" },
+      { id: "p2", kind: "attempt", text: "gpu-walk: lateral rebuild on large programs", note: "gpu-walk: lateral rebuild on large programs", ts: t0 + 1000, row: 2, score: 120, path: "gpu-walk", sessionId: "s1", agent: "claude-cli" },
+    ]
+    const sp = spaceOf(pts, { goal: "min" })
+    expect(sp.basins[0]!.label).toBe("lateral rebuild on large programs")
+  })
+
+  test("spaceSummaryLines separates lead merges from approaches, clips long notes, and reports recent yield", () => {
+    const t0 = 1_700_000_000_000
+    const longNote = "exact joint finisher over large independent puzzles using CP-SAT operand choice and writer fit2 across all saved candidate value lists replayed cleanly"
+    const pts: SpacePoint[] = [
+      ...Array.from({ length: 6 }, (_, k) => ({ id: `a${k}`, kind: "attempt" as const, text: longNote, note: longNote, ts: t0 + k * 1000, row: k + 1, score: 100 - k * 2, path: "finisher", sessionId: "s1", agent: "claude-cli" })),
+      ...Array.from({ length: 6 }, (_, k) => ({ id: `m${k}`, kind: "attempt" as const, text: "Lead merge of builder lines per puzzle", note: "Lead merge of builder lines per puzzle", ts: t0 + (6 + k) * 1000, row: 7 + k, score: 88 - k, path: "", agent: "claude-cli" })),
+    ]
+    const sp = spaceOf(pts, { goal: "min" })
+    const lines = spaceSummaryLines(sp)
+    expect(lines.some(l => l.startsWith("Approaches (1):"))).toBe(true)
+    expect(lines.some(l => l.startsWith("Lead merges: 6 tries"))).toBe(true)
+    // Long note is clipped concisely instead of dumping hundreds of characters
+    const apLine = lines.find(l => l.startsWith("Approaches"))!
+    expect(apLine.length).toBeLessThan(180)
+  })
+
+  test("Information yield ignores unscored diagnostic rows and disclaimer prefixes promote parenthesized methods", () => {
+    const t0 = 1_700_000_000_000
+    const pts: SpacePoint[] = [
+      { id: "a1", kind: "attempt", text: "no external code in this step (solver OR-Tools CP-SAT, writer fit2)", note: "no external code in this step (solver OR-Tools CP-SAT, writer fit2)", ts: t0, row: 1, score: 100, path: "cpsat", sessionId: "s1", agent: "claude-cli" },
+      { id: "a2", kind: "attempt", text: "no external code in this step (solver OR-Tools CP-SAT, writer fit2)", note: "no external code in this step (solver OR-Tools CP-SAT, writer fit2)", ts: t0 + 1000, row: 2, score: 90, path: "cpsat", sessionId: "s1", agent: "claude-cli" },
+      { id: "d1", kind: "attempt", text: "closing check of deliverable: no score", note: "closing check of deliverable: no score", ts: t0 + 2000, row: 3, path: "check", sessionId: "s2", agent: "claude-cli" },
+      { id: "d2", kind: "attempt", text: "closing check of deliverable: verified", note: "closing check of deliverable: verified", ts: t0 + 3000, row: 4, excluded: true, excludedWhy: "taken back", score: 50, path: "check", sessionId: "s2", agent: "claude-cli" },
+    ]
+    const sp = spaceOf(pts, { goal: "min" })
+    const ap = approachesOf(sp)
+    const cpsat = ap.list.find(a => a.best === 90)!
+    const check = ap.list.find(a => a.best === undefined)!
+    expect(cpsat.label).toContain("solver OR-Tools CP-SAT")
+    expect(cpsat.label).not.toStartWith("no external code")
+    // Unscored / excluded diagnostic rows are never counted as flat optimization tries
+    expect(lately(sp, check.members, 0)).toEqual({ tries: 0, gain: 0 })
   })
 })
 

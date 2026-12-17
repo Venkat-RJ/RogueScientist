@@ -9,7 +9,7 @@
  *
  * Plain functions: `tools/space-check.ts` runs them on a run's record, by words or by an embedding service.
  */
-import { bigramVectors, termsOf } from "./space"
+import { bigramVectors, centerVectors, termsOf } from "./space"
 
 /** A text of a research path, a try or an idea, and the path session it came from. */
 export interface CheckText { sessionId: string; text: string }
@@ -49,7 +49,7 @@ export function ownParts(tasks: ReadonlyMap<string, string>): Map<string, string
   const wordsOf = (s: string) => termsOf(s).filter(t => !t.includes(" "))
   const df = new Map<string, number>()
   for (const t of tasks.values()) for (const w of new Set(wordsOf(t))) df.set(w, (df.get(w) ?? 0) + 1)
-  const half = tasks.size / 2
+  const half = (tasks.size + 1) / 2
   return new Map([...tasks].map(([s, t]) => [s, t.split(/(?<=[.!?])\s+(?=[A-Z("])/).filter(x => {
     const ws = wordsOf(x)
     return ws.length > 0 && ws.reduce((a, w) => a + (df.get(w) ?? 0), 0) / ws.length < half
@@ -76,6 +76,21 @@ export function vectorSimilarity(vectors: ReadonlyArray<Float32Array | undefined
     let dot = 0
     for (let k = 0; k < Math.min(a.length, b.length); k++) dot += a[k]! * b[k]!
     return dot
+  }
+}
+
+/** Hybrid similarity: words + mean-centered dense vectors (weight `alpha` on words, `1 - alpha` on dense). */
+export function hybridSimilarity(
+  texts: readonly string[],
+  vectors: ReadonlyArray<Float32Array | undefined>,
+  alpha = 0.5,
+): (i: number, j: number) => number {
+  const w = wordsSimilarity(texts)
+  const { vectors: centered } = centerVectors(vectors)
+  const v = vectorSimilarity(centered)
+  return (i, j) => {
+    const dv = v(i, j)
+    return dv > -1 ? alpha * w(i, j) + (1 - alpha) * Math.max(0, dv) : w(i, j)
   }
 }
 

@@ -10,6 +10,7 @@ import type { Store } from "../store/db"
 import { gainRows } from "../board/lines"
 import { outWords, outsideWords, type ScoreRead } from "../board/score"
 import type { SpacePoint } from "../board/space"
+import { ownParts } from "../board/space-check"
 import { sharesOf } from "../compute/share"
 import { ideasOf, type Idea } from "./ideas"
 import { pathTimeKey, type PathTime } from "./reports"
@@ -138,6 +139,15 @@ export function collectSpacePoints(
     return found ?? list[0]?.text
   }
 
+  // Extract each path's distinctive task sentences (stripped of shared problem preamble) so short notes and
+  // task-only paths carry method semantics instead of identical boilerplate.
+  const distinctTask = tasks.size >= 2 ? ownParts(tasks) : new Map<string, string>()
+  const taskSnippet = (meta: PathMeta | undefined): string | undefined => {
+    if (!meta?.task) return undefined
+    const own = distinctTask.get(meta.sessionId)?.trim()
+    return (own || meta.task).replace(/\s+/g, " ").trim().slice(0, 360)
+  }
+
   const points: SpacePoint[] = []
   const pathsWithPoints = new Set<string>()
   const gains = gainRows(read)
@@ -178,10 +188,11 @@ export function collectSpacePoints(
     const rawNote = typeof r.row.note === "string" || typeof r.row.note === "number" ? String(r.row.note).replace(/\s+/g, " ").trim() : ""
     const idea = latestIdeaBefore(pathName, ts)
     const note = rawNote || idea || (pathName ? `attempt on ${pathName}` : `row ${r.n}`)
-    // Enrich terse notes (e.g. "v2", "tuned") with the path's latest announced idea or task so embeddings carry real method semantics.
+    // Enrich terse notes (e.g. "v2", "tuned") with the path's latest announced idea or distinctive task sentences.
+    const snippet = !idea ? taskSnippet(meta) : undefined
     const rich = rawNote.length >= 40
       ? rawNote
-      : [rawNote, idea && idea !== rawNote ? idea : undefined, !idea && meta?.task ? meta.task.slice(0, 260) : undefined].filter(Boolean).join(". ") || note
+      : [rawNote, idea && idea !== rawNote ? idea : undefined, snippet].filter(Boolean).join(". ") || note
 
     const excluded = !!r.out || !!r.outside || (!r.none && !Number.isFinite(r.score))
     const excludedWhy = r.out ? outWords(r.out) : r.outside ? outsideWords(r.outside) : !r.none && !Number.isFinite(r.score) ? "failed" : undefined
@@ -225,14 +236,16 @@ export function collectSpacePoints(
     })
   }
 
-  // 3. Paths that started but have not yet logged an attempt or idea -> show from their task prompt.
+  // 3. Paths that started but have not yet logged an attempt or idea -> show from their distinctive task prompt.
   for (const meta of metaByPath.values()) {
     if (pathsWithPoints.has(meta.path)) continue
-    const note = meta.task ? meta.task.replace(/\s+/g, " ").trim().slice(0, 140) : meta.path
+    const own = distinctTask.get(meta.sessionId)?.trim()
+    const body = own || meta.task
+    const note = body ? body.replace(/\s+/g, " ").trim().slice(0, 140) : meta.path
     points.push({
       id: `path:${meta.sessionId}`,
       kind: "idea",
-      text: meta.task || meta.path,
+      text: body || meta.path,
       note,
       ts: meta.started,
       path: meta.path,

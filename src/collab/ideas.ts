@@ -12,6 +12,7 @@
  * them has it already. Nothing is decided here and nothing is refused: the list is said to whoever asks.
  */
 import type { Store } from "../store/db"
+import { bigramVectors, centerVectors, lsaVectors } from "../board/space"
 
 export interface Idea {
   /** The conversation that said it, the path it works on ("" for the one that leads), and its agent's name. */
@@ -100,4 +101,65 @@ export function closest<T extends { text: string }>(text: string, others: readon
     const near = shared >= 2 && shared / Math.min(mine.size, theirs.size) >= 0.5
     return near ? [{ o, shared }] : []
   }).sort((a, b) => b.shared - a.shared).slice(0, most).map(({ o }) => o)
+}
+
+/**
+ * Semantic + technical match for `roguescientist ideas`: keeps every exact word-overlap hit from `closest`,
+ * then fills any remaining slots (up to `most`) using the exploration space's technical TF-IDF + LSA vectors
+ * (and optional dense vectors when explicitly configured) so acronyms ("dp", "sa", "sr4", "cp-sat") and
+ * co-occurring phrasing from earlier in the run are also caught.
+ */
+export function semanticClosest<T extends { text: string }>(
+  text: string,
+  others: readonly T[],
+  opts: { most?: number; vectors?: ReadonlyArray<Float32Array | undefined> } = {},
+): T[] {
+  const most = opts.most ?? 3
+  const lexical = closest(text, others, most)
+  if (lexical.length >= most || !others.length) return lexical
+  const picked = new Set<T>(lexical)
+  const allTexts = [text, ...others.map(o => o.text)]
+  const sparse = bigramVectors(allTexts)
+  const qSparse = sparse[0]!
+  if (!qSparse.size) return lexical
+
+  const dotSparse = (a: Map<string, number>, b: Map<string, number>) => {
+    if (!a.size || !b.size) return 0
+    const [sm, lg] = a.size <= b.size ? [a, b] : [b, a]
+    let dot = 0
+    for (const [k, v] of sm) { const u = lg.get(k); if (u !== undefined) dot += v * u }
+    return dot
+  }
+  const dotDense = (a: Float32Array, b: Float32Array) => {
+    let dot = 0
+    for (let k = 0; k < Math.min(a.length, b.length); k++) dot += a[k]! * b[k]!
+    return dot
+  }
+
+  const hasDense = !!opts.vectors && opts.vectors.length === allTexts.length && !!opts.vectors[0]
+  const centeredDense = hasDense ? centerVectors(opts.vectors!).vectors : undefined
+  const lsa = !hasDense && allTexts.length >= 12 ? lsaVectors(sparse, Math.min(20, Math.max(8, Math.floor(allTexts.length / 4)))) : undefined
+
+  const extra: Array<{ o: T; score: number }> = []
+  for (let i = 0; i < others.length; i++) {
+    const o = others[i]!
+    if (picked.has(o)) continue
+    const sLex = dotSparse(qSparse, sparse[i + 1]!)
+    let score = sLex
+    let threshold = 0.42
+    if (centeredDense && centeredDense[0] && centeredDense[i + 1]) {
+      const sDen = Math.max(0, dotDense(centeredDense[0]!, centeredDense[i + 1]!))
+      score = Math.max(sDen >= 0.78 ? sDen : 0, 0.4 * sLex + 0.6 * sDen)
+      threshold = 0.58
+    } else if (lsa) {
+      const sLsa = Math.max(0, dotDense(lsa[0]!, lsa[i + 1]!))
+      // Require meaningful direct technical overlap alongside LSA so unrelated domain-mates never false-positive.
+      if (sLex < 0.16) continue
+      score = 0.55 * sLex + 0.45 * sLsa
+      threshold = 0.46
+    }
+    if (score >= threshold) extra.push({ o, score })
+  }
+  extra.sort((a, b) => b.score - a.score)
+  return [...lexical, ...extra.slice(0, most - lexical.length).map(x => x.o)]
 }

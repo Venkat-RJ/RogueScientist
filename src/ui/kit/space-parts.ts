@@ -8,7 +8,7 @@ import { preciseAll } from "../../core/format"
 import { agentMark } from "../../core/marks"
 import { whenSaid } from "../../board/lines"
 import { beats } from "../../board/score"
-import { withoutSettings, type ExplorationSpace } from "../../board/space"
+import { isMergePoint, labelOfPoints, type ExplorationSpace } from "../../board/space"
 import { fit } from "./layout"
 import { dotsPlace, drawLine, fillDisc, rgbHex, type RGB } from "./raster"
 import { bestAt, bestSteps } from "./space-time"
@@ -27,8 +27,7 @@ const scored = (space: ExplorationSpace, i: number) => { const p = space.points[
  * word (2026-12-17).
  */
 export function isMerge(space: ExplorationSpace, i: number): boolean {
-  const p = space.points[i]
-  return !!p && p.kind === "attempt" && !(p.path && p.sessionId) && /\bmerg/i.test(p.note)
+  return isMergePoint(space, i)
 }
 
 export interface Approach {
@@ -84,21 +83,19 @@ export function approachesOf(space: ExplorationSpace): Approaches {
     if (scored(space, i) && (merges.best === undefined || beats(v!, merges.best, space.goal))) merges.best = v
   })
   const list: Approach[] = space.basins.flatMap((b, basin) => {
-    let tries = 0, ofMerges = 0, bestAt: number | undefined, firstAt: number | undefined
+    let tries = 0, ofMerges = 0, bestAt: number | undefined
     const members: number[] = []
     for (const i of b.points) {
       const p = space.points[i]!
       if (p.kind === "attempt") { tries++; if (merge[i]) { ofMerges++; continue } }
       members.push(i)
       if (p.kind !== "attempt") continue
-      firstAt ??= i
       if (scored(space, i) && (bestAt === undefined || beats(p.score!, space.points[bestAt]!.score!, space.goal))) bestAt = i
     }
     // a group of merges alone is the line of the merges, not an approach. Its other tries stay an approach: dropped
     // with the group where merges were the most, 34 tries of the Santa run's paths were in no approach and no row
     if (!members.length) return []
-    const named = bestAt ?? firstAt
-    const label = named !== undefined ? withoutSettings(space.points[named]!.note || space.points[named]!.path || b.label) : b.label
+    const label = labelOfPoints(members, space.points, space.goal) || b.label
     return [{ basin, label, name: "", number: 0, attempts: tries - ofMerges, ...(bestAt !== undefined ? { best: space.points[bestAt]!.score! } : {}), members }]
   })
   list.sort((a, b) => {
@@ -156,11 +153,10 @@ export function lateFrom(space: ExplorationSpace): number {
 export function lately(space: ExplorationSpace, members: readonly number[], from = lateFrom(space)): { tries: number; gain: number } {
   let before: number | undefined, after: number | undefined, tries = 0, first: number | undefined
   for (const i of members) {
+    if (!scored(space, i)) continue
     const p = space.points[i]!
-    if (p.kind !== "attempt") continue
     const late = i >= from
     if (late) tries++
-    if (!scored(space, i)) continue
     if (!late) { if (before === undefined || beats(p.score!, before, space.goal)) before = p.score }
     else { first ??= p.score; if (after === undefined || beats(p.score!, after, space.goal)) after = p.score }
   }

@@ -7,7 +7,7 @@
  * All math is deterministic and side-effect free.
  */
 import { precise, preciseAll } from "../core/format"
-import { alikeBelow, groupsOf, ownOf, placesOf, spreadOf, wordsOf, type Own } from "./lines"
+import { alikeBelow, groupsOf, ownOf, placesOf, spreadOf, type Own } from "./lines"
 import { beats } from "./score"
 
 export interface SpacePoint {
@@ -127,12 +127,80 @@ const MAX_CUT = 0.65
 const MAX_EXACT = 220
 const LANDMARKS = 160
 
-/** Word unigrams + adjacent bigrams so phrases like "target encoding" or "simulated annealing" stay distinct. */
+const STOP = new Set(("a an and are as at be been but by can could did do does each for from had has have if in into is it its may more most must no " +
+  "not of on one only or other our out over same should so such than that the their them then there these they this those through to under until up use " +
+  "used using was were what when where which while who will with without would you your also any all both how now very yet").split(" "))
+
+/** Light suffix stemming so morphological variants ("merge"/"merged"/"merging", "anneal"/"annealing") align. */
+export function stemWord(w: string): string {
+  if (w.length <= 3) return w
+  if (w.endsWith("ization") && w.length > 9) return w.slice(0, -7)
+  if (w.endsWith("ation") && w.length > 7) return w.slice(0, -5)
+  if (w.endsWith("ing") && w.length > 5) return w.slice(0, -3)
+  if (w.endsWith("ied") && w.length > 5) return w.slice(0, -3) + "y"
+  if (w.endsWith("ies") && w.length > 5) return w.slice(0, -3) + "y"
+  if (w.endsWith("ed") && w.length > 4) return w.slice(0, -2)
+  if (w.endsWith("es") && w.length > 4) return w.slice(0, -2)
+  if (w.endsWith("ly") && w.length > 4) return w.slice(0, -2)
+  if (w.endsWith("s") && !w.endsWith("ss") && w.length > 3) return w.slice(0, -1)
+  return w
+}
+
+/**
+ * Technical unigrams + adjacent bigrams: keeps 2-letter acronyms ("dp", "sa", "lp", "cv", "l2") and
+ * alphanumeric method tokens ("sr4", "fit2"), splits hyphen/underscore compounds into both parts and the
+ * compact compound, stems inflectional endings, and strips bare numbers and hex job IDs.
+ */
 export function termsOf(text: string): string[] {
-  const words = wordsOf(text)
+  const cleaned = text.toLowerCase()
+    .replace(/job-[0-9a-f]+|\b[0-9a-f]{10,}\b/g, " ")
+    .replace(/\b\d+(?:\.\d+)?(?:e[-+]?\d+)?%?\b/g, " ")
+  const raw = cleaned.match(/[a-z][a-z0-9_-]{1,}/g) ?? []
+  const words: string[] = []
+  for (const tok of raw) {
+    const parts = tok.split(/_+/).filter(Boolean)
+    for (const p of parts) {
+      const clean = p.replace(/^-+|-+$/g, "")
+      if (clean.length >= 2 && /[a-z]/.test(clean) && !STOP.has(clean)) words.push(stemWord(clean))
+    }
+  }
   const out = [...words]
   for (let i = 0; i + 1 < words.length; i++) out.push(`${words[i]} ${words[i + 1]}`)
   return out
+}
+
+/**
+ * Mean-center a set of dense unit vectors when they collapse into a narrow single-domain cone
+ * (mean vector L2 norm > 0.65 across >= 12 vectors). Removes the shared problem topic so cosine
+ * distance reflects what differs between methods rather than the shared domain.
+ */
+export function centerVectors(vecs: ReadonlyArray<Float32Array | undefined>): { vectors: Array<Float32Array | undefined>; centered: boolean } {
+  const valid: Float32Array[] = []
+  for (const v of vecs) if (v && v.length) valid.push(v)
+  if (valid.length < 12) return { vectors: [...vecs], centered: false }
+  const d = valid[0]!.length
+  const mu = new Float64Array(d)
+  let count = 0
+  for (const v of valid) {
+    if (v.length !== d) continue
+    for (let k = 0; k < d; k++) mu[k]! += v[k]!
+    count++
+  }
+  if (count < 12) return { vectors: [...vecs], centered: false }
+  let meanNormSq = 0
+  for (let k = 0; k < d; k++) { mu[k]! /= count; meanNormSq += mu[k]! * mu[k]! }
+  if (Math.sqrt(meanNormSq) <= 0.65) return { vectors: [...vecs], centered: false }
+  const centered = vecs.map(v => {
+    if (!v || v.length !== d) return v
+    const out = new Float32Array(d)
+    let norm = 0
+    for (let k = 0; k < d; k++) { const x = v[k]! - mu[k]!; out[k] = x; norm += x * x }
+    norm = Math.sqrt(norm)
+    if (!(norm > 1e-12)) return v
+    for (let k = 0; k < d; k++) out[k]! /= norm
+    return out
+  })
+  return { vectors: centered, centered: true }
 }
 
 /**
@@ -159,6 +227,106 @@ export function bigramVectors(texts: string[], rare = 1): Array<Map<string, numb
     norm = Math.sqrt(norm)
     if (norm > 0) for (const [t, w] of tf) tf.set(t, w / norm)
     return tf
+  })
+}
+
+/**
+ * Deterministic randomized Truncated SVD (Latent Semantic Analysis) over sparse TF-IDF vectors.
+ * Maps co-occurring technical terms (e.g. "gpu"/"cuda"/"walk", "annealing"/"cooling") onto shared
+ * latent axes so related approaches form coherent dense clusters and real islands on the 2D map
+ * with zero external model dependencies.
+ */
+export function lsaVectors(sparse: ReadonlyArray<Map<string, number>>, dim = 20): Float32Array[] {
+  const n = sparse.length
+  if (!n) return []
+  const k = Math.min(dim, n)
+  const vocab = new Map<string, number>()
+  for (const m of sparse) for (const t of m.keys()) if (!vocab.has(t)) vocab.set(t, vocab.size)
+  const V = vocab.size
+  if (!V) return Array.from({ length: n }, () => new Float32Array(k))
+  const rows: Array<Array<[number, number]>> = sparse.map(m => {
+    const r: Array<[number, number]> = []
+    for (const [t, w] of m) r.push([vocab.get(t)!, w])
+    return r
+  })
+
+  const p = Math.min(k + 8, V, n)
+  let seed = 0x517cc1b7
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return (seed / 4294967296) * 2 - 1
+  }
+  const Y = Array.from({ length: p }, () => new Float64Array(n))
+  const omegaCol = new Float64Array(V)
+  for (let c = 0; c < p; c++) {
+    for (let j = 0; j < V; j++) omegaCol[j] = rnd()
+    const yc = Y[c]!
+    for (let i = 0; i < n; i++) {
+      let s = 0
+      for (const [j, w] of rows[i]!) s += w * omegaCol[j]!
+      yc[i] = s
+    }
+  }
+  const ortho = (cols: Float64Array[]) => {
+    for (let c = 0; c < cols.length; c++) {
+      const vc = cols[c]!
+      for (let prev = 0; prev < c; prev++) {
+        const vp = cols[prev]!
+        let dot = 0
+        for (let i = 0; i < vc.length; i++) dot += vc[i]! * vp[i]!
+        for (let i = 0; i < vc.length; i++) vc[i]! -= dot * vp[i]!
+      }
+      let norm = 0
+      for (let i = 0; i < vc.length; i++) norm += vc[i]! * vc[i]!
+      norm = Math.sqrt(norm)
+      if (norm > 1e-12) for (let i = 0; i < vc.length; i++) vc[i]! /= norm
+    }
+  }
+  ortho(Y)
+  const tmpV = new Float64Array(V)
+  for (let it = 0; it < 2; it++) {
+    for (let c = 0; c < p; c++) {
+      tmpV.fill(0)
+      const yc = Y[c]!
+      for (let i = 0; i < n; i++) {
+        const yi = yc[i]!
+        if (!yi) continue
+        for (const [j, w] of rows[i]!) tmpV[j]! += w * yi
+      }
+      for (let i = 0; i < n; i++) {
+        let s = 0
+        for (const [j, w] of rows[i]!) s += w * tmpV[j]!
+        yc[i] = s
+      }
+    }
+    ortho(Y)
+  }
+  const sig = new Float64Array(p)
+  for (let c = 0; c < p; c++) {
+    tmpV.fill(0)
+    const qc = Y[c]!
+    for (let i = 0; i < n; i++) {
+      const qi = qc[i]!
+      if (!qi) continue
+      for (const [j, w] of rows[i]!) tmpV[j]! += w * qi
+    }
+    let s = 0
+    for (let j = 0; j < V; j++) s += tmpV[j]! * tmpV[j]!
+    sig[c] = Math.sqrt(s)
+  }
+  const order = Array.from({ length: p }, (_, c) => c).sort((a, b) => sig[b]! - sig[a]!).slice(0, k)
+  return Array.from({ length: n }, (_, i) => {
+    const v = new Float32Array(order.length)
+    let norm = 0
+    for (let m = 0; m < order.length; m++) {
+      const c = order[m]!
+      const val = Y[c]![i]! * sig[c]!
+      v[m] = val
+      norm += val * val
+    }
+    norm = Math.sqrt(norm)
+    if (norm > 1e-12) for (let m = 0; m < v.length; m++) v[m]! /= norm
+    return v
   })
 }
 
@@ -338,16 +506,81 @@ export function withoutSettings(note: string): string {
   return s.length >= 6 && !bare.test(s) ? s : whole
 }
 
-/** A group is named by the note of its best attempt as the agent wrote it, or by its first note where none has a score. */
-function labelBasin(indices: number[], points: SpacePoint[], goal: "min" | "max"): string {
+/** Strip a leading "path-name: " prefix from a note when it merely repeats the path's own name. */
+function withoutPathPrefix(note: string, path: string): string {
+  const s = note.replace(/\s+/g, " ").trim()
+  if (!path) return s
+  const esc = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const stripped = s.replace(new RegExp(`^${esc}\\s*[:\\-]\\s*`, "i"), "").trim()
+  return stripped.length >= 6 ? stripped : s
+}
+
+/** A try by the lead whose note says it merged the paths' files: kept apart from research approaches. */
+export function isMergePoint(space: { points: readonly SpacePoint[] }, i: number): boolean {
+  const p = space.points[i]
+  return !!p && p.kind === "attempt" && !(p.path && p.sessionId) && /\bmerg/i.test(p.note)
+}
+
+/**
+ * Leading clauses of 3+ words that appear verbatim in notes of 3+ distinct paths are rule/protocol boilerplate
+ * (e.g. "no public program used", "5-fold stratified CV"), not what distinguishes an approach.
+ */
+function stockClausesOf(points: readonly SpacePoint[]): Set<string> {
+  const byClause = new Map<string, Set<string>>()
+  const key = (s: string) => s.trim().toLowerCase().replace(/[.;:,\s]+$/g, "")
+  for (const p of points) {
+    const owner = p.path || p.sessionId || p.id
+    const body = withoutPathPrefix(p.note || "", p.path)
+    for (const part of body.split(/(?<=[.;:,])\s+|\s+[;]\s+/)) {
+      const k = key(part)
+      if (k.split(/\s+/).length < 3 || k.length > 64) continue
+      let set = byClause.get(k)
+      if (!set) byClause.set(k, set = new Set())
+      set.add(owner)
+    }
+  }
+  const stock = new Set<string>()
+  for (const [k, owners] of byClause) if (owners.size >= 3) stock.add(k)
+  return stock
+}
+
+/** Strip leading stock/boilerplate clauses and negative disclaimers ("no X (actual method)") so labels start with the method. */
+function withoutLeadingStock(text: string, stock: ReadonlySet<string>): string {
+  const key = (s: string) => s.trim().toLowerCase().replace(/[.;:,\s]+$/g, "")
+  let cur = text
+  if (stock.size) {
+    const parts = cur.split(/(?<=[.;:,])\s+|\s+[;]\s+/)
+    let idx = 0
+    while (idx < parts.length - 1 && stock.has(key(parts[idx]!))) idx++
+    const rest = parts.slice(idx).join(" ").trim()
+    if (rest.length >= 6) cur = rest
+  }
+  // If a note begins with a short negative disclaimer followed by the actual method in parentheses or the next clause, surface the method.
+  const paren = /^no\b[^.;:()]{2,36}\s*\(([^)]{8,})\)/i.exec(cur)
+  if (paren?.[1]) return paren[1].trim()
+  return cur
+}
+
+/** A group is named by the note of its best descriptive attempt as the agent wrote it, or its first descriptive note where none has a score. */
+export function labelOfPoints(indices: readonly number[], points: readonly SpacePoint[], goal: "min" | "max", stock?: ReadonlySet<string>): string {
+  const nonDescriptive = /^(?:no\s+(?:shorter|better|improvement|gain|change)|failed|error|retracted|same\s+as|tie)\b/i
+  const skip = stock ?? stockClausesOf(points)
+  const cleanOf = (p: SpacePoint) => withoutLeadingStock(withoutPathPrefix(p.note || "", p.path), skip)
   let best: SpacePoint | undefined
+  let bestDescriptive: SpacePoint | undefined
+  let firstDescriptive: SpacePoint | undefined
   for (const i of indices) {
     const p = points[i]!
+    const clean = cleanOf(p)
+    const ok = clean.length >= 8 && !nonDescriptive.test(clean)
+    if (ok && !firstDescriptive) firstDescriptive = p
     if (p.score === undefined || p.excluded) continue
     if (!best || beats(p.score, best.score!, goal)) best = p
+    if (ok && (!bestDescriptive || beats(p.score, bestDescriptive.score!, goal))) bestDescriptive = p
   }
-  const named = best ?? points[indices[0]!]
-  return withoutSettings(named?.note || named?.path || "unnamed")
+  const named = bestDescriptive ?? best ?? firstDescriptive ?? points[indices[0]!]
+  const text = named ? withoutLeadingStock(withoutPathPrefix(named.note || named.path || "unnamed", named.path), skip) : "unnamed"
+  return withoutSettings(text)
 }
 
 /** What placed the notes where no embedding service answered for most of them: their words and pairs of words. */
@@ -407,11 +640,23 @@ export function spaceOf(
   }
 
   const U = uniqueTexts.length
-  const sparse = useDense ? undefined : bigramVectors(uniqueTexts)
+  const { vectors: centeredUniqueVecs, centered: hybridDense } = useDense ? centerVectors(uniqueVecs) : { vectors: uniqueVecs, centered: false }
+  const sparse = !useDense || hybridDense ? bigramVectors(uniqueTexts) : undefined
+  // On offline runs with enough distinct notes, add pure-TS LSA latent vectors so co-occurring method
+  // terms pull related notes into real semantic islands instead of a uniform high-dimensional sphere.
+  const lsaU = !useDense && sparse && U >= 16 && U <= 4000 ? lsaVectors(sparse, 20) : undefined
   const distU = (a: number, b: number): number => {
     if (a === b) return 0
-    if (useDense && uniqueVecs[a] && uniqueVecs[b]) return denseDist(uniqueVecs[a]!, uniqueVecs[b]!)
-    if (sparse) return sparseDist(sparse[a]!, sparse[b]!)
+    if (useDense && centeredUniqueVecs[a] && centeredUniqueVecs[b]) {
+      const dd = denseDist(centeredUniqueVecs[a]!, centeredUniqueVecs[b]!)
+      if (hybridDense && sparse) return 0.5 * sparseDist(sparse[a]!, sparse[b]!) + 0.5 * dd
+      return dd
+    }
+    if (sparse) {
+      const ds = sparseDist(sparse[a]!, sparse[b]!)
+      if (lsaU) return 0.45 * ds + 0.55 * denseDist(lsaU[a]!, lsaU[b]!)
+      return ds
+    }
     return 1
   }
 
@@ -506,6 +751,14 @@ export function spaceOf(
   }
 
   // Per-point novelty: O(1) for repeat unique texts, bucketed by nearest landmark when U > MAX_EXACT.
+  // Measure point-to-point novelty on crisp lexical (or dense) distance so 20D LSA does not compress
+  // novelty into a narrow band.
+  const distNov = (a: number, b: number): number => {
+    if (a === b) return 0
+    if (useDense && centeredUniqueVecs[a] && centeredUniqueVecs[b]) return distU(a, b)
+    if (sparse) return sparseDist(sparse[a]!, sparse[b]!)
+    return 1
+  }
   const novelty = new Array<number>(n).fill(1)
   const nearestPrior: Array<number | undefined> = new Array(n).fill(undefined)
   const firstSeenPt = new Int32Array(U).fill(-1)
@@ -528,7 +781,7 @@ export function spaceOf(
           const step = list.length > cap ? Math.ceil(list.length / cap) : 1
           for (let k = 0; k < list.length; k += step) {
             const prev = list[k]!
-            const d = distU(ui, prev.u)
+            const d = distNov(ui, prev.u)
             if (d < bestD) { bestD = d; bestPt = prev.pt; if (bestD === 0) break }
           }
         }
@@ -536,7 +789,7 @@ export function spaceOf(
         if (bestD > 0.15) check(seenPriorUnique, 32)
       } else {
         for (const prev of seenPriorUnique) {
-          const d = distU(ui, prev.u)
+          const d = distNov(ui, prev.u)
           if (d < bestD) { bestD = d; bestPt = prev.pt; if (bestD === 0) break }
         }
       }
@@ -570,28 +823,41 @@ export function spaceOf(
   if (K <= UNITS_EXACT) {
     const lists = unitTexts.map(s => [...s])
     // a unit whose every text has a vector from the service is the mean of them; two such are measured by it, as two
-    // texts are, and any other pair by words
+    // texts are, and any other pair by words. When single-domain embeddings were centered, combine with words.
     const unitVecs = lists.map(l => {
-      if (!useDense || !l.every(u => uniqueVecs[u])) return undefined
-      if (l.length === 1) return uniqueVecs[l[0]!]!
-      const dim = uniqueVecs[l[0]!]!.length, sum = new Float32Array(dim)
-      for (const u of l) { const v = uniqueVecs[u]!; for (let k = 0; k < dim; k++) sum[k]! += v[k]! }
+      if (!useDense || !l.every(u => centeredUniqueVecs[u])) return undefined
+      if (l.length === 1) return centeredUniqueVecs[l[0]!]!
+      const dim = centeredUniqueVecs[l[0]!]!.length, sum = new Float32Array(dim)
+      for (const u of l) { const v = centeredUniqueVecs[u]!; for (let k = 0; k < dim; k++) sum[k]! += v[k]! }
       let norm = 0; for (let k = 0; k < dim; k++) norm += sum[k]! * sum[k]!
       norm = Math.sqrt(norm) || 1
       for (let k = 0; k < dim; k++) sum[k]! /= norm
       return sum
     })
-    // A unit is long, a path's notes read as one, and the lead's merges list the paths they took from: by the usual
-    // weights the names decided, and on the Santa run 229 merges by the lead made 36 groups. With rare words weighed
-    // by the square root, 15, and the run's tries 139 groups and not 181, the largest 7 of every 100 (2026-12-17).
-    const unitSparse = unitVecs.every(Boolean) ? undefined : bigramVectors(lists.map(l => l.map(u => uniqueTexts[u]!).join(" ")), 0.5)
-    const distK = (a: number, b: number) => (a === b ? 0 : unitVecs[a] && unitVecs[b] ? denseDist(unitVecs[a]!, unitVecs[b]!) : sparseDist(unitSparse![a]!, unitSparse![b]!))
+    // A unit is long, a path's notes read as one, and the lead's merges list the paths they took from: strip the run's
+    // own path names before comparing units so paths and merges are grouped by what they tried, not by who was named.
+    const pathNames = [...new Set(points.filter(p => p.path && p.sessionId).map(p => p.path.trim()).filter(Boolean))].sort((a, b) => b.length - a.length)
+    const nameRe = pathNames.length ? new RegExp(`(?<![\\w-])(?:${pathNames.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "gi") : undefined
+    const stripNames = (s: string) => (nameRe ? s.replace(nameRe, " ") : s)
+    const unitSparse = !hybridDense && unitVecs.every(Boolean) ? undefined : bigramVectors(lists.map(l => stripNames(l.map(u => uniqueTexts[u]!).join(" "))), 0.5)
+    const unitLsa = !useDense && unitSparse && K >= 16 ? lsaVectors(unitSparse, Math.min(20, Math.max(8, Math.floor(K / 4)))) : undefined
+    const distK = (a: number, b: number) => {
+      if (a === b) return 0
+      if (unitVecs[a] && unitVecs[b]) {
+        const dd = denseDist(unitVecs[a]!, unitVecs[b]!)
+        if (hybridDense && unitSparse) return 0.5 * sparseDist(unitSparse[a]!, unitSparse[b]!) + 0.5 * dd
+        return dd
+      }
+      const ds = sparseDist(unitSparse![a]!, unitSparse![b]!)
+      if (unitLsa) return 0.5 * ds + 0.5 * denseDist(unitLsa[a]!, unitLsa[b]!)
+      return ds
+    }
     // the cut from the units themselves, as for the texts: a quarter of all pairs lie under it, held between the bounds
     const pairs: number[] = []
     const step = K > 700 ? Math.ceil((K * K) / 2 / 250_000) : 1
     for (let a = 0, c = 0; a < K; a++) for (let b = a + 1; b < K; b++) if (c++ % step === 0) pairs.push(distK(a, b))
     pairs.sort((x, y) => x - y)
-    cut = Math.max(MIN_CUT, Math.min(MAX_CUT, pairs.length ? pairs[Math.floor(0.25 * (pairs.length - 1))]! : MAX_CUT))
+    cut = Math.max(unitLsa ? 0.30 : MIN_CUT, Math.min(MAX_CUT, pairs.length ? pairs[Math.floor(0.25 * (pairs.length - 1))]! : MAX_CUT))
     const unitGroup = averageGroups(K, distK, cut)
     groupOfPoint = i => unitGroup[unitOf[i]!]!
   } else if (K < U) {
@@ -607,6 +873,7 @@ export function spaceOf(
     else rawBasins.set(g, [i])
   }
 
+  const stockClauses = stockClausesOf(points)
   const made = [...rawBasins.entries()].map(([g, indices]) => {
     const newestFirst = [...indices].reverse()
     const attemptPts = indices.filter(i => points[i]!.kind === "attempt")
@@ -653,7 +920,7 @@ export function spaceOf(
       else byModel.set(key, { agent: p.agent, label: p.model && p.model !== "default" ? p.model : p.agent, tries: 1 })
     }
     const makers = [...byModel.values()].sort((a, b) => b.tries - a.tries)
-    const label = labelBasin(indices, points, goal)
+    const label = labelOfPoints(indices, points, goal, stockClauses)
     const firstTs = points[indices[0]!]!.ts
     const lastTs = points[indices[indices.length - 1]!]!.ts
     return {
@@ -827,21 +1094,104 @@ export function noveltyLine(s: ExplorationSpace): string {
   return `Of the last ${t.recentCount} tries, ${t.insideExisting} came close to an earlier try (novelty ${t.recentAvg.toFixed(2)}${early}).`
 }
 
+/** Concise label clipped cleanly at a word or clause boundary for CLI summaries. */
+function briefLabel(label: string, max = 64): string {
+  const s = label.replace(/\s+/g, " ").trim()
+  if (s.length <= max) return s
+  const cut = s.slice(0, max)
+  const sep = Math.max(cut.lastIndexOf("; "), cut.lastIndexOf(": "), cut.lastIndexOf(", "), cut.lastIndexOf(" "))
+  return (sep >= Math.floor(max * 0.45) ? cut.slice(0, sep) : cut).replace(/[;:,.\s]+$/, "") + "..."
+}
+
+/** Last-quarter gain and scored attempt count for a set of point indices (matches ui/kit/space-parts.ts `lately`). */
+function recentYield(s: ExplorationSpace, indices: readonly number[], from: number): { tries: number; gain: number } {
+  let before: number | undefined, after: number | undefined, first: number | undefined, tries = 0
+  for (const i of indices) {
+    const p = s.points[i]!
+    if (p.kind !== "attempt" || p.score === undefined || p.excluded) continue
+    const late = i >= from
+    if (late) tries++
+    if (!late) { if (before === undefined || beats(p.score, before, s.goal)) before = p.score }
+    else { first ??= p.score; if (after === undefined || beats(p.score, after, s.goal)) after = p.score }
+  }
+  before ??= first
+  const gain = before !== undefined && after !== undefined && beats(after, before, s.goal) ? Math.abs(after - before) : 0
+  return { tries, gain }
+}
+
 /** Concise plain-text summary of the exploration space (for CLI output and lead context). */
 export function spaceSummaryLines(s: ExplorationSpace): string[] {
   if (!s.points.length) return []
+  const attemptIdx = s.points.flatMap((p, i) => (p.kind === "attempt" ? [i] : []))
+  const lateFrom = attemptIdx[Math.floor(attemptIdx.length * 0.75)] ?? 0
+  const mergeIdx: number[] = []
+  let mergeBest: number | undefined
+  for (let i = 0; i < s.points.length; i++) {
+    if (!isMergePoint(s, i)) continue
+    mergeIdx.push(i)
+    const p = s.points[i]!
+    if (p.score !== undefined && !p.excluded && (mergeBest === undefined || beats(p.score, mergeBest, s.goal))) mergeBest = p.score
+  }
+  const mergeSet = new Set(mergeIdx)
+  const stockClauses = stockClausesOf(s.points)
+
+  // Approaches: basins with lead merges separated out, sorted by best score then tries.
+  const approaches = s.basins.flatMap(b => {
+    const members = b.points.filter(i => !mergeSet.has(i))
+    if (!members.length) return []
+    const tries = members.filter(i => s.points[i]!.kind === "attempt").length
+    let best: number | undefined
+    for (const i of members) {
+      const p = s.points[i]!
+      if (p.kind === "attempt" && p.score !== undefined && !p.excluded && (best === undefined || beats(p.score, best, s.goal))) best = p.score
+    }
+    const label = labelOfPoints(members, s.points, s.goal, stockClauses)
+    const y = recentYield(s, members, lateFrom)
+    return [{ id: b.id, label, tries, best, status: b.status, lateTries: y.tries, lateGain: y.gain }]
+  }).sort((a, b) => {
+    if (a.best === undefined || b.best === undefined) return (a.best === undefined ? 1 : 0) - (b.best === undefined ? 1 : 0) || b.tries - a.tries
+    return beats(a.best, b.best, s.goal) ? -1 : beats(b.best, a.best, s.goal) ? 1 : b.tries - a.tries
+  })
+
   const out = [`Exploration space (${s.spaceLabel}): ${spaceHead(s)}`]
   if (s.models.length >= 2) {
     const top = s.models.slice(0, 6).map(m => {
       const [b] = preciseAll([m.best])
-      return `${m.label}: ${count(m.attempts)} tries${m.newBests ? `, ${m.newBests} ${m.newBests === 1 ? "best" : "bests"}` : ""}${m.best !== undefined ? `, own best ${b}` : ""}${m.crossModelNovelty !== undefined ? `, novelty ${m.crossModelNovelty.toFixed(2)}` : ""}${m.uniqueBasins ? `, ${m.uniqueBasins} unique ${m.uniqueBasins === 1 ? "basin" : "basins"}` : ""}`
+      return `${m.label}: ${count(m.attempts)} tries${m.newBests ? `, ${m.newBests} ${m.newBests === 1 ? "best" : "bests"}` : ""}${m.best !== undefined ? `, own best ${b}` : ""}${m.crossModelNovelty !== undefined ? `, novelty ${m.crossModelNovelty.toFixed(2)}` : ""}${m.uniqueBasins ? `, ${m.uniqueBasins} unique ${m.uniqueBasins === 1 ? "approach" : "approaches"}` : ""}`
     })
     out.push(`By model: ${top.join("; ")}.`)
   }
-  const topBasins = s.basins.slice(0, 5).map(b => {
-    const own = b.own ? `, best ${precise(b.own.best)}` : ""
-    return `"${b.label}" (${count(b.attempts)} tries${own}, ${b.status})`
-  })
-  if (topBasins.length) out.push(`Groups: ${topBasins.join("; ")}.`)
+
+  const sign = s.goal === "min" ? "-" : "+"
+  const yieldTag = (a: { lateTries: number; lateGain: number; status: BasinStatus }) => {
+    if (a.lateTries <= 0) return a.status
+    return a.lateGain > 0 ? `${sign}${precise(a.lateGain)} in ${count(a.lateTries)} recent tries` : `flat in ${count(a.lateTries)} recent tries`
+  }
+
+  const topApproaches = approaches.slice(0, 5)
+  if (topApproaches.length) {
+    const fmt = topApproaches.map(a => {
+      const best = a.best !== undefined ? `, best ${precise(a.best)}` : ""
+      return `"${briefLabel(a.label)}" (${count(a.tries)} tries${best}, ${yieldTag(a)})`
+    })
+    out.push(`Approaches (${count(approaches.length)}): ${fmt.join("; ")}.`)
+  }
+
+  // Highlight approaches that spent significant recent tries with zero gain (information yield signal for the lead).
+  const shown = new Set(topApproaches.map(a => a.id))
+  const flatRecent = approaches
+    .filter(a => !shown.has(a.id) && a.lateTries >= 5 && a.lateGain === 0)
+    .sort((a, b) => b.lateTries - a.lateTries)
+    .slice(0, 3)
+  if (flatRecent.length) {
+    out.push(`Flat in last quarter: ${flatRecent.map(a => `"${briefLabel(a.label)}" (flat in ${count(a.lateTries)} recent tries)`).join("; ")}.`)
+  }
+
+  if (mergeIdx.length) {
+    const my = recentYield(s, mergeIdx, lateFrom)
+    const best = mergeBest !== undefined ? `, best ${precise(mergeBest)}` : ""
+    const recent = my.tries > 0 ? (my.gain > 0 ? `, ${sign}${precise(my.gain)} in ${count(my.tries)} recent tries` : `, flat in ${count(my.tries)} recent tries`) : ""
+    out.push(`Lead merges: ${count(mergeIdx.length)} tries${best}${recent}.`)
+  }
   return out
 }

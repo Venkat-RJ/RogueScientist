@@ -1,11 +1,10 @@
 /**
  * Semantic embeddings for the Exploration space (Analytics page and `roguescientist lines`).
  *
- * Free-first provider order (AGENTS.md: no paid API use without agreement):
- *   1. Explicit user config (providers.embeddings or ROGUESCIENTIST_EMBED_URL, e.g. local Ollama)
- *   2. Google AI Studio (free tier: gemini-embedding-001 at 256 Matryoshka dimensions)
- *   3. NVIDIA API (free tier: nvidia/llama-3.2-nv-embedqa-1b-v2)
- *   4. Nothing -> callers fall back cleanly to built-in TF-IDF word + bigram vectors
+ * Opt-in provider order (no note leaves the computer unless explicitly configured):
+ *   1. Custom/local OpenAI-compatible endpoint (`providers.embeddings.base_url` or `ROGUESCIENTIST_EMBED_URL`, e.g. local Ollama)
+ *   2. Explicit cloud provider (`providers.embeddings.provider` or `ROGUESCIENTIST_EMBED_PROVIDER`: "google" or "nvidia")
+ *   3. Nothing -> callers stay 100% local on built-in rich lexical + bigram vectors
  *
  * Every vector is L2-normalized and cached in SQLite by (model, sha256(text)), so each unique
  * note or idea is embedded once across refreshes and restarts.
@@ -38,7 +37,7 @@ export type EmbedFn = (texts: string[], opts?: { store?: Store; signal?: AbortSi
 
 const BATCH_SIZE = 64
 const TIMEOUT_MS = 15_000
-const MAX_CHARS = 2000
+const MAX_CHARS = 8000
 
 const clean = (text: string, collapseNums = false) => {
   const base = text.replace(/\s+/g, " ").trim().slice(0, MAX_CHARS)
@@ -79,18 +78,46 @@ export function decodeVector(b64: string): Float32Array | undefined {
   } catch { return undefined }
 }
 
-/** Pick the first available free embedding backend from config, env, Google AI Studio, or NVIDIA. */
+/**
+ * Synchronous cache descriptor for an explicitly configured embedding backend (no key lookup or network).
+ * Lets synchronous callers like plateau detection read already-cached vectors from SQLite.
+ */
+export function configuredEmbedCache(config?: Config): { cacheKey: string; label: string } | undefined {
+  const simOnly = process.env.ROGUESCIENTIST_PROVIDERS === "sim"
+  const raw = (config?.providers?.embeddings ?? {}) as Record<string, unknown>
+  const envUrl = process.env.ROGUESCIENTIST_EMBED_URL?.trim()
+  const cfgUrl = typeof raw.base_url === "string" ? raw.base_url.trim() : ""
+  const dims = typeof raw.dimensions === "number" && Number.isInteger(raw.dimensions) && raw.dimensions > 0 ? raw.dimensions : undefined
+  if (envUrl || cfgUrl) {
+    const model = process.env.ROGUESCIENTIST_EMBED_MODEL?.trim() || (typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "nomic-embed-text")
+    return { cacheKey: `custom:${model}:${dims ?? 0}`, label: dims ? `${model} (${dims}d)` : model }
+  }
+  if (simOnly || process.env.NODE_ENV === "test") return undefined
+  const provider = (process.env.ROGUESCIENTIST_EMBED_PROVIDER?.trim() || (typeof raw.provider === "string" ? raw.provider.trim() : "")).toLowerCase()
+  if (provider === "google") {
+    const model = process.env.ROGUESCIENTIST_EMBED_MODEL?.trim() || (typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "gemini-embedding-001")
+    const d = dims ?? 256
+    return { cacheKey: `google:${model}:${d}`, label: `${model} (${d}d)` }
+  }
+  if (provider === "nvidia") {
+    const model = process.env.ROGUESCIENTIST_EMBED_MODEL?.trim() || (typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "nvidia/llama-3.2-nv-embedqa-1b-v2")
+    return { cacheKey: `nvidia:${model}:0`, label: model }
+  }
+  return undefined
+}
+
+/** Pick an embedding backend only when explicitly configured (custom URL, or provider "google" / "nvidia"). */
 export async function resolveEmbedBackend(config?: Config): Promise<EmbedBackend | undefined> {
   const simOnly = process.env.ROGUESCIENTIST_PROVIDERS === "sim"
   const raw = (config?.providers?.embeddings ?? {}) as Record<string, unknown>
   const envUrl = process.env.ROGUESCIENTIST_EMBED_URL?.trim()
   const cfgUrl = typeof raw.base_url === "string" ? raw.base_url.trim() : ""
   const baseUrl = envUrl || cfgUrl
+  const dims = typeof raw.dimensions === "number" && Number.isInteger(raw.dimensions) && raw.dimensions > 0 ? raw.dimensions : undefined
   if (baseUrl) {
     const model = process.env.ROGUESCIENTIST_EMBED_MODEL?.trim() || (typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "nomic-embed-text")
     const keyEnv = typeof raw.api_key_env === "string" && raw.api_key_env.trim() ? process.env[raw.api_key_env.trim()]?.trim() : undefined
     const apiKey = process.env.ROGUESCIENTIST_EMBED_KEY?.trim() || keyEnv
-    const dims = typeof raw.dimensions === "number" && Number.isInteger(raw.dimensions) && raw.dimensions > 0 ? raw.dimensions : undefined
     const label = dims ? `${model} (${dims}d)` : model
     return {
       id: "custom",
@@ -104,22 +131,31 @@ export async function resolveEmbedBackend(config?: Config): Promise<EmbedBackend
   }
   if (simOnly || process.env.NODE_ENV === "test") return undefined
 
-  const gKey = await googleKey()
-  if (gKey) {
+  const envProvider = process.env.ROGUESCIENTIST_EMBED_PROVIDER?.trim().toLowerCase()
+  const cfgProvider = typeof raw.provider === "string" ? raw.provider.trim().toLowerCase() : ""
+  const provider = envProvider || cfgProvider
+  if (!provider) return undefined
+
+  if (provider === "google") {
+    const gKey = await googleKey()
+    if (!gKey) return undefined
+    const model = process.env.ROGUESCIENTIST_EMBED_MODEL?.trim() || (typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "gemini-embedding-001")
+    const d = dims ?? 256
     return {
       id: "google",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-      model: "gemini-embedding-001",
+      model,
       apiKey: gKey,
-      dimensions: 256,
-      label: "gemini-embedding-001 (256d)",
-      cacheKey: "google:gemini-embedding-001:256",
+      dimensions: d,
+      label: `${model} (${d}d)`,
+      cacheKey: `google:${model}:${d}`,
     }
   }
 
-  const nKey = await nvidiaKey()
-  if (nKey) {
-    const model = "nvidia/llama-3.2-nv-embedqa-1b-v2"
+  if (provider === "nvidia") {
+    const nKey = await nvidiaKey()
+    if (!nKey) return undefined
+    const model = process.env.ROGUESCIENTIST_EMBED_MODEL?.trim() || (typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "nvidia/llama-3.2-nv-embedqa-1b-v2")
     return {
       id: "nvidia",
       baseUrl: "https://integrate.api.nvidia.com/v1",

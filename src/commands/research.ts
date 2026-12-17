@@ -267,7 +267,9 @@ export async function linesNow(name: string | undefined, as: string | undefined,
 }
 /** roguescientist ideas: a path says what it is about to try and is shown what the others are on (collab/ideas.ts). */
 export async function ideasNow(words: string, as: string | undefined, json: boolean): Promise<number> {
-  const { addIdea, closeLine, closest, ideaLines, ideasOf, leadOf, saidNotRun } = await import("../collab/ideas")
+  const { addIdea, closeLine, ideaLines, ideasOf, leadOf, saidNotRun, semanticClosest } = await import("../collab/ideas")
+  const { embedTexts, resolveEmbedBackend } = await import("../providers/embed")
+  const { loadConfig } = await import("../config/config")
   const { shareOf } = await import("../compute/share")
   const { readScoreFile } = await import("../board/judge")
   const { rowFacts, rowSaid } = await import("../board/score")
@@ -296,7 +298,17 @@ export async function ideasNow(words: string, as: string | undefined, json: bool
         const written = (readScoreFile(rows.find(r => r.id === leadId)?.cwd ?? process.cwd())?.rows ?? []).filter(r => String(r.row.path ?? "") !== path && typeof r.row.note === "string")
           .map(r => ({ who: `row ${precise(r.n)} by ${r.row.path ? `path "${r.row.path}"` : "the agent that leads"}`, text: String(r.row.note), result: rowSaid(r), row: rowFacts(r) }))
         const said = all.filter(i => i.from !== me).map(i => ({ who: i.path ? `said by path "${i.path}"` : "said by the agent that leads", text: i.text }))
-        const near = closest<{ who: string; text: string; result?: string; row?: ReturnType<typeof rowFacts> }>(text, [...written, ...said])
+        const pool: Array<{ who: string; text: string; result?: string; row?: ReturnType<typeof rowFacts> }> = [...written, ...said]
+        let vectors: Array<Float32Array | undefined> | undefined
+        try {
+          const cfg = loadConfig().config
+          const backend = await resolveEmbedBackend(cfg)
+          if (backend && pool.length) {
+            const emb = await embedTexts([text, ...pool.map(o => o.text)], { backend, store })
+            vectors = emb?.vectors
+          }
+        } catch { /* stay offline */ }
+        const near = semanticClosest(text, pool, { vectors })
         close = near.map(closeLine); closeRows = near.flatMap(o => (o.row ? [o.row] : []))
       } catch { /* noted without it */ }
       // how many it has said since it last started an experiment, counting the jobs of the sub agents it brought in
