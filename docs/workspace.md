@@ -310,10 +310,69 @@ is one line. In a window under 46 rows the pane is not opened by itself;
 
 Both are in the top bar of a Laboratory tab.
 
-**Analytics** shows research paths grouped by the words in their tasks,
-with attempts and improvements for each group. `roguescientist lines`
-prints the same grouping.
-[What the groups mean](architecture.md#lines-of-work)
+**Analytics** is the exploration space of the run. The line at the top
+gives its figures: the tries, the ideas, the approaches, the best with who
+reached it and when, and how many tries ago the last new best came.
+
+On the left is the **Map of what was tried**. Every attempt and idea sits
+by what its note says, so alike notes sit together, and the tries that sit
+together are an **approach**. Approaches are numbered by their best, so 1
+holds the best of them. The lead's merges of the paths' files are not an
+approach: they are kept apart, as one row, and where a merge holds the best
+of the run, as on the Santa run, it is in that row and not in 1. The four best approaches and the
+one chosen carry a card on the map with their number and name, the name
+taken from the note of the best try without the settings at its end. A
+line runs from each card to the middle of its tries. Under the map is the
+try picked or the approach chosen, and what the colours mean.
+
+A new best shines on the map as brightly as the number of the run's tries it
+moved past, and the latest new best shines fully, so a run of hundreds of
+small steps is not one glow. The colours of the score begin at the score 95
+of every 100 tries beat, so a far first score does not leave every dot the
+colour of the best. `c` colours the map by score, by model or by approach,
+and `t` draws each path's trail.
+
+Beside the map, each in its own box:
+
+- **How the best was reached**: the first score and each new best after
+  it, how far each moved the best, who made it and what was tried. Where
+  they are more than the box holds, it shows the first, the latest and
+  those that moved the best the most, in the order they came: the latest
+  tries are on the Board's attempts panel. Where the best try is within the
+  noise of the new best before it, a last row says so.
+- **Where the scores landed**: how many tries scored where, from where the
+  colours of the score begin to the best.
+- **How new the tries were**: how far each try was from every try before
+  it, along the run, and how many were like an earlier try at first and
+  lately.
+- **Information yield**: each approach with tries in the last quarter of
+  the run, how many and how far they moved its best in that quarter, the
+  lead's merges in a row of their own, and how many approaches had no tries
+  then.
+- **Model territory**: each model maker's area of the map, an outline round
+  where its tries landed, and beside it each model's tries, new bests, the
+  share of the area only it reached, and its approaches. Under that, how
+  much of the area and how many approaches more than one model reached.
+
+Where the window is narrow the boxes go under the map. Each takes its room
+in the order above, and one that does not fit in what is left is left out,
+so at 110 by 36 the map has how the best was reached and Information yield
+under it.
+
+The map zooms like a chart in a browser: the wheel zooms round the pointer,
+a drag moves it, `+` and `-` zoom round the middle, `z` zooms onto the try
+picked or the approach chosen, and `0` or a double click shows all of it.
+Past 300 points the whole map is a cloud; zoomed in, more tries are drawn
+each as a dot (300 times the zoom, up to 2,000), so the cloud parts into its
+tries. Pointing at a try shows a box with who made it and when, its note,
+its novelty, the try it is closest to, and how it stood against the best at
+the time. A click on a try, a card or a row picks it, `J` and `K` move from
+one approach to the next, and `Enter` opens the path it came from. Where
+Google AI Studio or NVIDIA is signed in, the notes are placed by its free
+embedding model, which is named at the bottom right; otherwise by the words
+they share. `roguescientist lines` prints the lines of work and the same
+space in words.
+[How it is computed](architecture.md#the-exploration-space)
 
 **Prior work** shows the literature survey of the run:
 

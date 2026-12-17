@@ -784,6 +784,25 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
     stops.slice(0, 29).forEach(stop => stop()); renderer.emit("capabilities"); expect(heard).toBe(31)
   })
 
+  test("after the window changes size, the charts are told when the size of a character in pixels is known again", async () => {
+    const { EventEmitter } = await import("node:events")
+    const { onCapabilities } = await import("../src/ui/kit/chart")
+    // the renderer forgets the resolution when the size changes and learns it again later, with no event of its own
+    const renderer = Object.assign(new EventEmitter(), { resolution: { width: 1600, height: 900 } as unknown })
+    let heard = 0
+    const stops = Array.from({ length: 12 }, () => onCapabilities(renderer, () => { heard++ }, 10))
+    expect(renderer.listenerCount("resize")).toBe(1)
+    renderer.resolution = null; renderer.emit("resize")
+    await Bun.sleep(60)
+    expect(heard).toBe(0) // not yet known: a chart drawn now would only be drawn in blocks again
+    renderer.resolution = { width: 3200, height: 1800 }
+    await Bun.sleep(60)
+    expect(heard).toBe(12) // every chart once
+    await Bun.sleep(40)
+    expect(heard).toBe(12) // and the looking has stopped
+    stops.forEach(stop => stop())
+  })
+
   test("the brief that counts is the last one in a reply that has finished arriving", () => {
     const brief = (problem: string) => "Here.\n\n```roguescientist\n" + JSON.stringify({ type: "brief", problem }) + "\n```"
     const items = [said("m1", brief("first")), said("m2", "no brief here"), said("m3", brief("second")), said("m4", brief("still arriving"), true)]

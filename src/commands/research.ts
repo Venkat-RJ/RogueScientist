@@ -209,13 +209,17 @@ export async function directionsNow(words: string[], as: string | undefined, jso
     return 0
   } finally { store.close() }
 }
-/** roguescientist lines [NAME]: the research paths of this work in groups whose tasks say alike (board/lines.ts). */
+/** roguescientist lines [NAME]: the research paths in lines of work and their semantic exploration space (board/lines.ts, board/space.ts). */
 export async function linesNow(name: string | undefined, as: string | undefined, json: boolean): Promise<number> {
   const { standing } = await import("../compute/share")
   const { linePaths } = await import("../collab/lines")
   const { linesOf, linesText } = await import("../board/lines")
+  const { collectSpacePoints } = await import("../collab/space")
+  const { spaceOf, spaceSummaryLines } = await import("../board/space")
+  const { embedTexts } = await import("../providers/embed")
+  const { loadConfig } = await import("../config/config")
   const { readScoreFile } = await import("../board/judge")
-  const { rowWriters } = await import("../board/provenance")
+  const { rowWriters, seenTimes } = await import("../board/provenance")
   const store = new Store()
   try {
     const me = as ?? process.env.ROGUESCIENTIST_SESSION_ID, st = standing(store, me)
@@ -224,13 +228,40 @@ export async function linesNow(name: string | undefined, as: string | undefined,
     const cwd = store.sessions(1000).find(r => r.id === leadId)?.cwd
     let score: ReturnType<typeof readScoreFile>
     try { score = cwd ? readScoreFile(cwd) : undefined } catch { score = undefined }
-    const all = linesOf(linePaths(store, leadId, score, undefined, cwd ? rowWriters(cwd) : undefined))
-    if (json) { out(JSON.stringify({ paths: all.paths.map((p, i) => ({ name: p.name, line: all.lines[all.lineOf[i]!]!.name, started: p.started, atWork: p.atWork, rows: p.rows, improved: p.improved, nearest: all.nearest[i] !== undefined ? all.paths[all.nearest[i]!]!.name : undefined })), lines: all.lines.map(l => ({ ...l, paths: l.paths.map(i => all.paths[i]!.name) })), rows: all.rows }, null, 2) + "\n"); return 0 }
+    const writers = cwd ? rowWriters(cwd) : undefined
+    const all = linesOf(linePaths(store, leadId, score, undefined, writers))
+    const collected = collectSpacePoints(store, leadId, score, { writers, seen: cwd ? seenTimes(cwd, { watched: true }) : undefined })
+    let emb: Awaited<ReturnType<typeof embedTexts>>
+    if (collected.points.length) {
+      try { emb = await embedTexts(collected.points.map(p => p.text), { config: loadConfig().config, store }) } catch { /* offline fallback */ }
+    }
+    const space = spaceOf(collected.points, { goal: collected.goal, vectors: emb?.vectors, spaceLabel: emb?.label })
+    if (json) {
+      out(JSON.stringify({
+        paths: all.paths.map((p, i) => ({ name: p.name, line: all.lines[all.lineOf[i]!]!.name, started: p.started, atWork: p.atWork, rows: p.rows, improved: p.improved, nearest: all.nearest[i] !== undefined ? all.paths[all.nearest[i]!]!.name : undefined })),
+        lines: all.lines.map(l => ({ ...l, paths: l.paths.map(i => all.paths[i]!.name) })),
+        rows: all.rows,
+        space: {
+          spaceLabel: space.spaceLabel,
+          attempts: space.attempts,
+          ideas: space.ideas,
+          spread: space.spread,
+          noveltyTrend: space.noveltyTrend,
+          basins: space.basins.map(b => ({ label: b.label, attempts: b.attempts, ideas: b.ideas, newBests: b.newBests, status: b.status, own: b.own, paths: b.paths.map(p => p.name) })),
+          models: space.models,
+        },
+      }, null, 2) + "\n")
+      return 0
+    }
     let known: number | undefined
     try { known = store.get<{ known?: number } | null>(`kept:${leadId}`, null)?.known } catch { /* said without it */ }
     const text = linesText(all, name, undefined, known)
     if (name && text.length === 1) throw new Stop(text[0]!, 1)
     for (const line of text) say(line)
+    if (!name && space.points.length) {
+      say("")
+      for (const line of spaceSummaryLines(space)) say(line)
+    }
     return 0
   } finally { store.close() }
 }

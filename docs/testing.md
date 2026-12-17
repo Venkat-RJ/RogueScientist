@@ -134,9 +134,25 @@ ROGUESCIENTIST_HOME=/tmp/roguescientist-samples ROGUESCIENTIST_DISCOVERY=off bin
 To see the Analytics page without a real agent or any plan use:
 
 ```sh
-bun tools/sim-lines.ts                     # ten sample paths
-bun tools/sim-lines.ts --tasks FILE.json   # the paths of a real run
+bun tools/sim-lines.ts                     # sample paths of five models, their attempts and ideas
+bun tools/sim-lines.ts --attempts 100000   # the same after a long run: that many attempts more
 ```
+
+It captures the page as it opens, the box under the pointer, the map
+zoomed with the wheel, the map coloured by model and by approach, and the
+page at 110x36 and 80x30.
+
+To see whether the exploration space places what was tried by what it
+tried, on a real run's record, without starting it:
+
+```sh
+bun tools/space-check.ts --db COPY/roguescientist.db --project FOLDER --lead SESSION
+bun tools/space-check.ts ... --embed      # also by the embedding service: sends every note and task to it
+```
+
+Give it a copy of the run's database, never the real one: it is opened to
+write. By words nothing leaves the computer; `--embed` is only with the
+owner's yes.
 
 To see the Ideas pane the same way, with ideas named, left out, taken up,
 set aside and added by the lead:
@@ -295,7 +311,8 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/feedback-blocks.test.ts` | A block an agent handed over that was not drawn: each one found with what it was meant to be and why, and what the agent is told of the limits |
 | `tests/paths-tree.test.ts` | The Sub agents tree: a path in two lines, its ideas and experiments when opened, the best starred |
 | `tests/breadth.test.ts` | The row under the heading of the Attempts card: how many attempts gave a score the record did not hold (a result from outside is known and is no attempt), the three counts in full on one row, on two rows in a pane of 60 columns, in short words where that is too wide, the spread alone in a narrow pane, and what it says for one agent with no paths |
-| `tests/lines.test.ts` | The lines of work: the words of a task, which tasks are near, the groups and where they are cut, a map that is the same each time, which paths improved the best, a line named by its latest path, the sentences of a row, and the Analytics page: its rows inside every width, the facts in fewer words in a narrow place, the dots, a click on the map |
+| `tests/lines.test.ts` | The lines of work: the words of a task, which tasks are near, the groups and where they are cut, a map that is the same each time, which paths improved the best, a line named by its latest path, the sentences of a row, and the rows of `src/ui/kit/lines-view.ts`, which the Analytics page no longer draws |
+| `tests/space.test.ts` | The exploration space: the embedding service's answer made unit length, kept in the database and asked once per text, nothing on a refusal; two notes with no word in common in one basin by their vectors, novelty, what each model explored alone, the cut between basins, the same layout each time past 250 texts, 10,000 attempts as a cloud in under a second, the last answer kept while the next is on its way, and the rows of the page's boxes inside every width; the wheel zooming round the pointer and the view kept on the map, a zoomed cloud of 2,000 tries parted into dots, the cards over the map inside it, numbered by their best, the four best and the one chosen, and never on or beside each other even on a map too small for them, what the box under the pointer says and its lines folded to a narrow map, how the best was reached, a group's name without the settings of a sweep, alike notes made one group in a run too large to group exactly, a research path one group however its notes read, the lead's merges one group whichever paths each names, the quick grouping joining exactly as the slow one, a try standing where the score file has it and not at the time an agent wrote on it, the steps to the best that moved it most shown and not the last small ones, only the new bests that moved past much of the run shining, and the colours of the score beginning where the run's tries are; the lead's merges kept out of the approaches and every other try in one, two approaches named alike told apart, Information yield counting the last quarter and keeping the approaches with tries when the box is short, Model territory counting a place two makers reached as shared and its sentences folded and not cut, the scale under the map drawn in a row of two pixels, the line of novelty the mean of each try's neighbours, its sentence said shorter and never cut where the chart is narrow, and 200,000 tries of it drawn in a moment; a path's name taken off as a whole name, a try nearest its own path's task by what it tried, a tie with a task given twice counted against it, every task a place a try may land, and the part of a task that is its own |
 | `tests/compact.test.ts` | The summary of a long conversation: which part it stands for (never the task that began it, never what the model has not read, never between a request and its results), what the model is handed to write it from, and whole turns with a stand-in for the model: refused for its size in the words of Claude's command and going on with the summary in place, cut where no summary comes, one summary for a reply at most, any other failure ended as before, and the summary written before a refusal when the model says its room is nearly full |
 | `tests/directions.test.ts` | Directions: the lines an answer of a mind from outside ends with, two minds naming one direction, a row taken by a path, set aside or with no answer, read from a real record (only answers given whole), `roguescientist directions` and `aside`, a path that reads like the most worked line held back until every row has an answer, and a path of another kind not. With it: a line of work against itself (its own best, its gains, attempts since), and the spread of attempts over the lines |
 | `tests/codex-thread.test.ts` | A conversation as one thread of Codex: the whole conversation in the first call and only what was added in each later one, a new thread when what Rogue Scientist holds changed, a failed turn, a wait, a call that is stopped, a thread that fills what the model takes. One test runs the installed Codex in its server mode against a local stand-in for the service and reads the requests: one name for the conversation in every call, each call the one before it with more at its end, no tool, and the person's tool server and end-of-turn program not started |
@@ -338,7 +355,7 @@ it, and `FUZZ_SEED=<seed> FUZZ_RUNS=1 bun test tests/fuzz.test.ts` repeats it.
 | `tests/ui-components.test.tsx` | Interface parts drawn into OpenTUI's test renderer: the Inbox, the conversation list, the agent picker, Settings, the collaboration form, the status bar, stop all, and the rows that give way in a narrow pane, each at every width. The welcome screen's layout at every size: the board and the smaller screen, what a low pane gives up first, and one row for a thing asked several times |
 | `tests/welcome-art.test.ts` | The welcome screen as pixels: the width of the name and its place in its strip, its second word in a second colour, the character's picture and its glint, the marks taken off a white ground and set on tiles, and the card icons in a colour of the theme |
 | `tests/board.test.tsx` | The board: which files a board may name and which are refused, reading JSON lines, CSV and TSV as they grow (a half-written line waits, a file written anew is read again, several files as one run, the later part of a large file, nothing through a link that leaves the directory), figures, runs and lines from the rows at every width, the sentence a panel says while it has nothing to draw, a chart as a picture (which pixels a line colours, a run that ends early, smoothing, a scale by powers of ten, round numbers that differ, what is written along the bottom and under the chart), the board drawn at five widths and in a short pane, and the pane Rogue Scientist opens: once, in the middle of a turn, beside the conversation and its helpers |
-| `tests/ui-kit.test.tsx` | Rogue Scientist UI (`src/ui/kit`): the layout functions at every width, what is read from a conversation's own records (helpers and how they stand, files changed, a turn's summary, plans), the checks on content an agent hands over as data, bars, plots and sparklines at every width, a block read at every point of its arrival, and every component drawn at wide and narrow widths |
+| `tests/ui-kit.test.tsx` | Rogue Scientist UI (`src/ui/kit`): the layout functions at every width, what is read from a conversation's own records (helpers and how they stand, files changed, a turn's summary, plans), the checks on content an agent hands over as data, bars, plots and sparklines at every width, a block read at every point of its arrival, every chart told to draw again in pixels once the window has changed size and the terminal has said its new size, and every component drawn at wide and narrow widths |
 
 ### Command line
 
@@ -575,7 +592,8 @@ ones, the tables for GitHub, and the wait for a machine.
 ## Visual tests
 
 `tools/shot.ts` starts the real program in a pseudo-terminal, feeds it keys,
-mouse events and resizes, reads the screen through a headless xterm, and writes
+mouse events (a click, a drag, the pointer moved or the wheel turned, at a
+cell or where the screen shows a text) and resizes, reads the screen through a headless xterm, and writes
 a PNG and a text copy of each screen. `tools/shots.ts` runs 29
 scenarios at 80x24, 120x36, 160x48 and 200x60: the welcome screens, a
 conversation, permission requests and their answers, failure and cancel,

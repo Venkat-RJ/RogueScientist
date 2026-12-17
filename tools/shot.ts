@@ -18,6 +18,9 @@
  *   {"clickText": "text", "dx": n}   left click on the first place the screen shows that text (dx columns in)
  *   {"drag": [c1, r1, c2, r2]}       left drag
  *   {"scroll": [col, row, n]}        wheel, n<0 up
+ *   {"move": [col, row]}             the pointer moved there with no button held (hover)
+ *   {"moveText": "text", "dx": n, "dy": n}            the pointer moved to where the screen shows that text, dx columns in, dy rows down
+ *   {"scrollText": "text", "dx": n, "dy": n, "n": n}  the wheel turned n times there (n<0 up)
  *   {"resize": [cols, rows]}
  *   {"shot": "name"}                 write <out>/<name>.png and .txt
  *   {"paste": "text"}                bracketed paste
@@ -172,7 +175,17 @@ try {
       const n = Math.max(Math.abs(c2 - c1), Math.abs(r2 - r1))
       for (let i = 1; i <= n; i++) { pty.write(mouse(32, Math.round(c1 + ((c2 - c1) * i) / n), Math.round(r1 + ((r2 - r1) * i) / n), true)); await sleep(12) }
       pty.write(mouse(0, c2, r2, false)); await sleep(90)
-    } else if ("scroll" in s) { const [c, r, n] = s.scroll; for (let i = 0; i < Math.abs(n); i++) { pty.write(mouse(n < 0 ? 64 : 65, c, r, true)); await sleep(15) } await sleep(80) }
+    } else if ("move" in s) { const [c, r] = s.move; pty.write(mouse(35, c, r, true)); await sleep(90) }
+    else if ("moveText" in s || "scrollText" in s) {
+      await flush()
+      const text: string = s.moveText ?? s.scrollText
+      const lines = screenText().split("\n"), r0 = lines.findIndex(l => l.includes(text))
+      if (r0 < 0) { console.error(`text not on screen: ${JSON.stringify(text)}`); failed = true; await shot("timeout"); break }
+      const c = Bun.stringWidth(lines[r0]!.slice(0, lines[r0]!.indexOf(text))) + (s.dx ?? 1), r = r0 + (s.dy ?? 0)
+      if ("moveText" in s) { pty.write(mouse(35, c, r, true)); await sleep(90) }
+      else { const n = s.n ?? -1; for (let i = 0; i < Math.abs(n); i++) { pty.write(mouse(n < 0 ? 64 : 65, c, r, true)); await sleep(15) } await sleep(80) }
+    }
+    else if ("scroll" in s) { const [c, r, n] = s.scroll; for (let i = 0; i < Math.abs(n); i++) { pty.write(mouse(n < 0 ? 64 : 65, c, r, true)); await sleep(15) } await sleep(80) }
     else if ("resize" in s) { [cols, rows] = s.resize; term.resize(cols, rows); pty.resize(cols, rows); await sleep(250) }
     else if ("shot" in s) await shot(s.shot)
     else if ("waitExit" in s) {

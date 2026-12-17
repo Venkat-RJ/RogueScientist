@@ -575,15 +575,204 @@ How one row stands is said in one place too, `rowSaid` in
 `src/board/score.ts`: counted, taken back, from outside, breaking a rule, a
 note with no score, failed.
 
-The page is `src/ui/analytics-pane.tsx`, a pane of the kind `analytics`
-that names the conversation it is about, opened in a tab of its own by
-`openAnalytics` (`src/ui/actions.ts`). What it draws is computed in
-`src/ui/kit/lines-view.ts`: the rows at a width, the dots of the map
-(`rasterDots` in `kit/raster.ts` draws them) and which path a click on the
-map means. It looks every five seconds whether the score file was written
-and reads it only then. The arithmetic on the tasks is kept between looks
-and done again only when a path is started: 60 ms for 83 paths, 640 ms for
-500.
+`roguescientist lines` prints the lines, and after them the exploration
+space in words.
+
+### The exploration space
+
+The Analytics page draws the exploration space, not the lines. Its points
+are every attempt of the score file and every idea a path said
+(`collectSpacePoints` in `src/collab/space.ts`, which reads the record; a
+terse note is told with the path's latest idea, or its task). An attempt is
+as old as Rogue Scientist saw its row come (`seenTimes` with `watched`: a
+row that was there at its first look was written before, at a time it never
+saw), and only where it never saw it as old as the row says, since that
+time is what an agent wrote; the
+whole is held to the order of the file (`heldToFileOrder`), which only grows
+at its end. The most rows whose times rise with the file keep theirs, and
+each other row takes the time of the kept row above it. On the Santa run a
+path wrote 18:05 on a row written at 11:03, between rows of 11:02 and 11:04,
+and 80 of 1,277 rows went back in time: read by their own times, that path's
+new best stood among later and better ones in "How the best was reached",
+as a step back from 124,523 to 129,157. `spaceOf` in `src/board/space.ts`
+places them:
+
+- **What a point is, as numbers.** Where Google AI Studio or NVIDIA is
+  signed in, `embedTexts` in `src/providers/embed.ts` asks its free
+  embedding model (`gemini-embedding-001` at 256 numbers, or NVIDIA's
+  `llama-3.2-nv-embedqa-1b-v2`) once for each text and keeps the answer in
+  the database, so a note is asked about once across looks and restarts. A
+  service named in the settings (`providers.embeddings`, or
+  `ROGUESCIENTIST_EMBED_URL`) comes first. With none, or with the simulated
+  agent or in the tests, a point is its words and pairs of words, weighed by
+  how few notes have them. Past 400 texts every number in a note is read as
+  one sign, so the notes of a sweep that differ only by a setting or a seed
+  are one text.
+- **Basins** (groups, on the screen). A research path is one unit, whatever
+  its notes say: it works at the one task the lead gave it, and its notes,
+  long and full of settings, read apart by their words alone. The lead's
+  tries, and any point with no path session of its own, are a unit to each
+  text. Units closer on average than a cut are one basin; the cut is the
+  distance a quarter of all pairs of units lie under, held between 0.2 and
+  0.65. Two units whose every text has a vector from the embedding service
+  are measured by the mean of them; any other pair by words, a path's notes
+  read as one text, with a rare word weighed by the square root of the
+  usual weight: a merge by the lead names the paths it took from, and by
+  the usual weight those names decided. Every pair of units is measured
+  (`averageGroups`: the joins of `groupsOf` made by the chain of nearest
+  neighbours, in time n² and not n³), up to 2,000 units, in a run with no
+  path too; past that, a path takes the group of its first text.
+
+  On the Santa run, read text by text, half the tries of a path fell
+  outside the group of most of its tries, and the tries made 472 groups,
+  251 of one try; the lead's 229 merges made 36. Now 139 groups, 37 of one,
+  the merges one group, in the same 1.3 seconds. On ShareChat 655 groups
+  became 54, on Titanic tt12 161 became 12. Counting the first words of a
+  note twice, and splitting a path where its own notes part, were tried and
+  made more groups and no clearer ones.
+
+  The texts are also grouped one by one, for a run past 2,000 units. Up to
+  220 texts every pair is measured. Past that, 160 landmarks (every new
+  best, the latest and then the text farthest from all chosen so far) are
+  laid out and grouped, and each other text goes where its nearest
+  landmarks are. A text far from every landmark joins the nearest other
+  such text within the cut, and starts a group only where there is none: on
+  the Santa run, by texts, that took 1,058 groups to 706.
+- **Novelty.** A point's distance to the nearest point before it. The space
+  in words (`roguescientist lines`) says the novelty of the last 20 tries
+  against the first quarter of the run, and how many of them fell inside a
+  basin already there (`noveltyLine`). The same sentence is added to what
+  the lead is told at a plateau (`src/boot.ts`); there it is measured by
+  words, with no call to a service, so where the page uses an embedding the
+  two may differ. The page draws the novelty of every attempt along the run
+  instead, and says what share of the first and of the last quarter lay
+  nearer an earlier try than the cut between basins.
+- **Models.** Each model's tries, new bests, how far its notes are from the
+  nearest of every other model's, and the basins only it explored.
+
+A group is named by the note of its best try, or its first note where none
+has a score, with the settings a sweep changes at its end left off
+(`withoutSettings`: ", depth 4, seed 31855" goes; a note made only of
+settings stays whole).
+
+On the page a basin is an **approach** (`approachesOf` in
+`src/ui/kit/space-parts.ts`). The lead's merges of the paths' files are set
+apart from them (`isMerge`: an attempt with no research path of its own
+whose note speaks of a merge), counted in no approach, and a basin of
+merges alone is not an approach. A merge puts together what paths found, so
+ranked among the approaches it would take the place of the one whose idea
+it carried. The other tries of a basin where merges are the most stay an
+approach: dropped with the basin, 34 tries of the Santa run's paths were in
+no approach and in no row. Approaches are numbered by their best, then by
+their tries. An approach is called by the first clause of its name
+(`shortName` in `src/ui/kit/space-view.ts`), and two that would read alike
+take the next clause until they part (`shortNames`).
+
+The page is `src/ui/analytics-pane.tsx`, a pane of the kind `analytics` that
+names the conversation it is about, opened in a tab of its own by
+`openAnalytics` (`src/ui/actions.ts`). It was shown to the owner as a
+mockup and built at their yes on 2026-12-17, in place of the lists of
+groups, models and attempts that stood beside the map. What it draws is
+computed in plain functions with tests:
+
+- `src/ui/kit/space-view.ts`: the map (`spaceMap`).
+- `src/ui/kit/space-zoom.ts`: the part of the map in view (`MapView`, from
+  all of it down to a 64th of its side), the wheel and the drag
+  (`zoomAt`, `panBy`), the character over a place of the picture and back
+  (`cellAt`, `placeAt`), the try under the pointer (`pointNear`, new bests
+  first) and what its box says (`hoverLines`, folded to the map's width by
+  `hoverRows`).
+- `src/ui/kit/space-parts.ts`: the approaches, the figures at the top
+  (`headSpans`), the cards over the map (`mapCards`) and the lines from
+  them (`drawLeaders`), and Information yield (`yieldRows`). A card goes
+  where the fewest tries lie near the middle of its approach's tries, never
+  on or beside another card. Information yield counts each approach's tries
+  from the attempt three quarters of the way through the run (`lateFrom`)
+  and how far they moved its best (`lately`); an approach begun in that
+  quarter is measured from its own first score. Where the box is short, the
+  approaches with tries keep their rows before the line of those with none.
+- `src/ui/kit/space-time.ts`: how the best was reached (`bestSteps`,
+  `stepRows`). It takes the new bests from the record (`isNewBest`), so it
+  agrees with the board. Where the steps are more than the room, it shows
+  the first, the latest and those that moved the best the most
+  (`shownSteps`, by `stepGains`), since the latest tries are on the Board:
+  on the Santa run the seven latest of 597 steps moved the best by 24, from
+  a start of 1,490,379, and five steps in the first 21 minutes took it to
+  194,371. Where the best of the run lies within the noise of the new best
+  before it, a last row says so (`bestInNoise`). The lanes of time that
+  stood under the map were taken out on 2026-12-17, at the owner's word
+  that they were of no value.
+- `src/ui/kit/space-charts.ts`: where the scores landed (`scoreBars`, from
+  `scoreFloor` to the best), how new the tries were (`noveltySeries`, the
+  line the mean of each try and its neighbours, a fortieth of the run to
+  each side), and the scale of the colours under the map (`drawScale`).
+- `src/ui/kit/space-territory.ts`: Model territory (`territoriesOf`). A grid
+  of 48 by 48 lies over the whole map; each model maker holds every cell
+  with one of its tries in it and the eight round it, and its outline is
+  that area blurred once and cut at 0.45 (`drawTerritory`). Own area is the
+  cells only that maker holds, as a share of all the cells any holds. Its
+  rows and the two sentences under them come from `territoryRows`.
+- How a new best is marked on the map (`newBestGlow` in
+  `src/ui/kit/space-view.ts`): its colour, glow, size and sparkle grow with
+  how many of the run's tries lie between the best before it and its own
+  score, against the new best that passed the most, and the latest new best
+  is marked in full. Before, every new best was marked alike, and the Santa
+  run, 597 new bests in 1,277 tries, was one green blob.
+- Where the colours of the score begin (`scoreFloor`): at the score 95 of
+  every 100 scored tries beat, or the worst under 40 scores. From the worst,
+  the Santa run's first score of 1,490,379 left every other dot the green of
+  the best.
+
+How well the space places a try by what it tried is checked against the
+run's own record (`src/board/space-check.ts`, run by
+`tools/space-check.ts`): each research path was given one task by the lead,
+so a try of a path should lie nearer its own task than any other path's.
+The names of the paths are taken off both sides first, since 104 of the
+Santa run's 112 tasks named their own path and 751 of 885 notes began with
+it. On the Santa run by words, 32% of the paths' tries lie nearest their
+own task of 112 and 49% have it among the three nearest, where a guess
+finds it 1% of the time; with the names left on it was 52%, found by the
+name. Taking the names, or the clauses of rules that stand in the notes of
+many paths ("no public program used"), off the notes the space reads moved
+none of it, so the space reads the notes as written. 6 of the tasks are
+word for word the same as another, so the check cannot reach all of them. An embedding
+has not been checked on a real run.
+
+`rasterDots` in `src/ui/kit/raster.ts` draws the picture of what is in view.
+Up to 300 points on the whole map each is a dot; zoomed in, up to 300 times
+the zoom and at most 2,000 (`cloudFrom`), since the tries of a pile then
+stand apart, and a zoomed dot is drawn up to twice as large. Past that the
+points are a cloud, the count in each pixel on
+a log scale, with a blur and its contour lines over it (each blur done along
+one axis and then the other, so its cost grows with the pixels and not with
+the points), and only the new bests, the last 36, the 24 most novel and the
+one picked are dots on top. The cards and the box under the pointer are
+terminal text in boxes laid over the picture (`position="absolute"` with a
+`zIndex`), which draw over a picture in Ghostty as in half blocks. The box
+keeps inside the map: the boxes beside it are drawn after it and would
+cover any part that reached over them. Wheel turns that come together are
+gathered for 40 ms into one new view, so the picture is drawn once for
+them.
+
+It looks every five seconds whether the score file or the database changed
+and reads the record only then. Until the service answers for the points as
+they are, the last answer stands for every text it covered
+(`vectorsFor`), so the map is not laid out by words and back at each look.
+Measured on this computer with 100,000 attempts: reading the score file
+31 ms, the points 33 ms, `spaceOf` 75 ms on notes that collapse to few
+texts and 350 to 620 ms on 2,000 to 20,000 distinct texts; a new colour
+redoes only the map, 8 to 30 ms, and the picture at 1200 by 900 pixels takes
+50 to 145 ms. With the view zoomed, finding the try under the pointer takes
+1.5 ms, the map of what is in view 3 to 8 ms, its picture at
+1200 by 1200 pixels 26 to 44 ms. The first few
+pictures of a view of dots drawn after a view of a cloud took 190 ms each,
+until the engine had compiled the drawing again for it. The boxes beside
+the map, on the same 100,000 attempts: the approaches 3 ms, the cards 3 ms,
+Model territory 8 ms and its picture 10 ms, the bars of scores 11 ms,
+Information yield 3 ms, how the best was reached 2 ms, and how new the
+tries were 3 ms with 3 ms for its picture. That last took 260 ms and 79 ms
+until the line was kept as running sums and the picture drew one dot to a
+pixel. All of it runs in the window's one thread.
 
 ## Compute
 
@@ -779,6 +968,14 @@ the terminal, and Rogue Scientist asks the terminal instead of being configured:
 | Shows characters only (Apple's Terminal, anything inside tmux) | The same picture at two pixels a character, as coloured half blocks: one line a run, no grid |
 
 `ROGUESCIENTIST_CHARTS=blocks` keeps to the second in any terminal.
+
+A change of the window's size forgets the size of a character in pixels, and
+the terminal's answer comes back with no announcement, so for a moment every
+picture is drawn in blocks. `onCapabilities` in `kit/chart.tsx` looks for the
+answer after each change of size, every 50 ms for up to five seconds, and has
+every chart drawn again in pixels once it is in. Before, the pictures stayed
+in blocks until something else drew the screen: a mockup of the Analytics page
+made larger stayed so for hours.
 
 Where the `x` column holds numbers or times that only go up, a value stands
 where its x says: two runs that log at different steps, or experiments that

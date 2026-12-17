@@ -106,6 +106,9 @@ describe("the pace of a best score", () => {
     writeFileSync(join(cwd, SCORE_FILE), '{"score":9,"goal":"min","time":"2031-01-01T00:00:00Z"}\n{"score":8}\n')
     record(cwd, { now: t0 + 7 * m, by: () => [] })
     expect([...seenTimes(cwd)]).toEqual([[1, t0], [2, t0 + 7 * m]])
+    // where tries are placed in time, a row that was there at the first look has no time of Rogue Scientist's: it
+    // was written before, and every such row at that moment stood all its steps to the best in one minute
+    expect([...seenTimes(cwd, { watched: true })]).toEqual([[2, t0 + 7 * m]])
   })
   test("the big steps are the fewest that made half of the gain, and who wrote them", () => {
     const steps: Row[] = [[0, 1000], [5, 900, "a"], [10, 890, "b"], [15, 800, "a"], [20, 795], [25, 700, "c"], [30, 690, "b"], ...Array.from({ length: 12 }, (_, i): Row => [40 + i * 10, 689 - i, "b"])]

@@ -42,12 +42,14 @@ import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
 import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, foundFor, freshAsks, lastThought, secondAsk, studyOf } from "./collab/second"
 import { foundText } from "./collab/reports"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
+import { noveltyLine, spaceOf } from "./board/space"
+import { collectSpacePoints } from "./collab/space"
 import { namedATime, stillReached } from "./core/limits"
 import { linePaths } from "./collab/lines"
 import { bestRow, judgeFor, judgeText, judged, judgedHolds, judgedLine, judging, readScoreFile, runJudge } from "./board/judge"
 import { rowHash } from "./board/row-identity"
 import { claimProblems, claimText } from "./board/claims"
-import { rowWriters, type Cut, type Writer } from "./board/provenance"
+import { rowWriters, seenTimes, type Cut, type Writer } from "./board/provenance"
 import { backNotice, bestNotice, cutNotice, cutText } from "./board/provenance-text"
 import { RowWatch, turnsOf } from "./board/row-watch"
 import { boardDir } from "./store/paths"
@@ -761,8 +763,13 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
                 // that are asked with the sentence (landedSaid in board/lines.ts). The best known of others is not
                 // said again here: the sentence of a plateau names it where it has one
                 try {
-                  const landed = landedSaid(linesOf(studyPaths(s, linePaths(store, id, readScoreFile(s.record.cwd) ?? undefined, undefined, rowWriters(s.record.cwd)))))
+                  const scoreNow = readScoreFile(s.record.cwd) ?? undefined
+                  const writersNow = rowWriters(s.record.cwd)
+                  const landed = landedSaid(linesOf(studyPaths(s, linePaths(store, id, scoreNow, undefined, writersNow))))
                   if (landed) step.fact = `${step.fact} ${landed}`
+                  const sp = collectSpacePoints(store, id, scoreNow, { writers: writersNow, seen: seenTimes(s.record.cwd, { watched: true }), since: k.since })
+                  const nov = noveltyLine(spaceOf(sp.points, { goal: sp.goal }))
+                  if (nov) step.fact = `${step.fact} ${nov}`
                 } catch { /* the sentence is said without it */ }
                 // and what was found, from the brief and the paths' latest reports of this goal, read once here for the
                 // one that leads and for the minds asked with it, each in its own words (foundFor, foundText). The

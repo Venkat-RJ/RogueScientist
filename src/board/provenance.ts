@@ -497,11 +497,16 @@ export function provenanceOf(cwd: string, row: number | { n: number; row?: Recor
  * what was gained in an hour are read against this clock where the ledger knows the row. A row the ledger does not
  * know is left out.
  */
-export function seenTimes(cwd: string): Map<number, number> {
+export function seenTimes(cwd: string, o: { watched?: boolean } = {}): Map<number, number> {
   const out = new Map<number, number>()
   let l: Ledger
   try { l = ledgerAt(join(resultsDir(cwd), LEDGER_FILE)) } catch { return out }
-  l.view.forEach((v, i) => { const e = l.entries.get(keyOf(v.o, v.h)); if (e && e.at > 0) out.set(i + 1, e.at) })
+  // `watched`: only the rows that came while Rogue Scientist watched. A row that was there when it first looked was
+  // written before, at a time it never saw: where tries are placed in time, every such row at the moment of that
+  // look stood all its steps to the best in one minute (the Analytics page, 2026-12-17)
+  let first = Infinity
+  if (o.watched) for (const e of l.entries.values()) if (e.at > 0 && e.at < first) first = e.at
+  l.view.forEach((v, i) => { const e = l.entries.get(keyOf(v.o, v.h)); if (e && e.at > 0 && !(o.watched && e.at === first)) out.set(i + 1, e.at) })
   return out
 }
 /**

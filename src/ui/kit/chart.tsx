@@ -33,15 +33,33 @@ export interface ImageMode {
 /**
  * One listener on the renderer for every chart on the screen. A listener of each chart made eleven on one board, and
  * Node wrote its warning of a leak over the screen (a live run, 2026-12-14).
+ *
+ * A change of the window's size forgets the size of a character in pixels, and the terminal's answer comes back with
+ * no announcement. Until something else drew the screen again, every picture stayed in blocks: a mockup of the
+ * Analytics page made larger was left in blocks for hours (2026-12-17). So after a change of size this looks for the
+ * answer, and tells every chart when it is in.
  */
 const watching = new WeakMap<object, Set<() => void>>()
-export function onCapabilities(renderer: { on(event: string, fn: () => void): unknown }, fn: () => void): () => void {
+type Watched = { on(event: string, fn: () => void): unknown; resolution?: unknown }
+export function onCapabilities(renderer: Watched, fn: () => void, every = 50): () => void {
   let fns = watching.get(renderer)
   if (!fns) {
     const all = new Set<() => void>()
     fns = all
     watching.set(renderer, all)
-    renderer.on("capabilities", () => { for (const f of [...all]) f() })
+    const tell = () => { for (const f of [...all]) f() }
+    renderer.on("capabilities", tell)
+    let looking: ReturnType<typeof setInterval> | undefined
+    renderer.on("resize", () => {
+      if (looking) clearInterval(looking)
+      const until = Date.now() + 5000
+      looking = setInterval(() => {
+        if (!renderer.resolution && Date.now() < until) return
+        clearInterval(looking); looking = undefined
+        tell()
+      }, every)
+      looking.unref?.()
+    })
   }
   fns.add(fn)
   return () => { fns!.delete(fn) }

@@ -1793,6 +1793,38 @@ by GPT via Codex.
   `roguescientist compute wait`.
 - **`delegate_paths` held back from a conversation that may not start
   paths.** Covered by `tests/primitives.test.ts` only.
+- **The exploration space** (December 16). The Analytics page, the space in
+  `roguescientist lines` and the novelty sentence at a plateau have been
+  seen only with the simulated agent and `tools/sim-lines.ts`, up to
+  100,000 attempts. The embedding services have been reached only through a
+  stand-in in `tests/space.test.ts`. Where Google AI Studio or NVIDIA is
+  signed in, the notes of every attempt and idea are sent to it whenever the
+  page is open or `roguescientist lines` runs. `src/ui/kit/lines-view.ts`,
+  the page before, is still in the code and tested, and nothing draws it;
+  `tools/sim-lines.ts` no longer takes `--tasks`. The zoom and the box under
+  the pointer have been driven only by `tools/shot.ts` and looked at in
+  captures in half blocks, not by a hand in Ghostty. The page as built on
+  December 17 (approaches, Information yield, Model territory, the charts)
+  has been looked at in real pixels in Ghostty only on a copy of the Santa
+  run's record, opened with the simulated agent, and no agent has worked
+  while it was open. An approach is called by the first clause of its best
+  note, and two alike take the next clause, up to four; two whose first
+  four clauses match still read alike. Own area in Model territory is
+  measured on a grid of 48 by 48 over the whole map, so a finer grid would
+  give each maker more area of its own, and a zoom does not change it.
+  Information yield always reads the last quarter of the attempts, whatever
+  the length of the run. By words, the space places 32% of the Santa run's
+  path tries nearest their own path's task (`tools/space-check.ts`): a note
+  says what came of a try and a task what to try, and they share few words.
+  Whether an embedding does better has not been measured. A note of under
+  40 characters is read with its path's latest idea or the start of its
+  task, and the start of a task is the problem the lead wrote into every
+  task, the same for all of them; no note on the Santa run was that short. A research path is one group, or part of one, whatever its notes
+  say, so a path that changed its approach halfway is still one group.
+  The lead's own tries are grouped by their words alone, and many stay
+  small: on the Santa run 58 of 147 groups hold only the lead's tries, 28 of
+  them one try. A run of more than 2,000 paths and lead texts groups each path by its
+  first note; no run has come near it.
 
 ## Untested
 
