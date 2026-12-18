@@ -1,20 +1,24 @@
 /**
  * What stands unused beside the research paths of a conversation, as facts.
  *
- * Two moments say it. When a request for paths has started them, the one that asked reads what its request leaves
- * over, as the result of that request: the agents and models that have no path, and the machines given to none
- * (leftNow). And when compute that was given to a path has stood unused, the one that leads is told once
- * (idleSaid). Both were there to be asked for before (roguescientist goal, roguescientist compute shares) and a lead did not ask:
- * it started four paths with a router of free models never used, and Kaggle and Colab ran nothing for the whole
- * run (2026-12-08). The person saw both flows played side by side that day and said to build this one.
+ * Two moments say it. When a request for paths has started them: the machines given to none (computeLeft). And
+ * when compute that was given to a path has stood unused (idleSaid). Both were there to be asked for before
+ * (roguescientist goal, roguescientist compute shares) and a lead did not ask: it started four paths with a router of
+ * free models never used, and Kaggle and Colab ran nothing for the whole run (2026-12-08). The person saw both flows
+ * played side by side that day and said to build this one.
  *
- * Nothing here decides or advises. Which model gets a path and which path gets a machine stays with the agent.
+ * Since 2026-12-18 both are said to the compute manager and not to the one that leads (src/collab/manager.ts): told
+ * what stood unused with every message, the one that led a run of eight hours gave freed cores as its reason for
+ * 10 of its 18 requests for paths. The models with no path (modelsLeft) are said to nobody of themselves now. What
+ * the services said of too many requests (waitsNow) stays with the one that leads: it chooses the agent of a path.
+ *
+ * Nothing here decides or advises. Which model gets a path and which path gets a machine stays with the agents.
  */
 import { availableParallelism } from "node:os"
 import type { Store } from "../store/db"
 import type { ComputeJob } from "../compute/types"
 import type { Limits } from "../core/types"
-import { coresOf } from "../compute/now"
+import { busyBySession, coresOf } from "../compute/now"
 import { shareJob, sharesNow, sharesNowLines, shareWritten, type ShareUse } from "../compute/share"
 import { limitWords, stillReached } from "../core/limits"
 import { pathsNow } from "./reports"
@@ -84,11 +88,18 @@ export function waitsNow(store: Store, leadId: string, now = Date.now()): string
   return lines
 }
 
-/** What a request for paths leaves unused: the models with no path, and the compute given to none. With it, what the services said of too many requests. */
-export function leftNow(store: Store, leadId: string, since: number, jobs: ComputeJob[], machines: string[], now = Date.now()): string[] {
-  const lines = [...modelsLeft(store, leadId, since, now), ...waitsNow(store, leadId, now)]
+/**
+ * How every path of a lead stands, as roguescientist compute shares says it: said to the compute manager with what
+ * a path asks for, so that its answer needs no look of its own first. In a live run it gave an ask 6 cores of this
+ * computer when 13 of its 15 were held, having looked at nothing (Santa, 2026-12-18).
+ */
+export function sharesSaid(store: Store, leadId: string, jobs: ComputeJob[], machines: string[], now = Date.now(), busy = busyBySession()): string[] {
+  return sharesNowLines(sharesNow(store, leadId, jobs.map(j => shareJob(j, coresOf(j))), machines, now, busy), availableParallelism())
+}
+/** What a request for paths leaves unused of the compute, for the compute manager: the cores of this computer and the machines given to no path. */
+export function computeLeft(store: Store, leadId: string, jobs: ComputeJob[], machines: string[], now = Date.now()): string[] {
   const all = sharesNow(store, leadId, jobs.map(j => shareJob(j, coresOf(j))), machines, now)
-  return [...lines, ...sharesNowLines(all, availableParallelism()).filter(line => /^(This computer has|Given to no path)/.test(line))]
+  return sharesNowLines(all, availableParallelism()).filter(line => /^(This computer has|Given to no path)/.test(line))
 }
 
 const mins = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))} min`
@@ -104,6 +115,7 @@ const idleWords = (p: ShareUse) => `"${p.path}" has ${shareWritten(p.share.machi
  * that leads was told three times in four minutes of what is the ordinary rhythm of the work, and took cores away
  * from paths that were about to use them (a live run, 2026-12-08). Said this way, a path is named when its
  * compute stands unused for longer than it has before, and one that never uses it is named ever more rarely.
+ * It begins no turn of a compute manager; where none can work it is kept for the one that leads (Helpers.tellUnused).
  */
 export function idleSaid(store: Store, leadId: string, jobs: ComputeJob[], said: Map<string, number>, now = Date.now()): string | undefined {
   const idle = sharesNow(store, leadId, jobs.map(j => shareJob(j, coresOf(j))), [], now).idle
@@ -121,12 +133,10 @@ const ran = (ms: number) => {
   if (s < 5400) return `${Math.round(s / 60)} min`
   return `${(Math.round(s / 360) / 10).toString()} h`
 }
-const tenth = (n: number) => (Math.round(n * 10) / 10).toString()
 
 /**
  * What the work was made of while the best score stood, as numbers, said with the sentence of a plateau: how long
- * the jobs ran, how many minutes the paths were given, and what compute stands unused now. `since` is when the best
- * last really moved.
+ * the jobs ran and how many minutes the paths were given. `since` is when the best last really moved.
  *
  * A best that stands says nothing of why. In a live run (2026-12-10) the one that led was told eleven times that
  * its best had hardly moved, and of 981 jobs half had ended within 1.3 seconds, 7 had run for more than five
@@ -135,11 +145,12 @@ const tenth = (n: number) => (Math.round(n * 10) / 10).toString()
  * were being shown again, and had earlier (2026-12-07) wanted the compute well used and the work done as fast as
  * it can be.
  *
- * It is said with the plateau and at no other time: unused compute said at every idle stretch was tried and taken
- * out again. Nothing here says what to run or how long: these are counts, and what follows from them stays with
- * the one that leads.
+ * It is said with the plateau and at no other time. Nothing here says what to run or how long: these are counts,
+ * and what follows from them stays with the one that leads. Until 2026-12-18 it ended with the machines given to no
+ * path and the GPU hours left of the week: those are the compute manager's now (src/collab/manager.ts), and how long
+ * the experiments ran stays, since that is how the work was done.
  */
-export function standFacts(store: Store, leadId: string, since: number, jobs: ComputeJob[], machines: Array<{ id: string; status?: string; gpuHoursLeft?: number; gpuHoursAllowed?: number }>, pathMinutes: number, now = Date.now()): string {
+export function standFacts(store: Store, leadId: string, since: number, jobs: ComputeJob[], pathMinutes: number, now = Date.now()): string {
   const rows = store.sessions(1000), kin = new Map(rows.map(r => [r.id, r.parentId]))
   const under = (id: string | undefined) => { for (let x = id, n = 0; x && n < 8; x = kin.get(x), n++) if (x === leadId) return true; return false }
   const out: string[] = []
@@ -156,11 +167,5 @@ export function standFacts(store: Store, leadId: string, since: number, jobs: Co
     const given = started.map(p => p.minutes ?? pathMinutes), lo = Math.min(...given), hi = Math.max(...given)
     out.push(`${started.length === 1 ? "1 research path was" : `${started.length} research paths were`} started since then, with ${lo === hi ? `${lo} minutes` : `${lo} to ${hi} minutes`}${started.length === 1 ? "" : " each"}: a path may have ${pathMinutes}.`)
   }
-  const open = machines.filter(m => m.status === undefined || m.status === "available")
-  try {
-    const all = sharesNow(store, leadId, jobs.map(j => shareJob(j, coresOf(j))), open.map(m => m.id), now)
-    out.push(...sharesNowLines(all, availableParallelism()).filter(line => /^(This computer has|Given to no path)/.test(line)))
-  } catch { /* said without the shares */ }
-  for (const m of open) if (m.gpuHoursLeft !== undefined && m.gpuHoursAllowed !== undefined) out.push(`${m.id === "kaggle" ? "Kaggle" : m.id}: ${tenth(m.gpuHoursLeft)} of its ${tenth(m.gpuHoursAllowed)} GPU hours of this week are left.`)
   return out.join(" ")
 }

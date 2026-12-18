@@ -392,7 +392,7 @@ export const TOOLS: ToolSpec[] = [
           model: str("Optional model ID from that agent's listed models"),
           path: str("Optional short research-path name (e.g. 'lightgbm-folds')"),
           minutes: { type: "integer", description: "Optional time budget in minutes (at most the path hour)" },
-          compute: str("Optional compute share allotted to this path (e.g. 'local:6 kaggle', 'colab', 'none')"),
+          compute: str("Optional. Leave it out: the compute manager gives machines to work a path has ready to run"),
           effort: str("Optional reasoning effort: low, medium, high, xhigh, max"),
           from: str("Optional direction name from roguescientist directions"),
         }, ["agent", "task"]),

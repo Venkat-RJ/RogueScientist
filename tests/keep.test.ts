@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { appendFileSync, truncateSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { boot } from "../src/boot"
-import { KEEP_OPENING, KEEP_TOGETHER, Keeper, accountOf, goalCommand, broughtIn, cutBy, goalStands, keepText, kept, keptLine, restartNote, type Kept } from "../src/board/keep"
+import { KEEP_OPENING, KEEP_TOGETHER, Keeper, accountOf, goalCommand, broughtIn, cutBy, goalStands, jobsToTell, keepText, kept, keptLine, restartNote, type Kept } from "../src/board/keep"
+import { machineLines } from "../src/commands/research"
 import { clockAt } from "../src/core/format"
 import { scoreMark } from "../src/board/judge"
 import { bestScore, deadlineOf, goalArg, goalOfBrief, goalOver, madeHere, parseGoal, parseKeep, reached, scoreRows, targetText, untilOf } from "../src/board/goal"
@@ -12,9 +13,9 @@ import { KEEP_IDLE, KEEP_LIMITS, KEEP_STALL, NO_END, STOOD_LEAST, paceOf, realGa
 import { chooseMachine } from "../src/compute/choose"
 import { agentMark } from "../src/core/marks"
 import { computeMap, jobUsed, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince } from "../src/compute/now"
-import { NOISE_MISSING, asksCompute, missingBeforePaths } from "../src/board/order"
+import { NOISE_MISSING, missingBeforePaths } from "../src/board/order"
 import { FEED_LIMITS } from "../src/board/feed"
-import { SCORE_FILE } from "../src/core/name"
+import { SCORE_FILE, MANAGER_TITLE } from "../src/core/name"
 import { BROUGHT_IN, SAID_CANNOT, SAID_FINISHED } from "../src/core/handoff"
 import { secondTask } from "../src/collab/second"
 import { tempDir, until } from "./helpers"
@@ -466,25 +467,22 @@ describe("keeping an agent working", () => {
   })
   test("what is missing before research paths may start, from the records and not from the sentence", () => {
     const brief = (more: object = {}) => ({ type: "brief", problem: "p", data: [], approaches: [], rejected: [], findings: [], next: [], ...more }) as any
-    expect(missingBeforePaths({ goal: false, rows: 0, looked: false })).toEqual(["a brief on the Board (with the goal in it)"])
-    expect(missingBeforePaths({ goal: false, rows: 0, looked: false, brief: brief({ measure: "side, lower is better" }) })).toEqual(['the goal ("goal" in the brief)', "a baseline (no attempt is in the score file yet)", NOISE_MISSING, "a look at what compute is available (roguescientist compute resources)"])
+    expect(missingBeforePaths({ goal: false, rows: 0 })).toEqual(["a brief on the Board (with the goal in it)"])
+    expect(missingBeforePaths({ goal: false, rows: 0, brief: brief({ measure: "side, lower is better" }) })).toEqual(['the goal ("goal" in the brief)', "a baseline (no attempt is in the score file yet)", NOISE_MISSING])
     // a goal the person set counts, and a row in the score file is the baseline
     // a baseline alone is not enough: the noise of its measure is written with it, and 0 is an answer
-    expect(missingBeforePaths({ goal: true, rows: 1, looked: true, brief: brief({ measure: "m" }) })).toEqual([NOISE_MISSING])
-    expect(missingBeforePaths({ goal: true, rows: 1, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
-    expect(missingBeforePaths({ goal: true, rows: 1, noise: 0.0004, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
+    expect(missingBeforePaths({ goal: true, rows: 1, brief: brief({ measure: "m" }) })).toEqual([NOISE_MISSING])
+    expect(missingBeforePaths({ goal: true, rows: 1, noise: 0, brief: brief({ measure: "m" }) })).toEqual([])
+    expect(missingBeforePaths({ goal: true, rows: 1, noise: 0.0004, brief: brief({ measure: "m" }) })).toEqual([])
     // a baseline is an attempt that was measured: a note that the baseline crashed, with a noise beside it, is none
-    expect(missingBeforePaths({ goal: true, rows: 1, scored: 0, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual(["a baseline (no attempt in the score file has a score that counts yet)"])
-    expect(missingBeforePaths({ goal: true, rows: 2, scored: 1, noise: 0, looked: true, brief: brief({ measure: "m" }) })).toEqual([])
+    expect(missingBeforePaths({ goal: true, rows: 1, scored: 0, noise: 0, brief: brief({ measure: "m" }) })).toEqual(["a baseline (no attempt in the score file has a score that counts yet)"])
+    expect(missingBeforePaths({ goal: true, rows: 2, scored: 1, noise: 0, brief: brief({ measure: "m" }) })).toEqual([])
     // rows in the score file are a measure, whether or not the brief names one
-    expect(missingBeforePaths({ goal: true, rows: 3, looked: true, brief: brief() })).toEqual([NOISE_MISSING])
+    expect(missingBeforePaths({ goal: true, rows: 3, brief: brief() })).toEqual([NOISE_MISSING])
     expect(NOISE_MISSING).not.toContain("—")
-    expect(missingBeforePaths({ goal: false, rows: 0, looked: true, brief: brief({ goal: { objective: "o", target: 1 } }) })).toEqual(["a baseline (no attempt is in the score file yet)", NOISE_MISSING])
-    // work with no number has no baseline to wait for; the compute is looked at, and no machine is named ahead
-    expect(missingBeforePaths({ goal: true, rows: 0, looked: true, brief: brief() })).toEqual([])
-    // the launcher in quotes, by variable or by its whole path, as agents write it (each was missed in a live run)
-    expect(asksCompute('D=/x/bin/roguescientist; "$D" compute resources; "$D" goal')).toBe(true); expect(asksCompute("'/Users/x/bin/roguescientist' compute resources --json")).toBe(true); expect(asksCompute('"${ROGUESCIENTIST}" compute now')).toBe(true)
-    expect(asksCompute("cd x && roguescientist compute resources --cwd .")).toBe(true); expect(asksCompute("roguescientist  compute now")).toBe(true); expect(asksCompute("roguescientist compute jobs")).toBe(false); expect(asksCompute("D=/x/bin/roguescientist; $D compute resources --json > r.json")).toBe(true)
+    expect(missingBeforePaths({ goal: false, rows: 0, brief: brief({ goal: { objective: "o", target: 1 } }) })).toEqual(["a baseline (no attempt is in the score file yet)", NOISE_MISSING])
+    // work with no number has no baseline to wait for, and nothing of compute holds a path back: the machines are the compute manager's
+    expect(missingBeforePaths({ goal: true, rows: 0, brief: brief() })).toEqual([])
   })
   test("the account of a kept stretch: what ran, what changed, the attempts and where the best went", () => {
     expect(accountOf({ first: 0.41, rows0: 10 }, { commands: 31, failed: 2, files: [1, 2, 3] }, { best: 0.37, goal: "min", tried: 34, note: "lr 3e-4, warmup 500" }, 34)).toBe("31 commands (2 failed), 3 files changed, 24 attempts logged, the best score went from 0.41 to 0.37 (lr 3e-4, warmup 500)")
@@ -1064,6 +1062,22 @@ describe("a goal taken up again after Rogue Scientist was closed", () => {
     expect(restartNote({ plan: ["tilted bands", "merge the best of each puzzle"], jobs: ["job-0123456789abcdef (running)", "job-fedcba9876543210 (completed)"] })).toBe(
       `${cut} Jobs of this work that had not ended when Rogue Scientist closed, and how each stands now: job-0123456789abcdef (running), job-fedcba9876543210 (completed). Look at each (roguescientist compute status ID) before you start one like it again. What your brief said was running or next: tilted bands · merge the best of each puzzle.`)
   })
+  test("where a compute manager gives the machines out, a restart names only the jobs the one that leads started itself", () => {
+    const jobs = [
+      { id: "job-path", status: "running", sessionId: "path" }, { id: "job-own", status: "queued", sessionId: "lead" },
+      { id: "job-done", status: "completed", sessionId: "path" }, { id: "job-other", status: "running", sessionId: "elsewhere" },
+    ]
+    const theirs = (job: { sessionId?: string }) => job.sessionId === "lead" || job.sessionId === "path"
+    // with no manager: every job of its work that has not ended, and one named last time with how it ended
+    expect(jobsToTell(jobs, "lead", false, new Set(["job-done"]), theirs)).toEqual(["job-path (running)", "job-own (queued)", "job-done (completed)"])
+    // with one: a path that goes on has its own jobs in hand. In a live run each restart sent the lead to
+    // "roguescientist compute status ID" for a path's job, ten times in 90 minutes (Santa, 2026-12-18)
+    expect(jobsToTell(jobs, "lead", true, new Set(["job-done"]), theirs)).toEqual(["job-own (queued)"])
+    expect(restartNote({ plan: [], jobs: jobsToTell(jobs.slice(0, 1), "lead", true, new Set(), theirs), own: false })).not.toContain("compute status")
+    // roguescientist goal says the jobs and the idle machines in two lines, which one with a manager is not given
+    expect(machineLines([{ provider: "local" }, { provider: "local" }, { provider: "kaggle" }], "Standing idle: Kaggle runs no job now.")).toEqual(["Jobs running or waiting now: 3 (local 2, kaggle 1).", "Standing idle: Kaggle runs no job now."])
+    expect(machineLines([])).toEqual(["No Rogue Scientist job runs now."])
+  })
   test("it is told which of the agents it had asked for ended with the closing, and whether its own turn did", () => {
     // a live run (2026-12-12): the one that led waited for four paths at the closing. It was told that its turn had ended with it, and nothing of the paths
     const was = "Rogue Scientist was closed while this turn was running. The agent process ended with it; send a message to continue."
@@ -1097,6 +1111,9 @@ describe("a goal taken up again after Rogue Scientist was closed", () => {
     // the survey and a view are not research paths: cut by a closing, they are not "agents you had asked for" (a live run,
     // 2026-12-15). The survey the agent asked for is started again (src/boot.ts), and is said as that
     session("s1", 70, { parentId: "lead", title: "↳ prior-work · A literature survey" }); put("s1", [["notice", 600, was]])
+    expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false, survey: true })
+    // the compute manager is nothing of the one that leads: a restart said "the view of compute-manager" (a live run, 2026-12-18)
+    session("m1", 80, { parentId: "lead", title: MANAGER_TITLE }); put("m1", [["notice", 600, was]])
     expect(cutBy(store, "lead")).toEqual({ cut: ["upper-chains"], own: false, survey: true })
     expect(restartNote({ plan: [], jobs: [], ...cutBy(store, "lead") })).toBe(
       "Rogue Scientist was closed and opened again. Your last turn had ended before it closed. One of the agents you had asked for was working when it closed and ended with it. It is not at work now: upper-chains. The literature survey you asked for was at work when it closed: it starts again, on what its record holds.")

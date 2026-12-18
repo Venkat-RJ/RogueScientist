@@ -851,7 +851,8 @@ describe("a conversation a person can follow: quiet steps as one row, and the ag
     expect(LAB_HINT).not.toContain("or the problem has a known best one")
     expect(LAB_HINT).toContain("Never submit or publish yourself.")
     expect(LAB_HINT).toContain("before searching or measuring")
-    expect(LAB_HINT).toContain("roguescientist compute resources before starting research paths")
+    // no step of its order is about machines: those are the compute manager's (src/collab/manager.ts)
+    expect(LAB_HINT).not.toMatch(/compute resources|compute share|idle compute/)
     expect(parseBlock('{"type":"brief","title":"Squares","problem":"p","goal":{"objective":"find the tightest packings","better":"lower","known":22.0351}}')).toMatchObject({ block: { goal: { objective: "find the tightest packings", better: "lower", known: 22.0351 } } })
     expect(LAB_HINT).not.toContain("the number to beat")
     const example = /```roguescientist\n(.*)\n```/.exec(LAB_HINT)?.[1]

@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useState } from "react"
 import { readScoreFile } from "../board/judge"
-import { pathOf } from "../core/name"
+import { MANAGER_TITLE, pathOf } from "../core/name"
 import { ideasOf as ideasSaid } from "../collab/ideas"
 import { lastLocalScore } from "../compute/metrics"
 import { ComputeService } from "../compute/service"
@@ -99,7 +99,8 @@ export function OthersPane({ paneId, sessionId, width, height, boxed }: {
   const at = useTopic("sessions")
   const inner = Math.max(20, width - 4)
   const nameOf = (provider: string) => app.lab.providers.get(provider)?.name ?? provider
-  const asks = useMemo(() => app.lab.recentSessions(400).filter(r => r.parentId === sessionId).sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)).map(r => {
+  // the compute manager is no sub agent: it gives the paths their machines, and its conversation has its own pane under Compute
+  const asks = useMemo(() => app.lab.recentSessions(400).filter(r => r.parentId === sessionId && r.title !== MANAGER_TITLE).sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)).map(r => {
     // failed: the turn broke, or it stopped at a limit (the conversation is idle then, with the reason kept)
     const working = r.status === "working" || r.status === "waiting", failed = r.status === "error" || (!working && !!r.error)
     // What came back is read from the conversation once it has ended and kept: this list is made again whenever any

@@ -18,11 +18,13 @@ import { Section } from "./section"
 import { fit } from "./kit/layout"
 import { type Tone } from "../core/blocks"
 import { span } from "../core/format"
+import { machineOf, parseShare } from "../compute/share"
+import type { Decided } from "../collab/manager"
 import { BOLD, Spinner } from "./primitives"
 import { ServiceIcon, serviceName } from "./service-icon"
 
 export type ComputePage = "Resources" | "Runtimes" | "Jobs"
-const NAME = 14, MAX_WIDTH = 78
+const NAME = 14, MAX_WIDTH = 78, PATH_W = 16, PATH_SHORT = 9, LABEL = 10
 const active = (job: ComputeJob) => job.status === "queued" || job.status === "running"
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 const gb = (bytes: number) => (bytes / 2 ** 30).toFixed(1)
@@ -121,8 +123,64 @@ function remoteBars(job: ComputeJob | undefined, runtime: ComputeRuntime | undef
   return bars
 }
 
-export function ComputeGlance({ service, cwd, jobs, listError, width, height, onOpen, boxed }: {
+/** One piece of the manager's row: words, or the icon of a machine (two cells). */
+export interface RowPart { text?: string; icon?: string; tone?: "text" | "muted" | "faint" | "good" }
+/** How long the allocation shows one path before it shows the next. */
+export const TICK_MS = 3000
+/** A machine as a person names it, beside its icon. */
+const MACHINE_SAYS: Record<string, string> = { local: "this Mac", kaggle: "Kaggle", colab: "Colab", hf: "Hugging Face" }
+/** The words before the two arrows, of one width so that the arrows stand under each other. */
+const NEEDS = "needs \u2192 ", GETS = "gets  \u2192 "
+/** The name of a path as the two rows show it: whole where the reason is whole beside it, else cut short. */
+function shownName(d: Decided, room: number): string {
+  const why = d.need ?? "", full = d.path ?? ""
+  return fit(full, why && room - 3 - Bun.stringWidth(full) - NEEDS.length < Bun.stringWidth(why) ? PATH_SHORT : PATH_W + 6).trimEnd()
+}
+/**
+ * The first row of the allocation for one path, in `room` cells: the path, then "needs →" and what its work is in
+ * the manager's few plain words ("exact-mid  needs → 2 searches at once"). The row under it says "gets →" and
+ * what the path is given for that, the two arrows under each other. The person's own first words for it were "this
+ * needs parallel compute, allocate GPU"; bare arrows left a person to guess what stood on either side of them
+ * ("can we make it more understandable"), and whole sentences were "too much text .. where are arrows" (all
+ * 2026-12-18). So two small words name the two sides, and the arrows join them.
+ */
+export function intentLine(d: Decided, room: number): RowPart[] {
+  // "cpu x4", as a manager before this form wrote it, reads as the count it is: "cpu ×4"
+  const why = (d.need ?? "").replace(/\bx\s*(\d)/g, "\u00d7$1"), name = shownName(d, room)
+  const forWhy = room - 3 - Bun.stringWidth(name) - NEEDS.length
+  const parts: RowPart[] = [{ text: " " + name, tone: "text" }]
+  if (why && forWhy >= 4) parts.push({ text: "  " + NEEDS, tone: "faint" }, { text: fit(why, forWhy).trimEnd().replace(/[\s,]+\u2026$/, "\u2026"), tone: "muted" })
+  return parts
+}
+/**
+ * The second row, in `room` cells, set in under the name so that its arrow stands under the first: "gets →", each
+ * machine the path is given as its icon and its name ("4 cores" for a part of this computer), and, with `running`
+ * (the jobs the path runs on each machine now), how that is used: "4 jobs" or "idle". A path given nothing gets
+ * "no machine", and of one the manager has not answered yet it says "deciding". Where the names have no room the
+ * icons stand alone.
+ */
+export function givenLine(d: Decided, room: number, running?: Record<string, number>): RowPart[] {
+  const indent = 3 + Bun.stringWidth(shownName(d, room)), left = room - indent - GETS.length
+  const gets: RowPart = { text: " ".repeat(indent) + GETS, tone: "faint" }
+  const read = d.waits ? undefined : parseShare(d.machines)
+  if (!read) return [gets, { text: "deciding", tone: "faint" }]
+  if ("error" in read) return [gets, { text: fit(d.machines ?? "", Math.max(4, left)).trimEnd(), tone: "muted" }]
+  if (!read.machines.length) return [gets, { text: "no machine", tone: "muted" }]
+  const n = running ? read.machines.reduce((sum, m) => sum + (running[m.id] ?? 0), 0) : 0
+  const use: RowPart[] = !running ? [] : n ? [{ text: ` \u00b7 ${n} ${n === 1 ? "job" : "jobs"}`, tone: "good" }] : [{ text: " \u00b7 idle", tone: "faint" }]
+  const wide = (parts: RowPart[]) => parts.reduce((w, p) => w + (p.icon ? 2 : Bun.stringWidth(p.text!)), 0)
+  const machines = (named: boolean) => read.machines.flatMap((m, k): RowPart[] => {
+    const says = m.id === "local" && m.cores ? `${m.cores} ${m.cores === 1 ? "core" : "cores"}` : named ? MACHINE_SAYS[m.id] ?? m.id : ""
+    return [...(k ? [{ text: says || named ? "  " : " " } as RowPart] : []), { icon: m.id }, ...(says ? [{ text: says, tone: "muted" } as RowPart] : [])]
+  })
+  const full = [...machines(true), ...use]
+  return [gets, ...(wide(full) <= left ? full : [...machines(false), ...use])]
+}
+
+export function ComputeGlance({ service, cwd, jobs, listError, width, height, onOpen, boxed, manager }: {
   service: ComputeService; cwd: string; width: number; height: number
+  /** The allocation that stands in this directory, where a compute manager is at work (collab/manager.ts): every path at work, those decided last first. */
+  manager?: { at: number; deciding: boolean; decisions: Decided[] }
   /** The machines and the last jobs each in a frame of its own, the title of the pane in the edge of the first (kit/section.ts). */
   boxed?: boolean
   /** The project's jobs as the pane last listed them, and what went wrong if they could not be listed. */
@@ -175,6 +233,23 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
   })
 
   const inner = Math.max(20, Math.min(width, MAX_WIDTH) - 4), under = inner - 3
+  // which path of the allocation the row shows now: the next one every TICK_MS, and from the first again when the
+  // manager has decided anew, since those it decided last come first
+  const shownOf = manager?.decisions.length ?? 0, decidedAt = manager?.at
+  const [tick, setTick] = useState(0)
+  useEffect(() => { setTick(0) }, [decidedAt, shownOf])
+  useEffect(() => {
+    if (shownOf < 2) return
+    const timer = setInterval(() => setTick(t => t + 1), TICK_MS)
+    return () => clearInterval(timer)
+  }, [shownOf])
+  // the jobs a path runs or has waiting now, by machine
+  const runningOf = (d: Decided) => {
+    const by: Record<string, number> = {}
+    for (const j of jobs) if (j.sessionId && j.sessionId === d.sessionId && (j.status === "running" || j.status === "queued")) { const m = machineOf(j.runtimeId ?? j.provider); by[m] = (by[m] ?? 0) + 1 }
+    return by
+  }
+  const one = shownOf ? manager!.decisions[tick % shownOf] : undefined, of = shownOf > 1 ? ` ${(tick % shownOf) + 1}/${shownOf}` : ""
   const running = jobs.filter(active).sort((a, b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt))
   const ended = jobs.filter(job => !active(job)).sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
   const press = (act: () => void) => (e: { button: number; preventDefault: () => void }) => { if (e.button === 0) { e.preventDefault(); act() } }
@@ -240,7 +315,8 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
   })
 
   // a frame has an edge above and below where the pane under its bar kept one row clear
-  const room4jobs = Math.max(0, height - used - (boxed ? 3 : 2))
+  const showing = !!manager && (manager.deciding || manager.decisions.length > 0)
+  const room4jobs = Math.max(0, height - used - (showing ? 3 : 0) - (boxed ? 3 : 2))
   // A failed job says why on a line of its own under its row (the person asked why jobs failed, 2026-12-08: the
   // row said "failed in 0s" and the reason was a click away). So a failed row takes two lines of the room there is.
   const last: ComputeJob[] = [], whys = new Map<string, string>()
@@ -318,6 +394,30 @@ export function ComputeGlance({ service, cwd, jobs, listError, width, height, on
   const W = Math.min(width, MAX_WIDTH)
   // the frame and nothing else: what is inside is what the pane showed under its bar
   const inside = <>
+    {/* The allocation, in two rows that stand first, do not scroll and change by themselves: one path at a time,
+        on the first row its name and what it needs in a few plain words, with which of how many it is and the mark
+        of work while the manager decides; on the second what it gets and how that is used now, the two arrows
+        under each other; then the next path. Nothing opens on a click (Santa, 2026-12-18; collab/manager.ts has
+        the forms that were "too much" or said too little before it). */}
+    {manager && showing ? <box flexShrink={0} marginBottom={1} flexDirection="column">
+      <box height={1} flexShrink={0} flexDirection="row">
+        <text wrapMode="none" selectable={false} flexShrink={0} fg={c.muted} attributes={BOLD}>Allocation</text>
+        <box flexDirection="row" height={1} flexGrow={1} flexShrink={1} flexBasis={0} minWidth={0} overflow="hidden">
+          {(one ? intentLine(one, inner - LABEL - 2 - of.length) : []).map((part, k) =>
+            part.icon ? <box key={k} width={2} height={1} flexShrink={0}><ServiceIcon id={part.icon} /></box>
+            : <text key={k} wrapMode="none" selectable={false} flexShrink={0} fg={part.tone === "text" ? c.text : part.tone === "good" ? c.good : part.tone === "muted" ? c.muted : c.faint}>{part.text}</text>)}
+        </box>
+        <text wrapMode="none" selectable={false} flexShrink={0} fg={c.faint}>{of}</text>
+        <box width={1} flexShrink={0} />
+        {manager.deciding ? <Spinner /> : null}
+      </box>
+      {/* under the first row, its arrow under the first arrow: what the path gets, and how that is used now */}
+      <box height={1} flexShrink={0} flexDirection="row" paddingLeft={LABEL} overflow="hidden">
+        {(one ? givenLine(one, inner - LABEL - 2 - of.length, runningOf(one)) : []).map((part, k) =>
+          part.icon ? <box key={k} width={2} height={1} flexShrink={0}><ServiceIcon id={part.icon} /></box>
+          : <text key={k} wrapMode="none" selectable={false} flexShrink={0} fg={part.tone === "text" ? c.text : part.tone === "good" ? c.good : part.tone === "muted" ? c.muted : c.faint}>{part.text}</text>)}
+      </box>
+    </box> : null}
     <scrollbox ref={scroll} focusable={false} flexGrow={1} flexShrink={1} flexBasis={0} minHeight={0} verticalScrollbarOptions={{ visible: false }}>
     {!resources.length ? <text wrapMode="none" selectable={false} fg={error ? c.error : c.faint}>{fit(error ? "Could not look for machines: " + error : looked ? "No machine was found." : "Looking for machines.", inner)}</text> : machines}
     {resources.length && error ? <text wrapMode="none" selectable={false} fg={c.error}>{fit(error, inner)}</text> : null}

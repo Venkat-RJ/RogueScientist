@@ -24,7 +24,7 @@ import { linesOf } from "../board/lines"
 import { linePaths } from "../collab/lines"
 import { directionsFor } from "../collab/directions"
 import { breadthOf } from "./kit/breadth"
-import { asksCompute } from "../board/order"
+import { managerOf } from "../compute/share"
 import { rowHash } from "../board/row-identity"
 import { ledgerStands, provenanceOf, rowWriters } from "../board/provenance"
 import { provenanceLine } from "../board/provenance-text"
@@ -763,8 +763,10 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
   })()
   const baselineKnown = firstTried?.score !== undefined ? `${precise(firstTried.score)} · the first attempt in ${SCORE_FILE}` : firstDrawn !== undefined ? `${precise(firstDrawn)} · the first score measured` : undefined
   const askedFirst = lead0 && !briefed ? items.find(i => i.kind === "user" && i.source === "user") : undefined
-  // the agent asked Rogue Scientist what compute there is (one of the steps before sub agents: src/board/order.ts)
-  const looked = lead0 ? items.findLast(i => i.kind === "tool" && asksCompute(`${i.command ?? ""}\n${i.title}`)) : undefined
+  // The machines are the compute manager's, an agent of its own that starts with the first research path
+  // (src/collab/manager.ts). Until 2026-12-18 this row waited for the one that leads to look at the compute, which
+  // is no step of its work any more (src/board/order.ts).
+  const managed = (() => { if (!lead0) return undefined; try { const id = managerOf(app.lab.store, sessionId); return id ? app.lab.store.session(id) : undefined } catch { return undefined } })()
   const briefCard = briefed || goalRows || lead0 ? <Card kind="accent" glyph="◆" title={briefed?.brief.title ?? "Brief"} right={briefed ? (briefShut ? "▸ the brief" : briefCut && list.brief === "part" ? "▸ the whole brief" : `as ${agentName} wrote it at ${clock(briefed.ts)}`) : goalRows ? "the goal you set" : `${agentName} has not written it yet`} width={width} onPress={briefed && (beside || briefCut || list.brief === "whole") ? pressBrief : undefined}>
     <box flexShrink={0} maxHeight={briefRoom} overflow="hidden"><box flexShrink={0} onSizeChange={briefShut ? undefined : function (this: BoxRenderable) { setBriefTall(this.height) }}>
     {goalRows ?? (lead0 && !briefShut ? pendingRow("Goal") : null)}
@@ -776,7 +778,7 @@ function BoardBody({ sessionId, width, height, briefRows }: { sessionId: string;
         {pendingRow("Measured")}
         {baselineKnown ? bField("Baseline", wrapText(baselineKnown, bRoom), c.text, "baseline") : pendingRow("Baseline")}
       </box> : null}
-    {lead0 && !briefShut ? bField("Compute", [looked ? `checked at ${clock(looked.ts)}: what is available` : "pending"], looked ? c.muted : c.faint, "compute") : null}
+    {lead0 && !briefShut ? bField("Compute", [managed ? `the compute manager, since ${clock(managed.createdAt)}` : "pending"], managed ? c.muted : c.faint, "compute") : null}
     </box></box>
   </Card> : null
   if ((!board || !feed) && briefCard) return <box flexGrow={1} minHeight={0}>

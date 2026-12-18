@@ -1,6 +1,6 @@
 /**
  * The order research toward a score goes in, and what holds it. The agent that leads sets the goal in its brief,
- * puts the brief on the Board, measures a baseline and the noise of that measure, looks at what compute is available, and only then gives
+ * puts the brief on the Board, measures a baseline and the noise of that measure, and only then gives
  * approaches to sub agents. It is told this
  * once, at its start (LAB_HINT in src/core/blocks.ts, ORCHESTRATE in src/collab/prompts.ts).
  *
@@ -14,9 +14,9 @@
  * every machine, asked for before the first path. The agent then wrote "Colab runs the crop search, Kaggle the
  * contact search" before any experiment existed. The person found it bad that the lead decides which experiment
  * runs on which compute before the work has even started, and wanted the lead only to make sure what compute is
- * available (2026-12-07). So the step is a look and no more: the agent has asked Rogue Scientist
- * what compute there is. Which machines a path may use is allotted by the agent that leads, on the request that
- * starts the path, and a request for a path with no share is not started (src/compute/share.ts, Helpers.request).
+ * available (2026-12-07). So the step was a look and no more. Since 2026-12-18 it is no step at all: a compute
+ * manager, an agent of its own, gives machines to the work a path has ready (src/collab/manager.ts), and the one that leads is
+ * asked nothing about compute before its paths start.
  */
 import type { Brief } from "../core/blocks"
 
@@ -49,20 +49,7 @@ export interface OrderFacts {
    * changes were being shown again, and said yes to building all of the plan with this in it.
    */
   noise?: number
-  /** The agent asked Rogue Scientist what compute is available (roguescientist compute resources, or now), in this conversation. */
-  looked: boolean
 }
-
-/**
- * Whether a command an agent ran asks what compute there is. The launcher is written in many ways: by name, by its
- * whole path, from a variable, and each of them in quotes. Read without the quotes, `"$D" compute resources` and
- * `'/path/to/roguescientist' compute resources` were not seen, and the one that leads was refused its sub agents twice
- * after it had looked (a live run, 2026-12-07). The command itself also writes that it was asked (compute/cli.ts),
- * which is what counts where the conversation is known to it.
- */
-export const asksCompute = (command: string) => /(?:\broguescientist|\$\{?\w+\}?)["']?\s+compute\s+(?:resources|now)\b/.test(command)
-/** Where the compute command writes that a conversation asked what compute there is. */
-export const lookedKey = (sessionId: string) => `compute:looked:${sessionId}`
 
 /** What is said where the noise of the measure is not written yet. It says what the number is, and not how to get it. */
 export const NOISE_MISSING = 'the noise of the measure ("noise" in a row of the score file: the difference below which two scores of it cannot be told apart, between two seeds of one method and, where the score is of a sample of rows, between two methods scored on those same rows; 0 only where no sample is in the score; no row of the measure the file has now says it)'
@@ -80,6 +67,5 @@ export function missingBeforePaths(f: OrderFacts): string[] {
   else if (scored && (f.scored ?? f.rows) < 1) missing.push("a baseline (no attempt in the score file has a score that counts yet)")
   // asked of every run that writes a score, whether or not its brief names a measure: the rows are the measure
   if ((scored || f.rows > 0) && f.noise === undefined) missing.push(NOISE_MISSING)
-  if (!f.looked) missing.push("a look at what compute is available (roguescientist compute resources)")
   return missing
 }

@@ -10,7 +10,7 @@ import { ALIVE_MS, Away, closedFor, keepAwake, look, sleptSaid, watchSleep, type
 import { experimentSkill } from "./research/score-goal"
 import { gapSaid, scoreStep } from "./research/release-state"
 import { refreshScores } from "./research/releases"
-import { asksOf, changeAsks, shareOf, shareWritten } from "./compute/share"
+import { asksToTell, changeAsks, shareNews, shareOf, sharesOf, shareWritten } from "./compute/share"
 import { Discovery } from "./discovery"
 import { OWN_BIN, endStragglers } from "./core/process"
 import { buildProviders } from "./providers/registry"
@@ -23,7 +23,7 @@ import { computeCharts } from "./board/compute-scores"
 import { Feed } from "./board/feed"
 import { ComputeService } from "./compute/service"
 import { colabRates } from "./compute/colab"
-import { idleSaid, leftNow, standFacts } from "./collab/left"
+import { computeLeft, idleSaid, sharesSaid, standFacts, waitsNow } from "./collab/left"
 import { computeMap, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince, type MachineNow, type UsageSample } from "./compute/now"
 import { watchUsage, type MachineUsage } from "./compute/usage"
 import { availableParallelism } from "node:os"
@@ -39,7 +39,7 @@ import { NO_END, paceWith, stillWords } from "./board/plateau"
 import { openDirections } from "./board/directions"
 import { directionsFor } from "./collab/directions"
 import { pathTimeKey } from "./collab/reports"
-import { asksCompute, lookedKey, missingBeforePaths } from "./board/order"
+import { missingBeforePaths } from "./board/order"
 import { FRESH_MS, HANDS_MS, OPINION_MS, START_MS, againMs, foundFor, freshAsks, lastThought, secondAsk, studyOf } from "./collab/second"
 import { foundText } from "./collab/reports"
 import { alikeSaid, landedSaid, linesOf } from "./board/lines"
@@ -56,7 +56,7 @@ import { backNotice, bestNotice, cutNotice, cutText } from "./board/provenance-t
 import { RowWatch, turnsOf } from "./board/row-watch"
 import { boardDir } from "./store/paths"
 import { boardShown, pictureSources, scoreFileFault, spreadSources, wholeSources, wideSources } from "./ui/kit/board"
-import { NAME, SCORE_FILE } from "./core/name"
+import { MANAGER_TITLE, NAME, SCORE_FILE } from "./core/name"
 import { sourcesOf } from "./board/panels"
 import { KNOWN_OF_THE_LEAD } from "./collab/drawbacks"
 import { recordHas, surveyKey, surveySaid, surveyTask, surveyWantedKey, type SurveyWanted } from "./prior/survey"
@@ -81,6 +81,16 @@ export function judgeHint(cwd: string): string | undefined {
     `This directory has a judge: a command of the person's that measures a score by itself. When a turn has ended, the best row of ${SCORE_FILE} is measured again with ${judge.command}, and the number it prints last is compared with the row's score; a row it does not confirm no longer counts as the best.`,
     fields.length ? `The command takes ${fields.map(f => `"${f}"`).join(", ")} from the row, so every row has to hold ${fields.length === 1 ? "that field" : "those fields"}, naming what the judge is to measure.` : "",
   ].filter(Boolean).join(" ")
+}
+
+/**
+ * The conversations whose paths' asks for compute and news of their machines are passed on: each one a pane shows,
+ * and each one with a sub agent at work, shown or not. What the agents say to each other does not wait on what the
+ * person has open: in a live run the lead's chat had been closed, the tab showed its Board and Ideas, and two paths'
+ * asks reached no manager, one for ten minutes (2026-12-18).
+ */
+export function leadsNow(panes: Array<{ content: { type: string; sessionId?: string } }>, active: Array<{ record: { parentId?: string } }>): string[] {
+  return [...new Set([...panes.flatMap(p => p.content.sessionId ? [p.content.sessionId] : []), ...active.flatMap(s => s.record.parentId ? [s.record.parentId] : [])])]
 }
 
 /** Wire the pieces together. The terminal UI and the headless CLI both start here. */
@@ -108,6 +118,8 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
   if (!loaded.config.sandbox) process.env.ROGUESCIENTIST_SANDBOX = "off"
   let workspace: Workspace | undefined
   let scoreWatch: ReturnType<typeof setInterval> | undefined
+  /** When this Rogue Scientist started: an ask told to a manager before it was not answered by one that is at work now. */
+  const bootAt = Date.now()
   const discovery: Discovery = new Discovery(store, () => process.env.ROGUESCIENTIST_SIM_STANDINS === "1", process.env.ROGUESCIENTIST_DISCOVERY === "off" ? [] : undefined, () => lab.bus.emitSoon("discovery", 120))
   // the copy of the code agents' commands run, where the interface made one (core/pin.ts)
   const launcher = join(OWN_BIN, "roguescientist")
@@ -202,8 +214,11 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
       // best of it and what did not count. Until now only the one that leads was told, and a path of a later round
       // began knowing where the score file was and nothing of what stood in it (the person asked, 2026-12-07,
       // whether sub agents can see the other attempts and the history of attempts too).
-      const history = s.record.runId || !inLab ? undefined : triedHere(asker ?? s.record.cwd)
-      const own = s.record.runId ? undefined : asker ? [helperScoreHint(asker), history].filter(Boolean).join("\n\n") || undefined
+      // The compute manager gives machines and is told nothing of the scores (collab/manager.ts): in its first live
+      // run (Santa, 2026-12-18) it was told the rules of the score file and what was tried here, as a path is.
+      const manages = s.record.title === MANAGER_TITLE
+      const history = s.record.runId || !inLab || manages ? undefined : triedHere(asker ?? s.record.cwd)
+      const own = s.record.runId || manages ? undefined : asker ? [helperScoreHint(asker), history].filter(Boolean).join("\n\n") || undefined
         : inLab ? leadInstructions(s.record.id, s.record.cwd, history)
         : REPLY_HINT
       if (history) historySaid(s, history)
@@ -583,24 +598,19 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
       // a model brought in is still at work, or its report has not been read to its end by the agent
       keeping.keeper.checkOut = id => !!h.active(id) || !!h.ended(id)
       keeping.keeper.brought = id => { try { return broughtIn(lab.store.sessions(1000).filter(r => r.parentId === id)) } catch { return 0 } }
-      // The order of the work is held where sub agents are asked for (src/board/order.ts): the goal, the brief, a
-      // baseline with the noise of its measure and a look at what compute is available come first, and a request before them is not started.
+      // The order of the work is held where sub agents are asked for (src/board/order.ts): the goal, the brief and a
+      // baseline with the noise of its measure come first, and a request before them is not started.
       h.gate = lead => {
         if (lab.spaceOf(lead) !== "laboratory") return []
         const all = [...lead.history, ...lead.items]
         takeGoal({ record: lead.record, items: all }, true)
         let rows = 0, scored = 0, noise: number | undefined
         try { const read = readScoreFile(lead.record.cwd); rows = read?.rows.length ?? 0; scored = read?.rows.filter(r => !r.out && Number.isFinite(r.score)).length ?? 0; noise = read?.noise } catch { /* taken as none */ }
-        // the command says itself that it was asked, whatever way it was written; its text is read where it could not
-        let said = false
-        try { said = !!store.get<number | null>(lookedKey(lead.record.id), null) } catch { /* read from the commands */ }
-        // a command that failed showed the agent no compute: where the command could write that it was asked, it has (above)
-        const looked = said || all.some(i => i.kind === "tool" && i.status !== "error" && i.status !== "denied" && i.status !== "cancelled" && asksCompute(`${i.command ?? ""}\n${i.title}\n${typeof i.input === "string" ? i.input : JSON.stringify(i.input ?? "")}`))
         // Nothing else holds the first paths back. From 2026-12-09 Rogue Scientist asked the minds it asks at a plateau
         // for a view before the first path, and the paths waited for their answers; the literature survey waited
         // with them from 2026-12-12. On 2026-12-15 the person made both the judgement of the one that leads: there is
         // a time to seek an opinion from others, and it asks with roguescientist think and roguescientist survey.
-        return missingBeforePaths({ brief: latestBrief(all)?.brief, goal: kept.has(lead.record.id), rows, scored, ...(noise !== undefined ? { noise } : {}), looked })
+        return missingBeforePaths({ brief: latestBrief(all)?.brief, goal: kept.has(lead.record.id), rows, scored, ...(noise !== undefined ? { noise } : {}) })
       }
       // The literature survey (prior/survey.ts), started when the one that leads asks for it (roguescientist survey
       // "what to look for", which writes the ask where this reads it). From 2026-12-12 Rogue Scientist started it
@@ -685,10 +695,12 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
         return alike ? [alike, landedSaid(lines, kept.get(id)?.known)].filter(Boolean).join(" ") : ""
       }
       h.beside = (id, started) => keeping.keeper?.wake(id, started)
-      // what a request for paths leaves unused is the end of its result, and compute given to a path that stands
-      // unused is said once to the one that leads (src/collab/left.ts)
+      // What the services said of too many requests is the end of what a request for paths came to. The machines
+      // given to no path, and compute given to a path that stands unused, are said to the compute manager
+      // (src/collab/left.ts, src/collab/manager.ts)
       const openMachines = () => machines.filter(r => r.status === "available").map(r => r.id)
-      h.left = id => leftNow(store, id, kept.get(id)?.since ?? 0, compute.listJobs(), openMachines())
+      h.left = id => waitsNow(store, id)
+      h.computeLeft = id => computeLeft(store, id, compute.listJobs(), openMachines())
       const idleTold = new Map<string, Map<string, number>>()
       // a best score that has stood is said to the one that leads when it is news (stoodSaid in src/board/stood.ts):
       // looked at every tenth time, since the whole score file is read for it
@@ -784,11 +796,11 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
               toldFor(told, k.since, score?.name)
               if (JSON.stringify(told) !== toldWas) { try { store.set(`stood:said:${id}`, told) } catch { /* said again after a restart, as before */ } }
               if (step) {
-                // with the sentence, what the work since was made of: how long its jobs ran, the minutes its paths
-                // were given and the compute that stands unused (standFacts in collab/left.ts)
+                // with the sentence, what the work since was made of: how long its jobs ran and the minutes its
+                // paths were given (standFacts in collab/left.ts)
                 try {
                   const from = Math.max((score?.pace?.stands ? score.pace.from : score?.moved ? score.moved.at : score?.at) ?? k.since, k.since)
-                  const made = standFacts(store, id, from, compute.listJobs(), machines, PATH_MINUTES, at)
+                  const made = standFacts(store, id, from, compute.listJobs(), PATH_MINUTES, at)
                   if (made) step.fact = `${step.fact} ${made}`
                 } catch { /* the sentence is said without them */ }
                 // and where the lines of work have landed: said to the one that leads, and to the minds from outside
@@ -841,12 +853,14 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
             const said = idleTold.get(id) ?? new Map<string, number>()
             idleTold.set(id, said)
             const text = idleSaid(store, id, compute.listJobs(), said)
-            // it asks nothing of the one that leads at once: said with the next thing that does (Helpers.later)
+            // a compute manager reads it in roguescientist compute shares and is not woken for it. Where none can
+            // work, it asks nothing of the one that leads at once and is said with the next thing that does
+            // (Helpers.tellUnused)
             if (text) {
               // of the same paths, the newer sentence is the one that stands
               const named = (t: string) => [...t.matchAll(/"([^"]+)" has /g)].map(m => m[1]!)
               const now = new Set(named(text))
-              h.later(id, text, kept => kept.startsWith("Compute you gave out stands unused:") && named(kept).every(n => now.has(n)))
+              h.tellUnused(id, text, kept => kept.startsWith("Compute you gave out stands unused:") && named(kept).every(n => now.has(n)))
             }
           } catch { /* this look is left out */ }
         }
@@ -918,21 +932,49 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
       // they opened only with the agent's first words or its first score, a minute or more into a run in which
       // the person looked at a chat alone, and wanted Compute and the brief card there by default (2026-12-07).
       try { columns() } catch { /* looked at again in a moment */ }
-      // What a path asked its lead for (roguescientist compute ask) reaches the lead as a message from that path, when the
-      // lead is not in the middle of a turn. It is the path's request in its own words, with what it has now.
-      for (const tab of ws.state.tabs) for (const pane of ws.allPanes(tab)) {
-        if (pane.content.type !== "session") continue
-        const id = pane.content.sessionId, s = lab.session(id)
+      // What a path asked for (roguescientist compute ask) reaches the compute manager as that path's request in its own
+      // words, with what it has now (src/collab/manager.ts): at once, since the manager takes one thing after
+      // another. Where no manager can take it, it reaches the one that leads as a message from that path, when it is
+      // not in the middle of a turn, as every ask did until 2026-12-18.
+      const leads = leadsNow(ws.state.tabs.flatMap(tab => ws.allPanes(tab)) as Array<{ content: { type: string; sessionId?: string } }>, lab.activeSessions())
+      for (const id of leads) {
+        const s = lab.session(id)
         if (!s || s.record.parentId || s.record.runId || lab.spaceOf(s) !== "laboratory") continue
-        if (s.record.status === "working" || s.record.status === "waiting" || s.backlog.length) continue
         try {
-          const open = asksOf(lab.store, id).filter(a => !a.toldAt && !a.answeredAt)
+          // told to a manager of an earlier Rogue Scientist and not answered: its turn ended with the closing, and the
+          // ask is said again to this one (a live run: an ask said five seconds before a restart stood open after it)
+          const { asks: open, ids, closed } = asksToTell(lab.store, id, bootAt)
+          if (closed.length) { const at = Date.now(), gone = new Set(closed); changeAsks(lab.store, id, asks => asks.map(a => gone.has(a.id) ? { ...a, closedAt: at } : a)) }
           if (!open.length) continue
-          const at = Date.now(), ids = new Set(open.map(a => a.id))
-          changeAsks(lab.store, id, asks => asks.map(a => ids.has(a.id) ? { ...a, toldAt: at } : a))
           const text = open.map(a => `Path "${a.path}" asks you for compute: ${a.text}${/[.!?]$/.test(a.text) ? "" : "."} It has: ${shareWritten(shareOf(lab.store, a.from)?.share.machines ?? [])}.`).join("\n")
+          const told = () => { const at = Date.now(), all = new Set(ids); changeAsks(lab.store, id, asks => asks.map(a => all.has(a.id) ? { ...a, toldAt: at } : a)) }
+          // to the manager with how every path stands then: it answers from that, and the asks are answered when its turn ends
+          let stand: string[] = []
+          try { stand = sharesSaid(lab.store, id, compute.listJobs(), (compute.lastDiscovered() ?? []).filter(r => r.status === "available").map(r => r.id)) } catch { /* it looks itself: roguescientist compute shares */ }
+          // and how busy this computer really is: a path that runs its programs in its own shell is listed as running no job
+          try { const m = machineNowIs(); if (m && stand.length) stand.push(nowLine(m)) } catch { /* said without it */ }
+          if (helpers?.manager.tell(id, [text, ...(stand.length ? ["How the paths stand now:", ...stand] : [])].join("\n"), ids)) { told(); continue }
+          if (s.record.status === "working" || s.record.status === "waiting" || s.backlog.length) continue
+          told()
           void lab.send(id, text, { source: "collab", from: open.length === 1 ? `path ${open[0]!.path}` : "your paths" })
         } catch { /* asked again at the next look */ }
+      }
+      // What concerns a path working now is said to it at once, before its next step: its machines changed by the
+      // compute manager when it had not asked, or the time they were given for being over (shareNews). One that is
+      // not in a turn reads it with its next compute command.
+      for (const id of leads) {
+        const s = lab.session(id)
+        // where a manager gives the machines out, also before it has had a turn in this process (after a restart)
+        if (!s || s.record.parentId || s.record.runId || !helpers?.manager.takes(id)) continue
+        try {
+          for (const x of sharesOf(lab.store, id)) {
+            if (x.status !== "working") continue
+            const news = shareNews(lab.store, id, x.sessionId, x.share)
+            if (!news) continue
+            news.told()
+            lab.tell(x.sessionId, news.text, { source: "collab", from: "the compute manager" })
+          }
+        } catch { /* said at the next look, or with its next compute command */ }
       }
       for (const tab of ws.state.tabs) for (const pane of ws.allPanes(tab)) {
         if (pane.content.type !== "session") continue

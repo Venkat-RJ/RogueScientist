@@ -4,13 +4,15 @@
  */
 import { describe, expect, test } from "bun:test"
 import { DIRECTION_FORM } from "../src/board/directions"
-import { pathEndedKey, pathOverKey, shareOf, type PathOver } from "../src/compute/share"
+import { asksOf, changeAsks, managerOf, pathEndedKey, pathOverKey, setShare, shareOf, standing, type PathOver } from "../src/compute/share"
 import { Database } from "bun:sqlite"
 import { join } from "node:path"
 import { pathAskKey, pathLine, pathPausedKey, pathReports, pathTimeKey, pathsNow, reportsOf, type PathAsk } from "../src/collab/reports"
 import { HELPER_TOOL, Helpers, MAX_HELPERS_PER_REQUEST } from "../src/collab/helpers"
-import { ORCHESTRATE } from "../src/collab/prompts"
-import { pathOf } from "../src/core/name"
+import { COMPUTE_MANAGER, ORCHESTRATE } from "../src/collab/prompts"
+import { NEED_FORM } from "../src/collab/manager"
+import { lightest } from "../src/collab/manager"
+import { MANAGER_TITLE, OWN_START, pathOf } from "../src/core/name"
 import { PATH_MINUTES, parseDelegates, pathName, presentHandoff, presentable, type HelperAsk } from "../src/core/handoff"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { createHash } from "node:crypto"
@@ -39,7 +41,11 @@ async function setup(overrides: Partial<Config> = {}, providers: Provider[] = [c
     void made.lab.send(s.record.id, prompt)
     return s
   }
-  const children = (lead: LiveSession) => made.lab.recentSessions(100).filter(r => r.parentId === lead.record.id).sort((a, b) => a.createdAt - b.createdAt || a.title.localeCompare(b.title))
+  // the sub agents of a conversation. The compute manager is a conversation beside them (src/collab/manager.ts), and no sub agent that was asked for
+  const children = (lead: LiveSession) => made.lab.recentSessions(100).filter(r => r.parentId === lead.record.id && r.title !== MANAGER_TITLE).sort((a, b) => a.createdAt - b.createdAt || a.title.localeCompare(b.title))
+  const manager = (lead: LiveSession) => made.lab.recentSessions(100).filter(r => r.parentId === lead.record.id && r.title === MANAGER_TITLE).sort((a, b) => a.createdAt - b.createdAt)
+  /** What the compute manager of a conversation was told, turn by turn. */
+  const managed = (lead: LiveSession) => manager(lead).flatMap(r => (made.lab.session(r.id)?.items ?? []).filter(i => i.kind === "user").map(i => (i as { text: string }).text))
   const idle = (s: LiveSession) => s.record.status === "idle" || s.record.status === "error"
   const asked = (s: LiveSession) => until(() => s.pending.some(p => p.tool === HELPER_TOOL), 6000)
   const answer = (s: LiveSession, option: "allow" | "always" | "deny") => made.lab.respondPermission(s.record.id, s.pending.find(p => p.tool === HELPER_TOOL)!.id, option)
@@ -48,7 +54,7 @@ async function setup(overrides: Partial<Config> = {}, providers: Provider[] = [c
   const reports = (s: LiveSession) => s.items.filter(i => i.kind === "user" && i.source === "collab").map(i => (i as { text: string }).text)
   const notices = (s: LiveSession) => s.items.filter(i => i.kind === "notice").map(i => (i as { text: string }).text)
   const answers = (s: LiveSession) => s.items.filter(i => i.kind === "assistant").map(i => (i as { text: string }).text)
-  return { ...made, helpers, opened, start, children, idle, asked, answer, reported, reports, notices, answers }
+  return { ...made, helpers, opened, start, children, manager, managed, idle, asked, answer, reported, reports, notices, answers }
 }
 const settle = (ms = 60) => new Promise(r => setTimeout(r, ms))
 
@@ -346,7 +352,9 @@ describe("helpers on request", () => {
     const told = t.reports(lead)
     // the report of the path that ended first came when it ended, while the other was at work; the round's report does not say it again
     expect(told).toHaveLength(2)
-    expect(told[0]).toMatch(/^Path "(anneal|tilt)" \(.+\) has ended, 1 other path is still at work\. It worked for [\dhms ]+ of its 60 minutes\. It wrote no row of its own in the score file\. Its model \(sim-1\) has no path now\. Its compute \(local:4 kaggle\) is not in use\. Its report, as it wrote it and not checked by anyone:\n\n/)
+    expect(told[0]).toMatch(/^Path "(anneal|tilt)" \(.+\) has ended, 1 other path is still at work\. It worked for [\dhms ]+ of its 60 minutes\. It wrote no row of its own in the score file\. Its compute \(local:4 kaggle\) is not in use\. Its report, as it wrote it and not checked by anyone:\n\n/)
+    // which models have no path is said to nobody of itself: read with every end of a path, it was answered with a new path
+    expect(told.join(" ")).not.toMatch(/has no path now|with no path/)
     expect(told[1]).toStartWith("The agents you asked for have finished."); expect(told[1]).toContain("You were given its report when it ended.")
     expect(told.join(" ")).not.toContain("Standing idle")
     for (const kid of t.children(lead)) expect(t.lab.session(kid.id)!.items.filter(i => i.kind === "user")).toHaveLength(1)
@@ -357,13 +365,19 @@ describe("helpers on request", () => {
     expect(t.children(early)).toHaveLength(0)
     expect(t.reports(early)[0]).toBe('Rogue Scientist: the sub agents were not started. Missing before research paths can start: the goal ("goal" in the brief) and a baseline (no attempt is in the score file yet).')
     expect(t.notices(early).join(" ")).toContain("The agent asked for sub agents before the work was ready for them.")
-    // compute is allotted by the one that leads: a path with no share is not started, and one with a share has it kept for its jobs
+    // Compute is the compute manager's to give: a path asked for with none named starts with no machine, and is told
+    // whom to ask. Compute that was named and cannot be read still holds the request back.
     t.helpers.gate = () => []
     const bare = t.start('delegate @codex#grow!none "say hello"')
-    await until(() => t.reports(bare).length > 0 && t.idle(bare), 6000)
-    expect(t.children(bare)).toHaveLength(0)
-    expect(t.reports(bare)[0]).toStartWith('Rogue Scientist: the sub agents were not started. Missing before research paths can start: the compute each path may use, on its request as compute="..."')
-    expect(t.reports(bare)[0]).toContain('"grow": none was given')
+    await until(() => t.children(bare).length === 1, 6000)
+    const grown = t.children(bare)[0]!
+    expect(shareOf(t.lab.store, grown.id)).toMatchObject({ owner: grown.id, share: { path: "grow", machines: [] } })
+    const grownTask = (t.lab.session(grown.id)!.items.find(i => i.kind === "user") as { text: string }).text
+    // no machine at the start: it says what it has ready to run when it has it (compute/share.ts)
+    expect(grownTask).toContain('You hold no machine at the start. A compute manager, another agent, gives machines to work that is ready to run: when you have something to run, say what it is, roguescientist compute ask "what runs, how many at the same time, for about how long". It answers in seconds, for that piece of work and its length, and the next piece is asked for the same way. roguescientist compute mine says what you hold.')
+    expect(grownTask).not.toContain("keep it busy")
+    const heldBack = (t.helpers as unknown as { held(lead: unknown, asks: unknown[]): string[] }).held(bare, [{ agent: "codex", path: "moonshot", task: "find what limits it", compute: "moon" }])
+    expect(heldBack.join(" ")).toContain('"moonshot": "moon" names no machine')
     // a task of one word is no task, since a path sees nothing of the conversation that asked (a live run, 2026-12-16:
     // four paths started on the task "TASK_PLACEHOLDER")
     const word = t.start('delegate @codex#grow "TASK_PLACEHOLDER"')
@@ -480,10 +494,26 @@ describe("helpers on request", () => {
     expect(ORCHESTRATE).toContain("Use delegate_paths when offered")
     expect(ORCHESTRATE).toContain("Start wide with fast, light models. Bring in stronger models when the evidence warrants it.")
     expect(ORCHESTRATE).toContain("Leave the approach to the path. Give it no score to beat.")
-    expect(ORCHESTRATE).toContain("A single path can run many jobs at once.")
-    expect(ORCHESTRATE).toContain("Keep all connected free machines working on the goal.")
-    // and what it needs to act is all still there: the request, the commands, the time and the compute
-    for (const has of ['<roguescientist-delegate agent="ID" model="NAME" path="short-name" minutes="N" compute="MACHINES">', "roguescientist path end NAME", "Read findings with roguescientist paths, roguescientist path NAME", 'roguescientist directions aside NAME "why"', 'Use from="NAME" for a path taking one up. Unknown names are refused.', "roguescientist compute allot PATH MACHINES", 'roguescientist survey "what to look for"', 'roguescientist think AGENT "question"']) expect(ORCHESTRATE).toContain(has)
+    // Nothing in it is an order about machines, and it names no command that allots them: those are the compute
+    // manager's (COMPUTE_MANAGER). In a run of eight hours the one that led gave freed cores or unused GPU hours as
+    // its reason for 10 of its 18 requests for paths (Santa 2026, 2026-12-18).
+    for (const not of ["Keep all connected free machines working", "Only you allot shares", "what is unused", "compute allot", "compute shares", 'compute="MACHINES"', "asks for compute"]) expect(ORCHESTRATE).not.toContain(not)
+    expect(ORCHESTRATE).toContain("A compute manager, another agent, gives machines to each piece of work a path has ready to run, when the path asks it.")
+    // and it writes none into a task: in the first run with a manager it wrote "at most 6 cores" into 16 of 19 tasks,
+    // and was invited to ("Where a question needs particular compute, say so in its task")
+    expect(ORCHESTRATE).toContain("write no cores, machines or services into a task or into a file the paths read")
+    expect(ORCHESTRATE).not.toContain("say so in its task")
+    // and why a service named in a task misleads the path: it was written into every task after that (a live run)
+    expect(ORCHESTRATE).toContain('"free Kaggle runs are available" into them, and a path holds no machine until the manager gives it one, so a job on Kaggle it was not given is refused.')
+    // the manager gives machines to work that is ready, for its length, and is told of no path that only started
+    for (const has of ["A path holds no machine until it has something ready to run.", "roguescientist compute allot PATH MACHINES --minutes N gives a path machines for one piece of work.", "When the time is over the machines are free again by themselves", "A turn of yours begins with what a path asks for", "Your next turn comes with the next ask and with nothing else, not when machines are free again"]) expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).toContain(has)
+    expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).not.toMatch(/paths that started|a path that ended/)
+    for (const has of ["roguescientist compute now", "roguescientist compute shares", "roguescientist compute allot PATH MACHINES", "You start no path and change no task.", "## Known model drawbacks", "do not wait, sleep or look again inside a turn", "REPLY", "WHY is NEEDS.", "and no other word of yours"]) expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).toContain(has)
+    // the reason names the work: the first live replies gave the machines as the reason for the machines
+    expect(NEED_FORM).toContain("It names the work and never the machines")
+    expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).not.toMatch(/—|should|best score|leaderboard|stands unused|what you changed and why/)
+    // and what it needs to act is all still there: the request, the commands and the time
+    for (const has of ['<roguescientist-delegate agent="ID" model="NAME" path="short-name" minutes="N">', "roguescientist path end NAME", "Read findings with roguescientist paths, roguescientist path NAME", 'roguescientist directions aside NAME "why"', 'Use from="NAME" for a path taking one up. Unknown names are refused.', 'roguescientist survey "what to look for"', 'roguescientist think AGENT "question"']) expect(ORCHESTRATE).toContain(has)
   })
   test("a path of an open goal goes on after each report until the one that leads ends it, and a path that ran nothing ends with its answer", async () => {
     const t = await setup({ permission_mode: "allow-all" })
@@ -1664,5 +1694,120 @@ describe("where a helper is recorded", () => {
     upgraded.saveSession({ ...upgraded.session("s-kid")!, parentId: "s-lead" })
     expect(upgraded.session("s-kid")!.parentId).toBe("s-lead")
     upgraded.close()
+  })
+})
+
+// The person, 2026-12-18, of a run of eight hours in which the one that led started paths 18 times and gave freed
+// cores or unused GPU hours as its reason for 10: "it is in pressure to use always more sub agents", and then that
+// the one that leads does the research as a scientist does and another agent makes the best use of the compute.
+describe("the compute manager", () => {
+  const COMPUTE_WORDS = /This computer has|Given to no path|is not in use|has no path now|with no path|stands unused|compute allot|GPU hours/
+  test("in the Laboratory a compute manager is there from the first path on and is told nothing until a path asks, and the one that leads reads nothing of machines", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    t.helpers.computeLeft = () => ["This computer has 10 cores: 8 are given to the 2 paths at work.", "Given to no path at work: colab, hf."]
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    void t.lab.send(lead.record.id, 'delegate @codex#anneal "say hello" @claude#tilt "say hello too"')
+    await until(() => t.manager(lead).length === 1, 8000)
+    // one conversation of its own beside the paths, which is no path and may allot for the one it was started beside
+    const m = t.manager(lead)[0]!
+    expect(m.title).toBe(MANAGER_TITLE); expect(OWN_START.test(m.title)).toBe(true); expect(pathsNow(t.lab.store, lead.record.id, undefined).map(p => p.path).sort()).toEqual(["anneal", "tilt"])
+    expect(managerOf(t.lab.store, lead.record.id)).toBe(m.id)
+    expect(standing(t.lab.store, m.id)).toEqual({ leads: lead.record.id, manages: true })
+    expect(t.lab.canDelegate?.(t.lab.session(m.id)!)).toBe(false)
+    await t.reported(lead)
+    // Neither the paths that started nor a path that ended began a turn of it. Until 2026-12-18 it was told each
+    // path with the words of its task and gave each a share from them, ten seconds after the path began: the one that
+    // led had written "at most 6 cores" into the tasks, and so still allotted (Santa, the first run with a manager).
+    expect(t.managed(lead)).toEqual([])
+    // what a path asks for begins its first turn, after what is its to decide; and an ask it sets no share for is
+    // answered when that turn ends, so that the path which waits for it reads that nothing changed
+    const ask = 'Path "anneal" asks you for compute: 6 solver runs at the same time, about 50 minutes each. It has: none.\nHow the paths stand now:\nanneal (at work): has none; runs now no job'
+    changeAsks(t.lab.store, lead.record.id, asks => [...asks, { id: "ask-1", from: "p-anneal", path: "anneal", text: "6 solver runs at the same time, about 50 minutes each", at: Date.now() }, { id: "ask-2", from: "p-tilt", path: "tilt", text: "came while it worked", at: Date.now() }])
+    expect(t.helpers.manager.tell(lead.record.id, ask, ["ask-1"])).toBe(true)
+    await until(() => t.managed(lead).length === 1 && !!asksOf(t.lab.store, lead.record.id).find(a => a.id === "ask-1")?.answeredAt, 8000)
+    expect(asksOf(t.lab.store, lead.record.id).find(a => a.id === "ask-2")?.answeredAt).toBeUndefined()
+    const first = t.managed(lead)[0]!
+    expect(first).toStartWith("## Compute manager\nYou give the machines of one research goal to the work that is ready to run.")
+    expect(first).toEndWith(ask)
+    // the one that leads heard of its paths and their reports, and nothing of machines or of models with no path
+    const told = t.reports(lead)
+    expect(told.some(r => /^Path "(anneal|tilt)" \(.+\) has ended, 1 other path is still at work\./.test(r))).toBe(true)
+    expect(told.join("\n")).toContain("The 2 research paths you asked for have started: anneal")
+    expect(told.join("\n")).not.toMatch(COMPUTE_WORDS)
+    // a turn of the manager that ended is no row of the Inbox: it asks nothing of the person
+    await until(() => t.idle(t.lab.session(m.id)!), 8000)
+    expect(t.lab.attention.filter(a => a.sessionId === m.id)).toEqual([])
+    // it ends with the person's stop, and the next path of the conversation starts a new one
+    await t.helpers.stop(lead.record.id)
+    expect(managerOf(t.lab.store, lead.record.id)).toBeUndefined(); expect(t.helpers.manager.sessionOf(lead.record.id)).toBeUndefined()
+    expect(standing(t.lab.store, m.id)).toEqual({})
+  }, 40_000)
+
+  test("what a path asks for is the manager's to hear, one thing after another, and no conversation outside the Laboratory has a manager", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const ask = 'Path "prism" asks you for compute: a GPU for the search over 200 seeds. It has: local:2.'
+    expect(t.helpers.manager.tell(lead.record.id, ask)).toBe(true)
+    // said while its turn runs, a fact waits for the turn to end, and the same fact is kept once
+    expect(t.helpers.manager.tell(lead.record.id, 'Compute you gave out stands unused: "cedar" has kaggle and has run no job for 12 min.')).toBe(true)
+    expect(t.helpers.manager.tell(lead.record.id, 'Compute you gave out stands unused: "cedar" has kaggle and has run no job for 12 min.')).toBe(true)
+    await until(() => t.managed(lead).length === 2, 20_000)
+    expect(t.manager(lead)).toHaveLength(1)
+    expect(t.managed(lead)[0]).toEndWith(ask)
+    expect(t.managed(lead)[1]).toBe('Compute you gave out stands unused: "cedar" has kaggle and has run no job for 12 min.')
+    expect(t.reports(lead)).toEqual([])
+    // a chat of the person's own, and a path, have no manager: the fact is the caller's to say
+    const plain = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "plain" })
+    expect(t.helpers.manager.tell(plain.record.id, ask)).toBe(false)
+    const path = t.lab.createSession({ target: { provider: "codex" }, cwd: t.dir, title: "↳ prism · find it", parentId: lead.record.id, role: "helper", space: "laboratory" })
+    expect(t.helpers.manager.tell(path.record.id, ask)).toBe(false)
+    expect(t.manager(plain)).toEqual([]); expect(t.manager(path)).toEqual([])
+    // where there is none the fact is kept for the one that leads, and said with the next thing that asks for it
+    t.helpers.tellCompute(plain.record.id, ask)
+    t.helpers.wake(plain.record.id, "A path has ended.")
+    await until(() => t.reports(plain).length === 1, 6000)
+    expect(t.reports(plain)[0]).toBe(`A path has ended.\n\nKept until now, since nothing in it asked for you:\n- ${ask}`)
+    await t.helpers.manager.end(lead.record.id)
+  }, 40_000)
+
+  test("a share that stands unused wakes no compute manager, and is kept for the one that leads only where none can work", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const unused = 'Compute you gave out stands unused: "cedar" has kaggle and has run no job for 12 min.'
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    t.helpers.tellUnused(lead.record.id, unused)
+    t.helpers.wake(lead.record.id, "A path has ended.")
+    await until(() => t.reports(lead).length === 1, 6000)
+    // no manager was started for it, and the one that leads hears nothing of it
+    expect(t.manager(lead)).toEqual([]); expect(t.reports(lead)[0]).toBe("A path has ended.")
+    const plain = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "plain" })
+    t.helpers.tellUnused(plain.record.id, unused)
+    t.helpers.wake(plain.record.id, "A path has ended.")
+    await until(() => t.reports(plain).length === 1, 6000)
+    expect(t.reports(plain)[0]).toBe(`A path has ended.\n\nKept until now, since nothing in it asked for you:\n- ${unused}`)
+  }, 20_000)
+
+  test("a manager whose turn fails twice gives the machines back to the one that leads, with what it had not taken", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    // the scripted agent ends a turn with an error where its prompt says "fail"
+    const ask = 'Path "prism" asks you for compute: without a GPU the fit will fail. It has: none.'
+    expect(t.helpers.manager.tell(lead.record.id, ask)).toBe(true)
+    await until(() => t.reports(lead).some(r => r.startsWith("The compute manager is not at work: its turn failed twice")), 20_000)
+    const said = t.reports(lead).find(r => r.startsWith("The compute manager is not at work"))!
+    expect(said).toContain("Until it is, the machines are yours to give: roguescientist compute shares says how every path stands, and roguescientist compute allot PATH MACHINES sets a path's share.")
+    expect(said).toEndWith(ask)
+    // from then on the one that leads allots, as it did before there was a manager
+    expect(managerOf(t.lab.store, lead.record.id)).toBeUndefined()
+    expect(standing(t.lab.store, lead.record.id)).toEqual({ leads: lead.record.id })
+    expect(t.helpers.manager.tell(lead.record.id, "another fact")).toBe(false)
+    expect(t.manager(lead)).toHaveLength(1)
+  }, 40_000)
+
+  test("it runs on the model of the lead's agent with the lowest list price, and on the agent's usual one where no price is known", () => {
+    const lab = (ids: string[]) => ({ modelsFor: () => ids, models: new Map([["a", ids.map(id => ({ id, label: id }))]]) }) as unknown as Parameters<typeof lightest>[0]
+    expect(lightest(lab(["opus", "sonnet", "haiku", "fable"]), "a")).toBe("haiku")
+    expect(lightest(lab(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]), "a")).toBe("gpt-6-luna")
+    expect(lightest(lab(["sim-1", "sim-2"]), "a")).toBeUndefined()
+    expect(lightest(lab([]), "a")).toBeUndefined()
   })
 })

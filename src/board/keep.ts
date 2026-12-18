@@ -22,12 +22,13 @@ import { type LiveSession, type TurnEnd } from "../core/session-types"
 import type { Store } from "../store/db"
 import type { AttentionKind } from "../core/types"
 import { stretchSince } from "../core/stretch"
-import { OWN_START, SCORE_FILE } from "../core/name"
+import { OWN_START, SCORE_FILE, MANAGER_TITLE } from "../core/name"
 import { BROUGHT_IN, SAID_CANNOT, SAID_FINISHED, TURN_BEGINS } from "../core/handoff"
 import { beats, noiseOf } from "./score"
 import { latestBrief } from "../core/blocks"
 import { clockAt, precise, preciseAll, span } from "../core/format"
 import { ComputeService } from "../compute/service"
+import { readsMachines } from "../compute/share"
 import { judgeFor, judged, judgedHolds, readScoreFile, scoreMark, type Judged } from "./judge"
 import { rowHash } from "./row-identity"
 import { paceWords } from "./pace"
@@ -56,6 +57,16 @@ export function restartNote(c?: GoalCheckpoint): string {
     c?.jobs.length ? `Jobs of this work that had not ended when Rogue Scientist closed, and how each stands now: ${c.jobs.join(", ")}. Look at each (roguescientist compute status ID) before you start one like it again.` : "",
     c?.plan.length ? `What your brief said was running or next: ${c.plan.join(" · ")}.` : "",
   ].filter(Boolean).join(" ")
+}
+/**
+ * The jobs a restart names to the one that leads: those of its work that have not ended, and those named last time
+ * with how they ended. Where a compute manager gives the machines out (`managed`), only the jobs it started itself:
+ * a path that goes on has its own jobs in hand, and the one that leads reads nothing of machines (readsMachines).
+ */
+export function jobsToTell<J extends { id: string; status: string; sessionId?: string }>(jobs: J[], lead: string, managed: boolean, before: Set<string>, theirs: (job: J) => boolean): string[] {
+  return jobs
+    .filter(job => (managed ? job.sessionId === lead : theirs(job)) && (job.status === "queued" || job.status === "running" || job.status === "disconnected" || before.has(job.id)))
+    .map(job => `${job.id} (${job.status})`)
 }
 export interface Kept {
   since: number
@@ -165,7 +176,9 @@ export function cutBy(store: Store, leadId: string): { cut: string[]; own: boole
     }
     const out: Array<{ name: string; at: number; byItself: boolean }> = []
     for (const r of store.sessions(1_000_000)) {
-      if (r.parentId !== leadId) continue
+      // the compute manager is nothing of the one that leads: a restart said "Rogue Scientist had started the view of
+      // compute-manager itself", and a new manager is there at the next ask (a live run, 2026-12-18)
+      if (r.parentId !== leadId || r.title === MANAGER_TITLE) continue
       const last = store.lastItems(r.id, 1)[0]
       if (last?.kind === "notice" && saysClosed(last.text) && last.ts > said) out.push({ name: r.title.replace(/^↳\s*/, "").split(" · ")[0]!.trim(), at: r.createdAt, byItself: OWN_START.test(r.title) })
     }
@@ -485,8 +498,8 @@ export class Keeper {
   /**
    * Begin the next turn of a kept conversation now, when none of its own runs: its research paths have started and
    * run beside it (src/collab/helpers.ts), and the turn begins with what its request came to (`said`): which paths
-   * started and what is left unused. After that turn nothing asks it to go on while paths are at work: its next
-   * turn begins when one of them reports, fails, ends or asks for compute. Asked to go on beside them after every
+   * started. After that turn nothing asks it to go on while paths are at work: its next
+   * turn begins when one of them fails or ends. Asked to go on beside them after every
    * turn, the one that leads did the exploring itself: 11 of the 17 experiments of a run, and its paths' reports
    * waited minutes for its turns to end (a live run, 2026-12-08). The person's view: its value is to be added later.
    */
@@ -645,9 +658,7 @@ export class Keeper {
     try {
       if (existsSync(join(s.record.cwd, ".roguescientist-compute"))) {
         const before = new Set((previous?.jobs ?? []).map(j => j.split(" ")[0]!))
-        jobs = new ComputeService().listJobs(s.record.cwd)
-          .filter(job => this.jobOf(s.record.id, job) && (job.status === "queued" || job.status === "running" || job.status === "disconnected" || before.has(job.id)))
-          .map(job => `${job.id} (${job.status})`)
+        jobs = jobsToTell(new ComputeService().listJobs(s.record.cwd), s.record.id, !readsMachines(this.lab.store, s.record.id), before, job => this.jobOf(s.record.id, job))
       }
     } catch { /* the list kept last stands */ }
     return { plan, jobs }
@@ -865,9 +876,9 @@ export class Keeper {
       if (now.record.status === "working" || now.record.status === "waiting" || now.backlog.length) return
       // agents it asked for are at work, or waiting to be allowed: their report, or the end of the request, comes back as a turn
       if (this.helping?.(id)) {
-        // With research paths at work its next turn begins when something happens: a path reports, fails, ends or
-        // asks for compute, and compute that was given out and stands unused is said once (idleSaid). Asked to go
-        // on beside them after every turn, it explored by itself and its paths were heard late (wake).
+        // With research paths at work its next turn begins when something happens: a path fails or ends, the best
+        // makes a real gain or has hardly moved. Asked to go on beside them after every turn, it explored by itself
+        // and its paths were heard late (wake).
         if (Date.now() >= k.until) return this.stop(id, "the time is up", "completed")
         k.alone = false
         // Another model is brought in for one request at a time, and the paths are that request: a claim made while

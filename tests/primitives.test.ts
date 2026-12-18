@@ -276,7 +276,7 @@ describe("wait_for_job tool", () => {
       const res = await waitTool.run({ ids: [job.id] }, project, new AbortController().signal, "s-path")
       expect(res.ok).toBe(true)
       expect(res.output).toContain("The agent that leads ended this path: plateaued.")
-      expect(res.output).toContain("The agent that leads changed this path's compute:")
+      expect(res.output).toContain("This path's compute was changed:")
       expect(res.output).toContain('path "path-b": 0.84 (feature interaction)')
     } finally {
       if (prevHome === undefined) delete process.env.ROGUESCIENTIST_HOME

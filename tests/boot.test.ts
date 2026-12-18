@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
+import { MANAGER_TITLE } from "../src/core/name"
 import { KNOWN_OF_THE_LEAD } from "../src/collab/drawbacks"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { boot, judgeHint } from "../src/boot"
+import { boot, judgeHint, leadsNow } from "../src/boot"
 import { setJudge } from "../src/board/judge"
 import { LEDGER_FILE, provenanceOf, record, resultsDir } from "../src/board/provenance"
 import { tildify } from "../src/store/paths"
@@ -366,6 +367,12 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
     expect(toldPath).not.toContain(LAB_HINT)
     expect(toldPath).not.toContain("give each to a sub agent")
     expect(toldPath).toContain("What was tried in this directory before"); expect(toldPath).toContain("2 attempts, lower is better. The best is 2.2")
+    // the compute manager of it gives machines: it is told nothing of the score file or of what was tried
+    const manager = core.lab.createSession({ target: { provider: "sim" }, cwd, parentId: own.record.id, role: "helper", title: MANAGER_TITLE })
+    const toldManager = core.lab.instructionsFor!(manager) ?? ""
+    expect(toldManager).not.toContain("roguescientist score add"); expect(toldManager).not.toContain("What was tried in this directory before")
+    await Promise.resolve()
+    expect(core.lab.session(manager.record.id)!.items.filter(i => i.kind === "notice")).toEqual([])
     expect(judgeHint(tempDir())).toBeUndefined()
     await core.shutdown(); core.store.close()
   })
@@ -807,3 +814,12 @@ describe("the pace of the best, looked at while a goal is kept", () => {
     }
   }, 30_000)
 })
+
+test("what paths ask for compute is passed on for their lead whether or not a pane shows its chat", () => {
+  // the live run: the santa tab showed the lead's Board and Ideas and no chat, and two paths' asks reached no manager
+  const panes = [{ content: { type: "board", sessionId: "lead" } }, { content: { type: "ideas", sessionId: "lead" } }, { content: { type: "compute" } }]
+  expect(leadsNow(panes, [])).toEqual(["lead"])
+  // nothing of the lead on screen at all: its paths at work name it
+  expect(leadsNow([{ content: { type: "prior", sessionId: "other" } }], [{ record: { parentId: "lead" } }, { record: { parentId: "lead" } }, { record: {} }])).toEqual(["other", "lead"])
+})
+

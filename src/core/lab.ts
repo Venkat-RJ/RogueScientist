@@ -21,6 +21,7 @@ import type { LoadedConfig } from "../config/config"
 import { realpath } from "node:fs/promises"
 import { dirname, relative, sep } from "node:path"
 import { sleptBetween } from "./awake"
+import { MANAGER_TITLE } from "./name"
 import { projectFile, projectFileLogged, projectFileSaid, projectFileUnreadLogged } from "./project-file"
 import { FILES_KEPT, editedPaths, listDirectory, listingChanges, writtenSummary, type Listing } from "./listing"
 import { ENDED_BADLY, jobName, lasted, settleBackground, type RunningJob, type Tool } from "./background"
@@ -1219,7 +1220,9 @@ export class Lab {
     // a turn Rogue Scientist stopped at a limit is not one the person stopped: they are told, wherever they are looking
     if (e.reason === "cancelled" && s.limitHit) this.raise({ sessionId: s.record.id, kind: "blocked", title: `${s.record.title} was stopped`, detail: `Rogue Scientist stopped the turn: ${s.limitHit.why}.` })
     if (e.reason === "error") this.raise({ sessionId: s.record.id, kind: "failed", title: `${s.record.title} failed`, detail: e.error })
-    else if (e.reason === "completed" && away) {
+    // A turn of the compute manager that ended asks nothing of the person: what it changed is in the shares and in
+    // its own conversation. A turn of it that failed is still said, above.
+    else if (e.reason === "completed" && away && s.record.title !== MANAGER_TITLE) {
       const reply = lastAssistantText(s.items)
       // kept working, Rogue Scientist answers in the person's place, and one entry stands for the latest turn instead of one per turn
       const asksUser = !keptNow && /\?\s*$/.test(reply.trim().split("\n").pop() ?? "")

@@ -92,9 +92,9 @@ notifications when the terminal is unfocused.
 ## Research orchestration and the exploration space
 
 ### Sub agents and research paths
-In Laboratory mode, the lead requests parallel research paths (`path="NAME"`,
-`compute="MACHINES"`), gated only by structural preconditions in
-`src/board/order.ts` (brief, measured baseline, compute inspection).
+In Laboratory mode, the lead requests parallel research paths (`path="NAME"`),
+gated only by structural preconditions in
+`src/board/order.ts` (brief, measured baseline).
 `src/collab/helpers.ts` manages path lifecycle:
 - Each path gets its own conversation, compute share (`src/compute/share.ts`),
   and a 60-minute budget (or less if requested by the lead).
@@ -103,7 +103,14 @@ In Laboratory mode, the lead requests parallel research paths (`path="NAME"`,
   continue while the goal is open.
 - On window exit, active paths pause (`path:paused`) and resume on restart
   (`Helpers.resume` in `src/boot.ts`) with remaining active minutes preserved.
-- Lead turns wake on actionable events: path end/failure, compute asks, real
+- A compute manager (`src/collab/manager.ts`) is one more conversation beside
+  the paths. It gives machines to work that is ready: its turns begin with
+  what a path asks for (`compute ask`), and it answers for that piece of work
+  and its length (`compute allot --minutes`). It is told nothing when a path
+  starts or ends. The lead hears none of that. It is
+  not listed among the sub agents, and it writes no prose: its commands are
+  its record.
+- Lead turns wake on actionable events: path end/failure, real
   score gains, or score standstills (`src/board/keep.ts`, `src/board/pace.ts`,
   `src/board/stood.ts`). At standstills, Rogue Scientist can consult thinker
   models (`src/collab/second.ts`) and keep their directions in

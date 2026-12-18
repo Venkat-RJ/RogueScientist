@@ -36,7 +36,8 @@ import { addReport, pathAskKey, pathPausedKey, pathsNow, pathTimeKey, reportsOf,
 import { agentMark } from "../core/marks"
 import { parseShare, pathEndedKey, pathOverKey, setShare, shareOf, shareText, shareWritten, SHARE_FORM, type PathEnded, type PathOver, type Share } from "../compute/share"
 import { directionsSaid, heldForDirections } from "./directions"
-import { NAME } from "../core/name"
+import { MANAGER_TITLE, NAME } from "../core/name"
+import { ComputeManager } from "./manager"
 import { awakeTimeout, sleptBetween } from "../core/awake"
 import { SURVEY_TITLE } from "../prior/survey"
 import { BRIEF_OPENING, BROUGHT_IN, TURN_BEGINS, delegatesInItems, oneLine, oneWordTask, type HelperAsk } from "../core/handoff"
@@ -342,8 +343,15 @@ export class Helpers {
   gate?: (lead: LiveSession, asks: HelperAsk[]) => string[]
   /** Research paths of a conversation have started and run beside it: where it is kept at a goal, its next turn begins with what its request came to. */
   beside?: (leadId: string, started: string) => void
-  /** What a request for research paths leaves unused, in sentences: the models with no path, the machines given to none (boot.ts). */
+  /** What the services of the agents said of too many requests at once, in sentences: said with what a request for research paths came to (boot.ts). */
   left?: (leadId: string) => string[]
+  /** What stands given to no path now, in sentences, for the compute manager (boot.ts). */
+  computeLeft?: (leadId: string) => string[]
+  /**
+   * The compute manager of each conversation that leads research (collab/manager.ts). The facts of compute are said
+   * to it, and to the one that leads only where no manager can take them (tellCompute).
+   */
+  readonly manager: ComputeManager
   /** How the tasks of paths that were just started read beside those before them, in a sentence or two (board/lines.ts). */
   alike?: (leadId: string, started: Array<{ name: string; task: string; sessionId: string }>) => string
   /** The jobs that run or wait now, each with the conversation that started it and its machine. */
@@ -352,10 +360,31 @@ export class Helpers {
   private refused = new Map<string, number>()
 
   constructor(private lab: Lab) {
+    this.manager = new ComputeManager(lab, {
+      // with no manager the machines are the lead's to give, and paths may wait on it: that asks for it
+      toLead: (leadId, text) => this.wake(leadId, text),
+      log: (leadId, type, summary, data) => this.log(leadId, type, "roguescientist", summary, data),
+      changed: leadId => this.changed(leadId),
+    })
     lab.onTurnEnd.push((s, end) => this.turnEnded(s, end))
     lab.onSessionDeleted.push(id => { void this.stop(id) })
     lab.instructionsFor = s => this.hint(s)
-    lab.canDelegate = s => this.mayAsk(s) && s.record.title !== SURVEY_TITLE
+    lab.canDelegate = s => this.mayAsk(s) && s.record.title !== SURVEY_TITLE && s.record.title !== MANAGER_TITLE
+  }
+  /**
+   * Say a fact of compute where it belongs: to the compute manager of the conversation, and to the one that leads
+   * only where no manager can take it. There it asks nothing of it at once and is said with the next thing that does.
+   */
+  tellCompute(leadId: string, text: string, replaces?: (kept: string) => boolean) {
+    if (!this.manager.tell(leadId, text)) this.later(leadId, text, replaces)
+  }
+  /**
+   * Compute given out that stands unused. It begins no turn of a compute manager, which reads it in roguescientist
+   * compute shares when a turn has a reason (collab/manager.ts). Where no manager can work it is kept for the one
+   * that leads and said with the next thing that asks for it.
+   */
+  tellUnused(leadId: string, text: string, replaces?: (kept: string) => boolean) {
+    if (!this.manager.takes(leadId)) this.later(leadId, text, replaces)
   }
 
   get enabled() { return this.lab.config.helpers !== "off" }
@@ -431,7 +460,7 @@ export class Helpers {
 
   /** What the agent is told, once, when its process starts. Without it an agent has no way to know it can ask. */
   private hint(s: LiveSession): string | undefined {
-    if (!this.mayAsk(s) || s.record.title === SURVEY_TITLE) return undefined
+    if (!this.mayAsk(s) || s.record.title === SURVEY_TITLE || s.record.title === MANAGER_TITLE) return undefined
     const roster = () => `Agents here: ${this.lab.pathChoices().map(p => { const ids = this.lab.modelsFor(p.id, "paths"); return `${p.id} (${p.name}${ids.length ? "; models: " + ids.join(", ") : ""})` }).join(", ") || "none"}. The agents you bring in cannot bring in others.`
     // Laboratory leads already have the path protocol. A path may request one more level.
     if (this.lab.spaceOf(s) === "laboratory") return s.record.parentId ? [
@@ -659,9 +688,10 @@ export class Helpers {
   private held(lead: LiveSession, asks: HelperAsk[]): string[] {
     let missing: string[] = []
     try { missing = this.gate?.(lead, asks) ?? [] } catch { /* a gate that cannot look holds nothing back */ }
-    // compute is allotted by the one that leads, when a path starts: a path with no share, or one that cannot be read, does not start
-    const unshared = asks.filter(a => a.path).flatMap(a => { const read = parseShare(a.compute); return "error" in read ? [`"${a.path}": ${a.compute ? read.error : "none was given"}`] : [] })
-    if (unshared.length) missing.push(`the compute each path may use, on its request as compute="..." (${SHARE_FORM}). ${unshared.join(" ")}`)
+    // Compute is the compute manager's to give (collab/manager.ts), so a path may be asked for with none named. A
+    // share that was named and cannot be read still holds the request back: started with it, the path would run nowhere.
+    const unshared = asks.filter(a => a.path && a.compute).flatMap(a => { const read = parseShare(a.compute); return "error" in read ? [`"${a.path}": ${read.error}`] : [] })
+    if (unshared.length) missing.push(`compute that can be read where a request names it (${SHARE_FORM}), or none named. ${unshared.join(" ")}`)
     // a task of one word is no task: a path sees nothing of the conversation that asked (core/handoff.ts)
     const bare = asks.filter(a => a.path && oneWordTask(a.task))
     if (bare.length) missing.push(`a task for ${list(bare.map(a => `"${a.path}"`))}: ${bare.length > 1 ? "each was" : "it was"} given one word (${list([...new Set(bare.map(a => `"${oneLine(a.task, 40)}"`))])}), and a path sees nothing of this conversation, so its task is all it is told`)
@@ -736,7 +766,12 @@ export class Helpers {
         "## Experiments",
         KEEP_TOGETHER,
         ...(machine ? [machine] : []),
-        ...(share ? [`Yours for this path: ${shareText(share.machines)}. Run only there and keep it busy while work waits. Check roguescientist compute mine or request a change with roguescientist compute ask "what and why".`] : []),
+        // Until 2026-12-18 it ended "keep it busy while work waits", and half of 981 jobs of one run ended within 1.3
+        // seconds: a path asked to keep its machines busy runs something. What its work needs is its own to say.
+        ...(share ? [share.machines.length
+          ? `Yours for this path: ${shareText(share.machines)}. Run only there. roguescientist compute mine says what you have, and roguescientist compute ask "what you need and why" asks the compute manager, another agent, for other or more.`
+          // No machine at the start where a manager works: it gives machines to work that is ready (compute/share.ts).
+          : `You hold no machine at the start. A compute manager, another agent, gives machines to work that is ready to run: when you have something to run, say what it is, roguescientist compute ask "what runs, how many at the same time, for about how long". It answers in seconds, for that piece of work and its length, and the next piece is asked for the same way. roguescientist compute mine says what you hold.`] : []),
         `Run searches longer than a few seconds through Compute. For scored work use roguescientist score add --path ${ask.path} --note "what changed" for every attempt. Include --score VALUE only for the shared measure.`,
         ...(further ? [`In a decision file for roguescientist compute submit --decision, "session" is "${lead.record.id}" (the conversation that leads this research) and "helpers" is ["${selfId}"] (you).`] : []),
         "## Reporting",
@@ -754,9 +789,14 @@ export class Helpers {
 
   /**
    * What a request for research paths came to, as the one that asked reads it when its next turn begins: which
-   * paths started, and what the request leaves unused. Like the result of any command: the facts, and no advice.
-   * Until this was said, a lead started four paths with a router of free models never used and two machines given
-   * to nobody, and nothing told it so unless it asked (a live run, 2026-12-08).
+   * paths started and how their tasks read beside those before them. Like the result of any command: the facts, and
+   * no advice.
+   *
+   * From 2026-12-08 it also named the models with no path and the machines given to none, and from then on the one
+   * that led filled them: in a run of eight hours it read "Given to no path at work: colab, hf" 16 times and a list of
+   * the models with no path 11 times, and started 15 of its 18 requests as one path in place of one that had ended
+   * (Santa 2026, 2026-12-18). The machines are said to the compute manager now (toManager), and the models with no
+   * path to nobody: the one that leads has the list of them where it chooses.
    */
   private startedText(lead: LiveSession, batch: Batch, count: number): { said: string; acts: boolean } {
     const mine = batch.helpers.slice(-count)
@@ -768,18 +808,39 @@ export class Helpers {
     let alike = ""
     try { alike = this.alike?.(lead.record.id, mine.filter(h => h.path).map(h => ({ name: h.path!, task: h.task, sessionId: h.sessionId }))) ?? "" } catch { /* said without it */ }
     const started = `${names.length === 1 ? "The research path" : `The ${names.length} research paths`} you asked for ${names.length === 1 ? "has" : "have"} started: ${list(names)}.${alike ? ` ${alike}` : ""}`
-    // What a request leaves unused is news once. A run with a service at its limit and a router nobody was put on
-    // had the same twenty lines after every request, also for one path, and each began a turn (a live run, 2026-12-09).
+    // What the services said is news once. A run with a service at its limit had the same lines after every request,
+    // also for one path, and each began a turn (a live run, 2026-12-09).
     const unused = left.join("\n"), news = unused !== this.leftSaid.get(lead.record.id)
     if (left.length) this.leftSaid.set(lead.record.id, unused); else this.leftSaid.delete(lead.record.id)
-    if (!left.length || !news) return { said: left.length ? `${started} What it leaves unused is as it was said last.` : started, acts: false }
+    if (!left.length || !news) return { said: started, acts: false }
     return { acts: true, said: [started, ...left, `From here a turn of yours begins when ${TURN_BEGINS}. What they report is kept in the record (roguescientist paths). Nothing else begins a turn while they are at work.`].join(" ") }
   }
-  /** Say what a request for paths came to: at once where it leaves something unused, and else with the next thing the one that leads has to act on. */
+  /** Say what a request for paths came to: at once where a service said something new, and else with the next thing the one that leads has to act on. */
   private saidStarted(lead: LiveSession, batch: Batch, count: number) {
     const { said, acts } = this.startedText(lead, batch, count)
     if (acts) this.beside?.(lead.record.id, said)
     else this.later(lead.record.id, said)
+    this.toManager(lead, batch.helpers.slice(-count))
+  }
+  /**
+   * The paths that started. Where a compute manager works it is there from now on and is told nothing: until
+   * 2026-12-18 it was told each path with its task and gave each a share from those words, ten seconds after the
+   * path began and before it had run anything, and the one that led had written "at most 6 cores" into the tasks
+   * (compute/share.ts). Where none can work, the one that leads allots and reads each with what it has, as before.
+   */
+  private toManager(lead: LiveSession, started: Helper[]) {
+    const paths = started.filter(h => h.path)
+    if (!paths.length || lead.record.parentId || this.lab.spaceOf(lead) !== "laboratory") return
+    if (this.manager.ready(lead.record.id)) return
+    const model = (h: Helper) => this.lab.session(h.sessionId)?.record.model
+    const has = (h: Helper) => { try { return shareWritten(shareOf(this.lab.store, h.sessionId)?.share.machines ?? []) } catch { return "none" } }
+    let free: string[] = []
+    try { free = this.computeLeft?.(lead.record.id) ?? [] } catch { /* said without it */ }
+    this.tellCompute(lead.record.id, [
+      `${paths.length === 1 ? "A research path has" : `${paths.length} research paths have`} started.`,
+      ...paths.map(h => `- "${h.path}"${model(h) ? ` (${model(h)})` : ""} has ${has(h)}. It is asked: ${oneLine(h.task, 300)}`),
+      ...free,
+    ].join("\n"))
   }
 
   /** Start the helpers of a request and follow each to its end. They are added to the batch, which may be at work already. */
@@ -806,7 +867,8 @@ export class Helpers {
         target: { provider: provider.id, model: ask.model ?? this.lab.usualFor(provider.id, "paths") ?? (provider.kind === "model" ? this.defaultModel(provider.id) : undefined), ...(ask.effort ? { effort: ask.effort } : {}) }, cwd: lead.record.cwd, title: `↳ ${ask.path ? `${ask.path} · ` : ""}${titleFrom(own[i]!.startsWith("… ") ? own[i]! : ask.task)}`, parentId: leadId, role: "helper", permissionMode: lead.permissionMode,
       })
       // the share of a path is kept where its jobs are checked against it (roguescientist compute submit reads it)
-      const read = ask.path && !lead.record.parentId ? parseShare(ask.compute) : undefined
+      // with no compute named it starts with no machine, and the compute manager gives it its share (saidStarted)
+      const read = ask.path && !lead.record.parentId ? (ask.compute ? parseShare(ask.compute) : { machines: [] }) : undefined
       // A path whose share could not be kept is not started: started all the same, its jobs were checked against
       // nothing and went to whatever machine was free (an outside review, 2026-12-15). The one that leads is told.
       if (read && !("error" in read)) {
@@ -1050,15 +1112,15 @@ export class Helpers {
       const under = (id: string | undefined) => { for (let x = id, n = 0; x && n < 8; x = kin.get(x), n++) if (x === h.sessionId) return true; return false }
       const left = (this.jobsNow?.() ?? []).filter(j => under(j.sessionId))
       const jobs = left.length ? `${left.length === 1 ? "A job" : `${left.length} jobs`} it started still ${left.length === 1 ? "runs" : "run"}: ${list(left.slice(0, 6).map(j => `${j.id} on ${j.machine}`))}.` : ""
-      if (share?.machines.length) had = left.length ? ` ${jobs} Beyond ${left.length === 1 ? "that" : "those"}, its compute (${shareWritten(share.machines)}) is not in use.` : ` Its compute (${shareWritten(share.machines)}) is not in use.`
-      else if (jobs) had = ` ${jobs}`
-    } catch { /* said without it */ }
-    // and that its model has no path now, when no other path at work is on it: the one that leads ended paths one by
-    // one until two of six were left, with four models standing by, and nothing had said so (a live run, 2026-12-08)
-    try {
-      const of = (x: Helper) => { const r = this.lab.store.session(x.sessionId); return r?.model ? `${r.provider} ${r.model}` : undefined }
-      const model = of(h)
-      if (model && !batch.helpers.some(x => x !== h && x.status === "running" && of(x) === model)) had = ` Its model (${model.split(" ")[1]}) has no path now.${had}`
+      if (jobs) had = ` ${jobs}`
+      // The machines it had are free now: said to the compute manager. Until 2026-12-18 the one that leads read
+      // "Its compute (local:3 kaggle) is not in use" and "Its model (opus) has no path now" with every end of a
+      // path, 16 and 10 times in one night, and answered most of them with a new path (Santa 2026).
+      // Where no manager can take it (outside the Laboratory, or none could be started) the one that leads allots,
+      // and reads it with the end of the path, as before.
+      // Since the manager gives machines to work that is ready, the end of a path begins no turn of it: what the path
+      // held is free, and it reads so when the next path asks (three of its sixteen turns were "no change" to this).
+      if (share?.machines.length && !this.manager.takes(lead.record.id)) had = `${had} ${left.length ? `Beyond ${left.length === 1 ? "that" : "those"}, its` : "Its"} compute (${shareWritten(share.machines)}) is not in use.`
     } catch { /* said without it */ }
     h.told = true
     const others = batch.helpers.filter(x => x.status === "running").length
@@ -1172,6 +1234,8 @@ export class Helpers {
    */
   async endAtGoal(leadId: string, how: "reached" | "ended" | "person" = "reached") {
     if (this.stopping.has(leadId)) return
+    // the compute manager ends with the goal: a goal set later starts its own with the first path
+    void this.manager.end(leadId, how === "person" ? "user" : "roguescientist")
     const lead = this.lab.session(leadId), reached = how === "reached"
     if (lead) this.goalOver.set(leadId, { heard: this.heard(lead), reached })
     const batch = this.batches.get(leadId), goal = reached ? "The goal is reached" : "The goal has ended"
@@ -1208,6 +1272,7 @@ export class Helpers {
     // The literature survey and the views from outside are conversations of their own beside the paths, and are
     // stopped with them: what they come to after this is kept and begins no turn (stops).
     const beside = [this.surveying.get(leadId)?.sessionId, ...(this.thinkers.get(leadId) ?? [])].filter((id): id is string => !!id)
+    void this.manager.end(leadId, "user")
     if (!batch && !beside.length) return
     this.stops.set(leadId, this.stopsOf(leadId) + 1); this.stoppedBy.set(leadId, "person")
     const ending = beside.map(id => this.lab.cancel(id).catch(() => { /* it ends at its time */ }))

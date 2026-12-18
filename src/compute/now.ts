@@ -12,6 +12,66 @@
 import { availableParallelism } from "node:os"
 import type { ComputeJob, ComputeResource, ComputeRuntime } from "./types"
 import { readUsage, type MachineUsage } from "./usage"
+import { toolEnv } from "../core/process"
+
+/** What the programs started for one conversation do now, measured: in jobs or in its own shell. */
+export interface SessionBusy { cores: number; programs: number; outsideCores: number; outside: number }
+/**
+ * The processor use now of every program started for a conversation, read from the process table: each program an
+ * agent starts carries the id of its conversation in its environment (ROGUESCIENTIST_SESSION_ID), and a job's
+ * program the id of its job as well. In a live run a path ran 12 programs in its own shell, which are no jobs, was
+ * listed as running none, and the compute manager gave 6 of its 12 cores to the next path that asked (Santa,
+ * 2026-12-18). Agents themselves are left out, and so are the commands of Rogue Scientist and what they start.
+ * Nothing where the table cannot be read.
+ *
+ * macOS shows no environment of its own programs (/bin/sh, /usr/bin/yes, xargs, awk): a test found a busy `yes` of a
+ * path counted for nobody. Such a program is the conversation's of the nearest process above it that shows one, and
+ * a job's where a job's program or the compute worker is on the way up.
+ */
+export function busyBySession(table?: string): Map<string, SessionBusy> {
+  const out = new Map<string, SessionBusy>()
+  let text = table
+  if (text === undefined) {
+    try {
+      const read = Bun.spawnSync(["/bin/ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pcpu=,command="], { env: { ...toolEnv(), LC_ALL: "C" }, timeout: 5000, stdout: "pipe", stderr: "ignore" })
+      if (!read.success) return out
+      text = read.stdout.toString()
+    } catch { return out }
+  }
+  interface Row { pid?: string; ppid?: string; cpu: number; program: string; all: string; session?: string; job: boolean }
+  const rows: Row[] = [], byPid = new Map<string, Row>()
+  for (const line of text.split("\n")) {
+    // with the ids of the program and its parent, or (as a test may write it) without
+    const m = /^\s*(?:(\d+)\s+(\d+)\s+)?([\d.]+)\s+(\S+)(.*)$/.exec(line)
+    if (!m) continue
+    const rest = m[5]!
+    const row: Row = { ...(m[1] ? { pid: m[1], ppid: m[2] } : {}), cpu: Number(m[3]) / 100, program: m[4]!, all: m[4]! + rest, job: /(?:^|\s)ROGUESCIENTIST_JOB_ID=\S/.test(rest) }
+    const session = /(?:^|\s)ROGUESCIENTIST_SESSION_ID=([A-Za-z0-9_-]+)(?=\s|$)/.exec(rest)?.[1]
+    if (session) row.session = session
+    rows.push(row); if (row.pid) byPid.set(row.pid, row)
+  }
+  const agent = (r: Row) => /^(claude|codex|opencode|gemini|antigravity)$/.test(r.program.split("/").at(-1) ?? "")
+  const worker = (r: Row) => /compute\/worker\.ts/.test(r.all)
+  const ours = (r: Row) => /\/bin\/roguescientist|src\/main\.tsx/.test(r.all)
+  for (const r of rows) {
+    if (!(r.cpu > 0) || agent(r) || worker(r) || ours(r)) continue
+    // whose it is: its own, or that of the nearest process above it that says, through a job's program or the worker
+    let session = r.session, job = r.job, mine = true
+    for (let up = r.ppid ? byPid.get(r.ppid) : undefined, n = 0; !session && up && n < 64; up = up.ppid ? byPid.get(up.ppid) : undefined, n++) {
+      if (up.job || worker(up)) job = true
+      // started by a command of Rogue Scientist, such as the process table read for compute shares: not the path's work
+      if (ours(up) && !job) { mine = false; break }
+      session = up.session
+    }
+    if (!session || !mine) continue
+    const was = out.get(session) ?? { cores: 0, programs: 0, outsideCores: 0, outside: 0 }
+    was.cores += r.cpu
+    if (r.cpu >= 0.01) was.programs++
+    if (!job) { was.outsideCores += r.cpu; if (r.cpu >= 0.01) was.outside++ }
+    out.set(session, was)
+  }
+  return out
+}
 
 export interface MachineNow extends MachineUsage {
   cores: number

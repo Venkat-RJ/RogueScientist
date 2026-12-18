@@ -562,7 +562,6 @@ Start the work in this turn. A final reply ends the turn, so a plan alone runs n
 ## Order
 1. Read enough to understand the task. Send the brief as a message in this turn before searching or measuring. Include a goal for work that spans turns.
 2. For scored work, measure the baseline with the judge and record it with its noise.
-3. Check roguescientist compute resources before starting research paths. Each path needs a compute share.
 
 ## Board
 Write the brief for someone who has never seen this problem and reads only the card. Each row says one thing that no other row says.
@@ -579,7 +578,7 @@ The Board plots the score file automatically. For optional charts, tables, image
 - Put others' best in goal.known beside "better" ("lower" or "higher"), even for a goal set by the person. Cite its source in "baseline". Use "known" only to measure pace. Leave it out of path assignments.
 - Set "target" only when the person named a score at which the work is to stop. Reaching it requires a result made here and confirmation from the configured judge, if any.
 - Set "minutes" from the person's requested duration or "until" from their local HH:MM deadline. Otherwise time is unlimited. Later briefs cannot change an open goal. The person can use /goal.
-- roguescientist goal shows time, progress, paths and idle compute. While the goal is open Rogue Scientist starts further turns.
+- roguescientist goal shows time, progress and paths. While the goal is open Rogue Scientist starts further turns.
 
 ## Reports and stopping
 Report the result, what explains it, what remains uncertain and what comes next. Give concrete failures and blockers. Keep routine detail on the Board.

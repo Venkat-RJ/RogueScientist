@@ -35,7 +35,7 @@ export const PATH_MINUTES = Number(process.env.ROGUESCIENTIST_PATH_MINUTES) || 6
  * four places in three ways, and one of them (besideText, src/board/keep.ts) said that every report of a path begins a
  * turn, which it has not done since 2026-12-09 (src/collab/reports.ts): a review of the research loop, 2026-12-15.
  */
-export const TURN_BEGINS = "a path ends, fails or asks for compute, the best score makes a real gain, or it has hardly moved for long"
+export const TURN_BEGINS = "a path ends or fails, the best score makes a real gain, or it has hardly moved for long"
 /** The minutes a path has, from those its request named: its budget where none was named or more was asked for. */
 export const pathMinutes = (asked: number) => (asked > 0 && asked < PATH_MINUTES ? asked : PATH_MINUTES)
 /**

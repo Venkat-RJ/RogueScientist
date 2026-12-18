@@ -85,8 +85,9 @@ order, literature surveys (`roguescientist survey`) and outside views
 
 ### Research paths
 
-- A path is a sub agent on a model the lead chose, with a short name, a task,
-  and an allotted share of compute (`compute="local:6 kaggle"`).
+- A path is a sub agent on a model the lead chose, with a short name and a
+  task. It holds no machine until it has work ready to run; then it asks the
+  compute manager, another agent, which gives machines for that piece of work.
 - Paths run in parallel, stay free to choose their own approach, announce each
   idea (`roguescientist ideas "..."`) while seeing what other paths are trying,
   and run multi-variant experiments together (`roguescientist compute batch`)
@@ -101,7 +102,7 @@ order, literature surveys (`roguescientist survey`) and outside views
 ### The lead beside its paths
 
 - While paths work, nothing asks the lead to go on. A turn of the lead begins
-  only when action is needed: a path ended, failed, or asked for compute; a
+  only when action is needed: a path ended or failed; a
   real gain moved the best score; or the best score stood still long enough
   for a plateau check (which can also consult other models kept for thinking).
 - `/goal TEXT` keeps the lead working until reached (with no time cap unless
@@ -122,7 +123,7 @@ order, literature surveys (`roguescientist survey`) and outside views
 
 | Command | What it does |
 |---|---|
-| `roguescientist goal` | Best score, open goal, idle machines, and how each path stands |
+| `roguescientist goal` | Best score, open goal, and how each path stands; jobs and idle machines only where no compute manager gives the machines out |
 | `roguescientist score add` | Append one validated, locked row (or retraction) to `roguescientist-score.jsonl` |
 | `roguescientist ideas ["..."]` | Announce an idea and see active paths and close prior attempts |
 | `roguescientist paths`, `path NAME`, `path end` | Inspect path reports or end a path early |
@@ -171,5 +172,6 @@ verification are tracked on
 | Experiment | One compute job (or batch) on a machine |
 | Attempt | One row in `roguescientist-score.jsonl` |
 | Share | The machines and cores allotted to a path |
+| Compute manager | The agent that gives each path its share and moves shares as the work needs |
 | Brief | Objective, problem, measure, and baseline on the Board |
 | Goal | What keeps the lead working until reached or ended |

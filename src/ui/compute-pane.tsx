@@ -4,7 +4,8 @@ import { constants } from "node:fs"
 import { basename, dirname, isAbsolute, resolve } from "node:path"
 import { uid } from "../core/types"
 import { openColabSetup } from "./actions"
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { decidedNow } from "../collab/manager"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { verifiedScores } from "../research/evidence"
 import { Feed } from "../board/feed"
@@ -195,7 +196,7 @@ function JobDetails({ service, job, detail, width, height, onExport }: {
  * control (allocate, run, stop, logs, artifacts) are one key or click behind it, and 0 leads back.
  */
 export function ComputePane({ cwd, width, height, boxed }: { cwd: string; width: number; height: number; boxed?: boolean }) {
-  const { compute, lab } = useApp()
+  const app = useApp(), { compute, lab } = app
   const c = useTheme()
   const focused = useActive()
   const [open, setOpen] = useState<{ page: ComputePage; jobId?: string }>()
@@ -230,8 +231,12 @@ export function ComputePane({ cwd, width, height, boxed }: { cwd: string; width:
     const timer = setInterval(look, 1200)
     return () => clearInterval(timer)
   }, [compute, cwd, lab])
+  // what the compute manager of this directory last decided, read again when a conversation changes
+  const sessionsAt = useSyncExternalStore(fn => lab?.bus.subscribe("sessions", fn) ?? (() => {}), () => lab?.bus.version("sessions") ?? 0)
+  const managed = useMemo(() => { try { return lab ? decidedNow(lab, cwd) : undefined } catch { return undefined } }, [lab, cwd, sessionsAt])
   if (!compute) return <box padding={1}><text fg={c.muted}>Compute is unavailable.</text></box>
-  if (!open) return <ComputeGlance key={cwd} service={compute} cwd={cwd} jobs={jobs} listError={listError} width={width} height={height} boxed={boxed} onOpen={(page, jobId) => setOpen({ page, jobId })} />
+  if (!open) return <ComputeGlance key={cwd} service={compute} cwd={cwd} jobs={jobs} listError={listError} width={width} height={height} boxed={boxed} onOpen={(page, jobId) => setOpen({ page, jobId })}
+    manager={managed} />
   // the pages of the pane in one frame, which carries the title the bar of the pane would have carried
   if (boxed) return <Section title="Compute" glyph="▦" right={computeHeadline(jobs)} width={width} grow active={focused} pad={0}>
     {/* a card that is a frame is one column wider than it is told (FramedCards): the page is told one less, so the card ends before the edge of the pane */}

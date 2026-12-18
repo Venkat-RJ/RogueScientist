@@ -9,13 +9,22 @@ import { endless, goneOf, paceRound, paceWith } from "../board/plateau"
 import { spentOf, spentSaid } from "../board/spent"
 import { machineNow, standsIdle } from "../compute/now"
 import { ComputeService } from "../compute/service"
-import { asksOf } from "../compute/share"
 import { limitWords, stillReached } from "../core/limits"
 import { agentMark } from "../core/marks"
 import type { Provider } from "../core/types"
 import { Store } from "../store/db"
 import { Stop, start } from "./errors"
 import { err, out, quoted, say } from "./output"
+
+/**
+ * What roguescientist goal says of jobs and machines to one that reads them (readsMachines in compute/share): how
+ * many jobs run or wait and on which machines, and which machines stand idle.
+ */
+export function machineLines(running: Array<{ provider: string }>, idle?: string): string[] {
+  const by = new Map<string, number>()
+  for (const j of running) by.set(j.provider, (by.get(j.provider) ?? 0) + 1)
+  return [running.length ? `Jobs running or waiting now: ${running.length} (${[...by].map(([p, n]) => `${p} ${n}`).join(", ")}).` : "No Rogue Scientist job runs now.", ...(idle ? [idle] : [])]
+}
 
 const two = (n: number) => String(n).padStart(2, "0")
 /** A time as the person's own clock shows it. */
@@ -394,10 +403,8 @@ export async function goalNow(json: boolean, as?: string, cwd?: string): Promise
       const machines = service.lastDiscovered()
       idle = machines && standsIdle(jobs, machines, await machineNow(jobs))
     } catch { /* said without the machines */ }
-    const by = new Map<string, number>()
-    for (const j of running) by.set(j.provider, (by.get(j.provider) ?? 0) + 1)
-    lines.push(running.length ? `Jobs running or waiting now: ${running.length} (${[...by].map(([p, n]) => `${p} ${n}`).join(", ")}).` : "No Rogue Scientist job runs now.")
-    if (idle) lines.push(idle)
+    // not where a compute manager gives the machines out: the one that leads reads nothing of machines (readsMachines)
+    if ((await import("../compute/share")).readsMachines(store, found.r.id)) lines.push(...machineLines(running, idle))
     // The sub agents of this conversation, each as it stands. One that fails at its start (a used-up allowance,
     // four seconds in, on 2026-12-07) is otherwise heard of only when the others have finished.
     const children = store.sessions(500).filter(r => r.parentId === found.r.id).sort((a, b) => a.createdAt - b.createdAt)
@@ -442,15 +449,8 @@ export async function goalNow(json: boolean, as?: string, cwd?: string): Promise
       const said = ideaLines(ideasOf(store, found.r.id).filter(i => i.at >= found.k.since), now, { each: 2 })
       if (said.length) lines.push(`Ideas the paths said they are on: ${said.join(". ")}.`)
     } catch { /* said without them */ }
-    // compute that was allotted and stands unused: with many paths at work it is the waste nobody sees (compute/share.ts)
-    try {
-      const { coresOf } = await import("../compute/now")
-      const { shareJob, sharesNow, unusedLine } = await import("../compute/share")
-      const unused = unusedLine(sharesNow(store, found.r.id, allJobs.map(j => shareJob(j, coresOf(j))), [], now))
-      if (unused) lines.push(unused)
-    } catch { /* said without it */ }
-    const asked = asksOf(store, found.r.id).filter(a => !a.answeredAt)
-    if (asked.length) lines.push(`Asked for compute and not answered: ${asked.map(a => `${a.path}: ${a.text}`).join("; ")}. roguescientist compute shares says what each path has.`)
+    // Compute that stands unused and what paths asked for are the compute manager's (collab/manager.ts): roguescientist
+    // compute shares says both. Until 2026-12-18 they were said here too, to whoever asked how the goal stands.
     if (subs.length) lines.push(`Sub agents: ${subs.map(x => `${x.path} (${x.agent}${x.model ? " " + x.model : ""}) ${x.state}${x.error ? ": " + x.error : ""}`).join("; ")}.`)
     // Who ran the experiments so far. In a measured run the one that leads ran 11 of 17 jobs itself while three
     // paths were at work beside it (2026-12-08): the number is said, and what it means is the reader's to judge.

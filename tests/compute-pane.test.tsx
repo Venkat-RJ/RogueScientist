@@ -7,7 +7,9 @@ import { act, type ReactNode } from "react"
 import type { ComputeService } from "../src/compute/service"
 import type { ComputeJob, ComputeRequest, ComputeResource, ComputeRuntime } from "../src/compute/types"
 import { ComputePane } from "../src/ui/compute-pane"
-import { stoppedSays } from "../src/ui/compute-glance"
+import { TICK_MS, givenLine, intentLine, stoppedSays } from "../src/ui/compute-glance"
+import { decisionsOf } from "../src/collab/manager"
+import { MANAGER_TITLE } from "../src/core/name"
 import { AppContext, type App } from "../src/ui/context"
 
 async function draw(compute: Partial<ComputeService>, cwd: string, run: (view: {
@@ -16,7 +18,7 @@ async function draw(compute: Partial<ComputeService>, cwd: string, run: (view: {
   screen(): string
   prompt(): Parameters<App["prompt"]>[0] | undefined
   confirm(): Parameters<App["confirm"]>[0] | undefined
-}) => Promise<void>, /** Stay on the glance the pane opens on. Otherwise the pages with the controls are opened first. */ glance = false) {
+}) => Promise<void>, /** Stay on the glance the pane opens on. Otherwise the pages with the controls are opened first. */ glance = false, /** What else the app holds: the conversations, where a test needs them. */ more: Partial<App> = {}) {
   let prompt: Parameters<App["prompt"]>[0] | undefined
   let confirm: Parameters<App["confirm"]>[0] | undefined
   const app = {
@@ -24,6 +26,7 @@ async function draw(compute: Partial<ComputeService>, cwd: string, run: (view: {
     prompt: (opened: Parameters<App["prompt"]>[0]) => { prompt = opened },
     confirm: (opened: Parameters<App["confirm"]>[0]) => { confirm = opened },
     toast: () => {},
+    ...more,
   } as unknown as App
   const node: ReactNode = <AppContext.Provider value={app}><ComputePane cwd={cwd} width={80} height={31} /></AppContext.Provider>
   const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -244,5 +247,117 @@ test("compute opens on a glance: every machine in words, the job that runs with 
       await view.key("0")
       expect(view.screen()).toContain("Last jobs"); expect(view.screen()).not.toContain("0 Overview")
     }, true)
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})
+
+test("the manager's reply is read as decisions: the lines in the form, and no other line", () => {
+  const reply = ["tie-union-lns: trains a model, a GPU helps -> local:3 colab kaggle", '- "public-intel": reads pages, runs no job -> none', "I looked at the shares first.", "`mult-factor: 4 searches side by side -> hf`", "No change"].join("\n")
+  expect(decisionsOf(reply)).toEqual([
+    { path: "tie-union-lns", need: "trains a model, a GPU helps", machines: "local:3 colab kaggle" },
+    { path: "public-intel", need: "reads pages, runs no job", machines: "none" },
+    { path: "mult-factor", need: "4 searches side by side", machines: "hf" },
+    {},
+  ])
+  // prose alone holds no decision, and a line that gives no reason or no machines is none either
+  expect(decisionsOf("Changed: set the five paths' shares so that local cores are split among them.\nmult-factor: local:4\nmult-factor: 4 searches ->")).toEqual([])
+  // the first row of a path: its name, "needs" with an arrow, and what its work is in the manager's few plain words
+  const said = (parts: ReturnType<typeof intentLine>) => parts.map(p => p.icon ? `[${p.icon}]` : p.text).join("")
+  expect(said(intentLine({ path: "exact-mid", need: "2 searches at once" }, 49))).toBe(" exact-mid  needs \u2192 2 searches at once")
+  // the name is cut short where the reason is not whole beside it, and then the reason where it still is not
+  expect(said(intentLine({ path: "anneal-scale", need: "anneals on 3 cores and Kaggle" }, 49))).toBe(" anneal-s\u2026  needs \u2192 anneals on 3 cores and Kaggle")
+  expect(said(intentLine({ path: "greedy-chain-search", need: "4 searches at once" }, 34))).toBe(" greedy-c\u2026  needs \u2192 4 searches at\u2026")
+  // a path the manager gave no reason for yet, and what a manager wrote before this form
+  expect(said(intentLine({ path: "exact-small", waits: true }, 49))).toBe(" exact-small")
+  expect(said(intentLine({ path: "amber", need: "cpu x4 30m" }, 49))).toBe(" amber  needs \u2192 cpu \u00d74 30m")
+  // the second row, set in under the name so that its arrow stands under the first: "gets", each machine as its icon and its name
+  expect(said(givenLine({ path: "exact-mid", need: "2 searches at once", machines: "local:2 kaggle" }, 49))).toBe("            gets  \u2192 [local]2 cores  [kaggle]Kaggle")
+  expect(said(givenLine({ path: "a", machines: "local hf colab" }, 55))).toBe("    gets  \u2192 [local]this Mac  [hf]Hugging Face  [colab]Colab")
+  // a path given nothing, and one the manager has not answered yet, say so in a word
+  expect(said(givenLine({ path: "a", machines: "none" }, 55, {}))).toBe("    gets  \u2192 no machine")
+  expect(said(givenLine({ path: "a", waits: true }, 55, {}))).toBe("    gets  \u2192 deciding")
+  // with the jobs it runs now on what it was given: how many, or that it is idle
+  expect(said(givenLine({ path: "a", machines: "local:4 kaggle" }, 55, { local: 3, kaggle: 1, hf: 5 }))).toBe("    gets  \u2192 [local]4 cores  [kaggle]Kaggle \u00b7 4 jobs")
+  expect(said(givenLine({ path: "a", machines: "local:1" }, 55, { local: 1 }))).toBe("    gets  \u2192 [local]1 core \u00b7 1 job")
+  expect(said(givenLine({ path: "a", machines: "local:4 kaggle" }, 55, {}))).toBe("    gets  \u2192 [local]4 cores  [kaggle]Kaggle \u00b7 idle")
+  // where the names have no room the icons stand alone, and the use is still said
+  expect(said(givenLine({ path: "a", machines: "local:3 colab kaggle" }, 40, { local: 3 }))).toBe("    gets  \u2192 [local]3 cores [colab] [kaggle] \u00b7 3 jobs")
+  expect(said(givenLine({ path: "a", machines: "the big one" }, 55))).toBe("    gets  \u2192 the big one")
+})
+
+test("the glance shows the allocation in two rows that change by themselves: one path that holds machines at a time, what it needs on the first and what it gets and how that is used on the second, the arrows under each other, an ask with no answer first and then those decided last", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "roguescientist-glance-"))
+  const resources: ComputeResource[] = [{ id: "local", label: "Apple Silicon Mac", status: "available", cpuCount: 10, memoryBytes: 16 * 2 ** 30 }, { id: "kaggle", label: "Kaggle notebooks", status: "available" }]
+  const at = new Date(); at.setHours(14, 52, 0, 0)
+  const reply = (id: string, text: string, ts: number) => ({ kind: "assistant", id, ts, text, streaming: false })
+  const items = [
+    reply("a1", "indep-chains: 3 chains at once -> local:3 kaggle\npublic-intel: one small script -> local:1\nold-path: trains a model -> kaggle", at.getTime() - 900_000),
+    reply("a2", "tie-union-lns: trains a model -> local:3 colab kaggle\npublic-intel: only reads pages -> none", at.getTime()),
+    // a turn that ended in prose changes nothing of what stands
+    reply("a3", "Every path still has a share. I will wait briefly and check again.", at.getTime() + 60_000),
+  ]
+  // the manager before a restart: what it said of a path still at work stands
+  const before = [reply("b1", "exact-small: cpu x2 -> local:2", at.getTime() - 1_800_000)]
+  const job = (id: string, sessionId: string, provider: string, state: string) => ({ id, name: id, sessionId, provider, status: state, createdAt: at.getTime() - 60_000, cwd } as unknown as ComputeJob)
+  const jobs = [job("j1", "p3", "local", "running"), job("j2", "p3", "local", "running"), job("j3", "p3", "kaggle", "queued"), job("j4", "p1", "local", "completed")]
+  let status = "idle", version = 0
+  const subs = new Set<() => void>()
+  const record = () => ({ id: "m1", title: MANAGER_TITLE, cwd, parentId: "lead", status, createdAt: 1, updatedAt: 2, provider: "sim" })
+  const path = (id: string, name: string, state: string, createdAt: number) => ({ id, title: `\u21b3 ${name} \u00b7 a question`, cwd, parentId: "lead", status: state, createdAt, updatedAt: createdAt, provider: "sim" })
+  const paths = [path("p1", "indep-chains", "working", 10), path("p2", "public-intel", "working", 11), path("p3", "tie-union-lns", "working", 12), path("p4", "old-path", "idle", 13), path("p5", "exact-small", "working", 14), path("p6", "reads-only", "working", 15)]
+  const shares: Record<string, unknown> = {
+    "compute:manager:lead": "m1",
+    "compute:share:p1": { lead: "lead", path: "indep-chains", machines: [{ id: "local", cores: 3 }, { id: "kaggle" }], at: 1, changedAt: 1 },
+    // given for a piece of work whose time is over: it holds nothing now, and is not listed
+    "compute:share:p2": { lead: "lead", path: "public-intel", machines: [{ id: "local", cores: 1 }], at: 1, changedAt: 2, until: 3 },
+    "compute:share:p3": { lead: "lead", path: "tie-union-lns", machines: [{ id: "local", cores: 3 }, { id: "colab" }, { id: "kaggle" }], at: 1, changedAt: 2 },
+    "compute:share:p4": { lead: "lead", path: "old-path", machines: [{ id: "kaggle" }], at: 1, changedAt: 1 },
+    // it has asked and has no answer yet; a path that has asked for nothing holds nothing and is not listed (p6)
+    "compute:share:p5": { lead: "lead", path: "exact-small", machines: [], at: 1 },
+    "compute:share:p6": { lead: "lead", path: "reads-only", machines: [], at: 1 },
+    "compute:asks:lead": [{ id: "ask-1", from: "p5", path: "exact-small", text: "2 exact searches, 10 minutes", at: 5, toldAt: 6 }, { id: "ask-0", from: "p1", path: "indep-chains", text: "3 chains", at: 1, toldAt: 1, answeredAt: 1 }],
+  }
+  const lab = {
+    bus: { subscribe: (_: string, fn: () => void) => { subs.add(fn); return () => subs.delete(fn) }, version: () => version, emit: () => {} },
+    recentSessions: () => [record(), { ...record(), id: "m0", status: "idle", createdAt: 0 }, ...paths], session: (id: string) => id === "m1" ? { record: record(), items } : id === "m0" ? { record: { ...record(), id: "m0" }, items: before } : undefined, providers: new Map([["sim", { name: "Claude" }]]),
+    store: { get: (key: string, or: unknown) => key in shares ? shares[key] : or },
+  }
+  const opened: string[] = []
+  try {
+    await draw({ discover: async () => resources, listJobs: () => jobs, listRuntimes: () => [] }, cwd, async view => {
+      await view.step(() => Bun.sleep(300))
+      let screen = view.screen()
+      const rows = () => { const all = screen.split("\n"), n = all.findIndex(l => l.includes("Allocation")); return [all[n] ?? "", all[n + 1] ?? ""] as const }
+      // the first row: the path whose ask has no answer yet, with which of how many it is; the second: that it is being decided
+      expect(rows()[0]).toMatch(/Allocation\s+exact-small\s+1\/3/)
+      expect(rows()[1]).toMatch(/^\W*gets  \u2192 deciding\s*\W*$/)
+      expect(screen.match(/gets  \u2192/g)).toHaveLength(1)
+      // a path that ended is not shown, nor one that holds nothing (it asked for nothing, or its time is over), nor
+      // any other word of the manager, and the rows stand over the machines
+      expect(screen).not.toContain("old-path"); expect(screen).not.toContain("public-intel"); expect(screen).not.toContain("reads-only")
+      expect(screen).not.toContain("I will wait briefly"); expect(screen).not.toContain("\u2014")
+      expect(screen.indexOf("Allocation")).toBeLessThan(screen.indexOf("This Mac"))
+      // by themselves the rows go on to the next path, with nothing pressed: its machines by name and the jobs it runs on them now
+      await view.step(() => Bun.sleep(TICK_MS + 200))
+      screen = view.screen()
+      expect(rows()[0]).toMatch(/Allocation\s+tie-union-lns  needs \u2192 trains a model\s+2\/3/)
+      // in this pane the names of the other machines have no room beside the cores, and their icons stand alone
+      expect(rows()[1]).toMatch(/gets  \u2192 \S+\s*3 cores\s+\S+\s+\S+\s+\u00b7 3 jobs/)
+      expect(rows()[0].indexOf("\u2192")).toBe(rows()[1].indexOf("\u2192"))
+      // while the manager is in a turn the mark of work stands at the end of the first row, and the rows go on
+      await view.step(() => { status = "working"; version++; for (const fn of subs) fn() })
+      screen = view.screen()
+      expect(rows()[0]).toContain("Allocation"); expect(rows()[0]).toMatch(/[\u2800-\u28ff]/)
+    }, true, { lab, workspace: { openSession: (id: string) => { opened.push(id) } }, did: () => true } as never)
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})
+
+test("a directory with no compute manager at work shows no row of one", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "roguescientist-glance-"))
+  const lab = { bus: { subscribe: () => () => {}, version: () => 0, emit: () => {} }, recentSessions: () => [{ id: "m1", title: MANAGER_TITLE, cwd, parentId: "lead", status: "idle" }], session: () => undefined, store: { get: (_: string, or: unknown) => or, items: () => [] } }
+  try {
+    await draw({ discover: async () => [{ id: "local", label: "Apple Silicon Mac", status: "available", cpuCount: 10, memoryBytes: 16 * 2 ** 30 } as ComputeResource], listJobs: () => [], listRuntimes: () => [] }, cwd, async view => {
+      await view.step(() => Bun.sleep(300))
+      expect(view.screen()).toContain("This Mac"); expect(view.screen()).not.toContain("\u2190")
+    }, true, { lab } as never)
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 })

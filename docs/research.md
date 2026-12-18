@@ -9,18 +9,19 @@ sentence to verified results and submissions. For principles, see
 1. Open a project, pick a lead model (`F3`), switch to Laboratory mode
    (`Ctrl+G` `o`), and state your objective and metric in one sentence.
 2. **Structural order:** The lead writes a **brief** on the Board, measures a
-   **baseline** in `roguescientist-score.jsonl`, and inspects connected
-   **compute** (`roguescientist compute resources` / `now`).
-3. **Parallel research paths:** Once those three records exist, the lead
-   launches independent sub agents across models and machines (`delegate_paths`
-   or `<roguescientist-delegate ... path="NAME" compute="MACHINES">`).
+   **baseline** in `roguescientist-score.jsonl`.
+3. **Parallel research paths:** Once those two records exist, the lead
+   launches independent sub agents across models (`delegate_paths`
+   or `<roguescientist-delegate ... path="NAME">`). A **compute manager**,
+   an agent of its own, starts with the first path and gives each path its
+   machines.
 4. **Independent exploration:** Each path announces ideas (`roguescientist ideas`),
    runs experiments (`roguescientist compute submit` / `batch`), waits at zero
    token cost (`wait_for_job`), and logs attempts (`roguescientist score add`).
 5. **Synthesis and steering:** The lead wakes on actionable events (path end or
-   failure, compute ask, real gain, standstill), reads reports
-   (`roguescientist paths`, `path NAME`, `lines`), combines findings, shifts
-   compute (`compute allot`), and launches further paths.
+   failure, real gain, standstill), reads reports
+   (`roguescientist paths`, `path NAME`, `lines`), combines findings, and
+   launches further paths. It is told nothing about idle machines or models.
 6. **Verification and delivery:** Independent checks verify artifacts before
    any external submission is staged for your explicit approval in the Inbox.
 
@@ -50,15 +51,53 @@ run several jobs in parallel with `roguescientist compute batch`. Agents with
 `wait_for_job` can wait for multiple job IDs in one call. Other agents can use
 `roguescientist compute wait ID [ID ...]`.
 
-The lead allots compute shares when starting a path (`compute="local:6 kaggle"`)
-or later via `roguescientist compute allot PATH MACHINES`. Within its share,
-the path chooses which machine each job targets (`--runtime`).
+The lead decides what is studied and writes no machines into a task. The
+compute manager gives machines to work that is ready to run
+(`src/collab/manager.ts`, `src/compute/share.ts`). It is one conversation of
+the lead's agent, on that agent's model with the lowest list price.
 
-- `roguescientist compute shares` shows each path's share, active jobs, idle
-  time, and actual core use, plus unallocated cores and machines.
-- `roguescientist compute ask "..."` lets a path request more or different
-  compute from the lead.
-- Jobs outside a path's share are refused.
+- A path starts with no machine. When it has something ready to run it says
+  what: `roguescientist compute ask "what runs, how many at the same time, for
+  about how long"`. The command waits for the answer, which takes seconds.
+- The manager answers with `roguescientist compute allot PATH MACHINES
+  --minutes N`: machines for that piece of work and its length. When the time
+  is over the machines are free again by themselves; a job that runs then
+  goes on to its end, and the next piece of work is asked for.
+- The manager's turns begin with an ask and with nothing else. It is there
+  from the first path on and is not told when a path starts or ends. Each ask
+  comes with how every path stands, including what each path's programs keep
+  busy, measured from the process table (also programs of its own shell,
+  which are no jobs) and, where any failed, how many of its jobs of the last
+  hour failed on each machine and why the latest did. `allot` answers with
+  how many cores of this computer stand given. `allot --say "..."` adds a
+  word the path reads.
+- A path at work hears at once, before its next step, when the manager
+  changes what it holds without its ask, and when the time its machines were
+  given for is over. A path can read `roguescientist compute shares` too.
+- An ask the manager changes nothing for is answered too: the path reads that
+  nothing changed. Of a path that asked again before its answer, the newest
+  ask is told. Asks of a path that is no longer at work are closed, and
+  `allot` gives no machine to a path that has ended.
+- Asks and news go between the agents whatever the screen shows: a lead whose
+  chat is in no pane is found by its paths at work.
+- `tests/compute-flow.test.ts` checks this flow with no model: the app's own
+  loop and command line run as in a live run, and what the manager and the
+  paths are told is recorded and compared with what is expected. Each case is
+  a fault a live run showed.
+- A program of a path is found by the id in its environment, or, where macOS
+  shows none (its own programs such as `sh` and `xargs`), by the nearest
+  process above it that shows one.
+- `roguescientist compute shares` shows what each path holds and until when,
+  active jobs, idle time, and actual core use, plus unallocated cores and
+  machines.
+- Within what it holds, the path chooses which machine each job targets
+  (`--runtime`). Jobs outside it are refused.
+- Not limited by this: programs a path starts in its own shell. They are
+  measured and shown, and a path given machines is told to run its work as
+  jobs.
+- The manager ends with the goal. Where it cannot be started, or its turn
+  fails twice, the lead is told and allots shares itself. Outside the
+  Laboratory there is no manager and the lead allots.
 
 ## The score, its measure and its noise
 

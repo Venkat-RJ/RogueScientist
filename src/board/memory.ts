@@ -112,7 +112,7 @@ export function addedByOthers(cwd: string, after: number, mine: string): { upTo:
 
 /**
  * The three pieces of news a path hears when it checks compute or waits on a job: the agent that leads ended this
- * path, the agent that leads changed this path's compute share, and what other paths logged to the score file since
+ * path, this path's compute share was changed, and what other paths logged to the score file since
  * the path last checked. Shared between `roguescientist compute ...` and the `wait_for_job` tool so waiting inside
  * Rogue Scientist carries the same news as `compute wait`.
  */
@@ -125,7 +125,7 @@ export function pathNews(project: string, sessionId: string | undefined, opts: {
       const now = changedUnheard(store, sessionId)
       const over = store.get<PathEnded | null>(pathEndedKey(sessionId), null)
       if (over) lines.push(`The agent that leads ended this path${over.why ? `: ${over.why}` : ""}. Start nothing new on it, and report what you have.`)
-      if (now && !opts.skipShare) lines.push(`The agent that leads changed this path's compute: it is now ${shareText(now.machines)}. Written as: ${shareWritten(now.machines)}.`)
+      if (now && !opts.skipShare) lines.push(`This path's compute was changed: it is now ${shareText(now.machines)}. Written as: ${shareWritten(now.machines)}.`)
       const held = shareOf(store, sessionId)
       if (held) {
         const key = `score:heard:${sessionId}`, heard = store.get<number | null>(key, null)
