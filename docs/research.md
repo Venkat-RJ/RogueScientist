@@ -178,7 +178,12 @@ timeout, default 10 min).
 - **A named output that was not written, or that passes the limit, fails the
   job and is named in its error.** The other outputs and what the command
   printed still come back. A script that ended in an error on Kaggle is said
-  with the exception of its traceback, not with Kaggle's own last log line.
+  with the exception of its traceback, not with Kaggle's own last log line. A
+  command that exits with an error says its exit code as a local job does,
+  with the last line it wrote beside it.
+- **"Too many requests" to a send is "not now".** The job shows as queued and
+  the same send is made again after a wait that grows to two minutes, until a
+  stop or the job's time limit. Any other refusal fails the job at once.
 - **Attach existing Kaggle data** directly on Kaggle without uploading:
   `--competition NAME` and `--dataset OWNER/NAME` (mounted under `/kaggle/input`).
 - Stopping a Kaggle job removes the generated notebook and staged dataset.

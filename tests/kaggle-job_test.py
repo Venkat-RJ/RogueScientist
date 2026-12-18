@@ -102,6 +102,109 @@ class Watched(unittest.TestCase):
         self.assertIn("roguescientist compute logs job-abc", result["error"])
         self.assertIn("wrote to the wrong place", self.log.read_text())
 
+    def test_a_command_that_exited_with_an_error_says_its_exit_code_as_a_local_job_does(self):
+        # the script failed and the notebook around it ended well: the job came back failed with no error at all,
+        # where the same command on this Mac says its exit code (a live run, 2026-12-18)
+        offline.states = [("COMPLETE", None)]
+        offline.files = {"roguescientist-result.json": json.dumps(dict(exitCode=1, outputs=[], logs="Traceback (most recent call last):\n  File \"d2b.py\", line 3, in <module>\nModuleNotFoundError: No module named 'ortools'\n")).encode()}
+        result = worker.main(self.dir, True)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["exitCode"], 1)
+        self.assertEqual(result["error"], "Command exited with code 1.")
+        self.assertIn("ModuleNotFoundError: No module named 'ortools'", self.log.read_text())
+
+
+    def test_a_notebook_kaggle_stopped_at_its_time_limit_says_it_was_the_time_limit(self):
+        # Kaggle counts the limit from when it started the notebook, a little before the look that found it running,
+        # so it ends the run a moment before the deadline here: the job came back as stopped, and not why (a live
+        # run, 2026-12-18)
+        offline.states = [("CANCEL_ACKNOWLEDGED", "Your notebook was stopped because it exceeded the max allowed execution duration.")]
+        result = worker.main(self.dir, True)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(result["stoppedBy"], "time")
+        self.assertIn("exceeded the max allowed execution duration", result["error"])
+
+    def test_a_notebook_cancelled_on_kaggle_long_before_its_limit_names_no_reason_it_does_not_know(self):
+        offline.states = [("CANCEL_ACKNOWLEDGED", None)]
+        result = worker.main(self.dir, True)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertNotIn("stoppedBy", result)
+
+
+BUSY = "429 Client Error: Too Many Requests for url: https://api.kaggle.com/v1/kernels.KernelsApiService/SaveKernel"
+
+
+class Sent(unittest.TestCase):
+    """A job sent to Kaggle from this Mac, and what Kaggle answers to the send."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name) / "job-abc"
+        (self.dir / "input").mkdir(parents=True)
+        (self.dir / "input" / "run.sh").write_text("echo hi\n")
+        self.log = Path(tmp.name) / "run.log"
+        self.deadline = time.time() + 3000
+        self.write_record()
+        offline.states, offline.files, offline.pushed = [], {}, []
+        offline.CONFIG_NAME_USER = "username"
+        offline.get_config_value = lambda name: "someone"
+        self.answers = []
+        def push(folder, timeout=None):
+            offline.pushed.append(timeout)
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        offline.kernels_push = push
+        self.waited = []
+        worker.pause = self.waited.append
+        self.addCleanup(lambda: setattr(worker, "pause", time.sleep))
+
+    def write_record(self):
+        (self.dir / "record.json").write_text(json.dumps(dict(
+            id="job-abc", argv=["sh", "run.sh"], outputs=[], logPath=str(self.log), outputDir=str(self.dir / "out"),
+            createdAt=time.time() * 1000, deadlineAt=self.deadline * 1000)))
+
+    def taken(self):
+        return NS(error=None, version_number=1, invalid_competition_sources=[], invalid_dataset_sources=[])
+
+    def test_too_many_requests_is_not_now_the_same_send_is_made_again_after_a_wait_and_the_job_runs(self):
+        # five jobs a path sent in the same minute were each refused so, and sent again by hand (a live run, 2026-12-18)
+        self.answers = [Exception(BUSY), Exception(BUSY), self.taken()]
+        offline.states = [("COMPLETE", None)]
+        offline.files = {"roguescientist-result.json": json.dumps(dict(exitCode=0, outputs=[], logs="hi\n")).encode()}
+        result = worker.main(self.dir, False)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(len(offline.pushed), 3)
+        self.assertEqual(len(set(offline.pushed)), 1)  # the time limit sent is the same each time: it runs from when Kaggle starts it
+        self.assertEqual(self.log.read_text().count("too many requests"), 1)  # said once
+        self.assertIn("Nothing was started there", self.log.read_text())
+        self.assertEqual(len(self.waited), 15 + 30)  # a wait that grows, looked at each second for a stop
+
+    def test_a_stop_while_it_waits_to_send_again_starts_nothing(self):
+        self.answers = [Exception(BUSY), self.taken()]
+        worker.pause = lambda seconds: (self.dir / "stop").touch()
+        result = worker.main(self.dir, False)
+        self.assertEqual(result["status"], "cancelled")
+        self.assertEqual(len(offline.pushed), 1)
+        self.assertFalse((self.dir / "kaggle-attempt.json").exists())
+
+    def test_too_many_requests_past_the_time_limit_is_a_failure_with_its_reason(self):
+        self.deadline = time.time() + 10
+        self.write_record()
+        self.answers = [Exception(BUSY)]
+        result = worker.main(self.dir, False)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("429 Client Error", result["error"])
+        self.assertEqual(self.waited, [])
+
+    def test_another_refusal_is_a_failure_at_once(self):
+        self.answers = [Exception("403 Client Error: Forbidden for url: https://api.kaggle.com/v1/kernels.KernelsApiService/SaveKernel")]
+        result = worker.main(self.dir, False)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("403 Client Error", result["error"])
+        self.assertEqual(len(offline.pushed), 1)
+
 
 class ErrorLine(unittest.TestCase):
     def test_the_exception_of_the_last_traceback_is_said(self):

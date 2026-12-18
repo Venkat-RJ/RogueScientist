@@ -30,6 +30,9 @@ describe("the interface beside another Rogue Scientist that is running a turn", 
     // the inbox lists the request, says where it is answered, and offers no answer key
     ui.write(F4)
     expect(await ui.shows("It can only be answered there.")).toBe(true)
+    // the keys are the dialog's last row: a frame can come in more than one piece, and on a slow machine the screen
+    // was read with the rows above drawn and that one not yet (macOS checks, 2026-12-17)
+    expect(await ui.shows("⏎ go to conversation")).toBe(true)
     expect(flat(ui.screen())).toContain("Waiting in another Rogue Scientist window or command. It can only be answered there.")
     expect(ui.screen()).toContain("Edit src/cache.ts"); expect(ui.screen()).toContain("+  const hit = store.get(key)") // what is asked can be read
     expect(ui.screen()).not.toContain("A allow once"); expect(ui.screen()).not.toContain("D deny"); expect(ui.screen()).toContain("⏎ go to conversation")

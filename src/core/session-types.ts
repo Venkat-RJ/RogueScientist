@@ -44,6 +44,8 @@ export interface LiveSession {
   turnBoundary?: { id: string; prompt: boolean }
   /** When the agent last said anything in this turn: a word, a tool's output, a change of state. What it is doing when nothing comes is said from this. */
   heardAt?: number
+  /** Its wait_for_job calls running now: while one runs, the quiet is Rogue Scientist's own wait for jobs, and not the agent's. */
+  waitingOnJobs?: Set<string>
   queued?: boolean
   /** Its turn runs beside the agents that are counted: it holds no slot and gives none on (one that only thinks, see acquire). */
   beside?: boolean

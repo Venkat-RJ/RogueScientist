@@ -182,6 +182,8 @@ export interface RunResult {
   exitCode?: number
   error?: string
   recoverable?: boolean
+  /** Who stopped it, where the machine says so: Kaggle ends a run at its time limit a moment before the deadline here. */
+  stoppedBy?: StoppedBy
 }
 
 /** Provider operations, independent of the UI, agent protocol and experiment format. */

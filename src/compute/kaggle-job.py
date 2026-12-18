@@ -263,6 +263,8 @@ def sign_in(again=False):
 
 
 REFUSED_SIGN_IN = r"\b401 Client Error\b|Unauthorized|Authentication required|Permission '[\w.]+' was denied"
+# a second of waiting, through one name the tests can stand in for
+pause = time.sleep
 
 
 def quota():
@@ -337,16 +339,37 @@ def main(directory, resume):
             return dict(status="cancelled")
         attempt["seconds"] = seconds
         receipt.write_text(json.dumps(attempt))
-        try:
-            reply = api.kernels_push(str(package), timeout=str(seconds))
-        except Exception as error:
-            # A request Kaggle refused (4xx) started nothing there: that is a failure with its reason, and not a
-            # job whose connection was lost, which is what it was called while it could still be "recovered".
-            if not re.search(r"\b4\d\d Client Error\b", str(error)):
-                raise
-            drop_dataset(attempt)
-            receipt.unlink()
-            return dict(status="failed", error="Kaggle refused the job's script and started nothing (" + str(error)[:200] + ").")
+        wait, told = 15, False
+        while True:
+            try:
+                reply = api.kernels_push(str(package), timeout=str(seconds))
+                break
+            except Exception as error:
+                # A request Kaggle refused (4xx) started nothing there: that is a failure with its reason, and not a
+                # job whose connection was lost, which is what it was called while it could still be "recovered".
+                if not re.search(r"\b4\d\d Client Error\b", str(error)):
+                    raise
+                # "Too many requests" is Kaggle's "not now", as it is to a look: the five jobs a path sent in one
+                # minute were each refused so, and each was sent again by hand (a live run, 2026-12-18). The same
+                # send is made again after a wait that grows to two minutes, until a stop or the job's time limit.
+                if not re.search(r"\b429 Client Error\b", str(error)) or time.time() + wait >= deadline:
+                    drop_dataset(attempt)
+                    receipt.unlink()
+                    return dict(status="failed", error="Kaggle refused the job's script and started nothing (" + str(error)[:200] + ").")
+                if not told:
+                    told = True
+                    with Path(record["logPath"]).open("a") as log:
+                        log.write("Kaggle answered too many requests to the send (" + str(error)[:120] + "). Nothing was started there: it is sent again after a wait.\n")
+                    print(json.dumps(dict(progress=dict(status="queued"))), flush=True)
+                for _ in range(wait):
+                    if (directory / "stop").exists():
+                        break
+                    pause(1)
+                if (directory / "stop").exists():
+                    drop_dataset(attempt)
+                    receipt.unlink()
+                    return dict(status="cancelled")
+                wait = min(120, wait * 2)
         if reply.error:
             drop_dataset(attempt)
             return dict(status="failed", error=reply.error)
@@ -448,7 +471,13 @@ def main(directory, resume):
                         log.write(said if said.endswith("\n") else said + "\n")
                 last = error_line(said)
                 why = reply.failure_message or ("The notebook ended in an error on Kaggle" if state == "ERROR" else state)
-                return dict(status="cancelled" if "CANCEL" in state else "failed", error=why + (": " + last[:300] + " (roguescientist compute logs " + record["id"] + " has what it printed)" if last else ""))
+                # A stop of this job's own goes by the stop file, below: one that Kaggle reports came from Kaggle. Kaggle
+                # counts the limit from when it started the notebook, up to a look before this watch found it running,
+                # so it ends the run a moment before the deadline here, and the job said "stopped" and not why (a live
+                # run, 2026-12-18). Kaggle's own words, or the end of the limit, say it was the time limit.
+                timed_out = "CANCEL" in state and ("execution duration" in str(reply.failure_message or "") or bool(began) and time.time() >= deadline - 60)
+                return dict(status="cancelled" if "CANCEL" in state else "failed", error=why + (": " + last[:300] + " (roguescientist compute logs " + record["id"] + " has what it printed)" if last else ""),
+                            **({"stoppedBy": "time"} if timed_out else {}))
         # A stop: the library has no call that stops a pushed script (its cancel wants a session number that a push
         # does not give), so the notebook itself is removed from Kaggle, and with it the run and the files that were
         # sent. Only a notebook Rogue Scientist made for this job is ever removed. If Kaggle refuses, that is said as it is.
@@ -505,8 +534,14 @@ def main(directory, resume):
     usage = result.get("usage") if isinstance(result.get("usage"), dict) else None
     # a command that ended well but did not write what it named has not done its job: that is said, with what it printed
     missing = result.get("missing") or []
-    return dict(status="completed" if result["exitCode"] == 0 and not missing else "failed", exitCode=result["exitCode"],
-                **({"error": str(result.get("error") or "Missing or invalid artifact: " + ", ".join(missing)) + " (roguescientist compute logs " + record["id"] + " has what it printed)"} if missing else {}),
+    # a command that failed says its exit code in the words a local job does, which reason.ts reads as "the code
+    # alone" and sets the last line the program wrote beside: without it the job came back failed with no error at
+    # all (a live run, 2026-12-18)
+    code = result["exitCode"]
+    error = (str(result.get("error") or "Missing or invalid artifact: " + ", ".join(missing)) + " (roguescientist compute logs " + record["id"] + " has what it printed)"
+             if missing else "Command exited with code %d." % code if code else None)
+    return dict(status="completed" if code == 0 and not missing else "failed", exitCode=code,
+                **({"error": error} if error else {}),
                 **({"usage": {key: value for key, value in usage.items() if isinstance(value, (int, float)) and not isinstance(value, bool)}} if usage else {}))
 
 

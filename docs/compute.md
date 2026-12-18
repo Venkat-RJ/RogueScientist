@@ -25,8 +25,9 @@ frame to make it taller.
 Under **Last jobs**, a job that was stopped says why: "stopped: goal ended",
 "stopped by agent", "stopped by you", "stopped at quit", "stopped: time
 limit" or "stopped: machine gone" (its Colab machine was given back). A
-narrow pane says it shorter, as "goal ended". A job stopped before
-Rogue Scientist kept who stopped it says only "stopped".
+Kaggle notebook that Kaggle ended at its time limit says "stopped: time
+limit" too. A narrow pane says it shorter, as "goal ended". A job stopped
+before Rogue Scientist kept who stopped it says only "stopped".
 
 | View | What it shows |
 | --- | --- |

@@ -11,6 +11,7 @@ import { pathEndedKey, setShare } from "../src/compute/share"
 import { TOOLS, waitIds } from "../src/providers/tools"
 import { decodeStructured, InvalidReplyFormat } from "../src/providers/cli-reply"
 import { ModelSession } from "../src/providers/openai"
+import { simProvider } from "../src/providers/sim"
 import { codexModelArgs, decodeCodexReply } from "../src/providers/codex-model"
 import { Helpers } from "../src/collab/helpers"
 import { asksOf, delegationOf, standsAlone } from "../src/ui/kit/derive"
@@ -282,6 +283,41 @@ describe("wait_for_job tool", () => {
       else process.env.ROGUESCIENTIST_HOME = prevHome
     }
   }, 15_000)
+
+  test("a turn that waits on a job for longer than the quiet limit is not stopped as if the model had gone quiet", async () => {
+    // A path waited on a long Kaggle job with wait_for_job, which says it waits until the job settles. After 20
+    // minutes Rogue Scientist stopped the turn: "nothing came from Claude subscription ... a fault of the connection"
+    // (a live run, 2026-12-18). The wait was Rogue Scientist's own, with the job read every half second.
+    const prevHome = process.env.ROGUESCIENTIST_HOME
+    const home = tempDir("rs-wait-quiet-home-"), project = tempDir("rs-wait-quiet-proj-")
+    process.env.ROGUESCIENTIST_HOME = home
+    try {
+      const job = await new ComputeService().submit({ runtimeId: "local", project, name: "long", argv: [process.execPath, "-e", "await Bun.sleep(3000)"] })
+      let asked = 0
+      const fake = {
+        ...simProvider, id: "fake", name: "Fake", kind: "model" as const,
+        capabilities: { ...simProvider.capabilities, resume: false },
+        open: (opts: any) => new ModelSession(opts, { base_url: "" }, 0, "fake", undefined, async () => [], async () => {
+          asked++
+          return asked === 1 ? { text: "", calls: [{ id: "w1", type: "function", function: { name: "wait_for_job", arguments: JSON.stringify({ ids: [job.id] }) } }] } : { text: "The job ended.", calls: [] }
+        }),
+      }
+      // 0.6 s without a word stops a turn: the job takes 3 s, and the turn is looked at every second
+      const { lab } = await makeLab({ limits: { max_quiet_minutes: 0.01 } as any }, [fake])
+      const s = lab.createSession({ target: { provider: "fake", model: "test" }, cwd: project })
+      await lab.send(s.record.id, "wait for the job")
+      await until(() => s.record.status === "idle", 12_000)
+      expect(s.items.some(i => i.kind === "notice" && i.text.startsWith("Rogue Scientist stopped the turn"))).toBe(false)
+      // the wait ran to the job's end, and the model was asked again with what it returned
+      const wait = s.items.find(i => i.kind === "tool") as { status: string; output?: string } | undefined
+      expect(wait?.status).toBe("ok")
+      expect(wait?.output).toContain(`${job.id} (long, local): completed`)
+      expect(asked).toBe(2)
+    } finally {
+      if (prevHome === undefined) delete process.env.ROGUESCIENTIST_HOME
+      else process.env.ROGUESCIENTIST_HOME = prevHome
+    }
+  }, 20_000)
 
   test("returns error cleanly for unknown job id or empty ids", async () => {
     const waitTool = TOOLS.find(t => t.name === "wait_for_job")!

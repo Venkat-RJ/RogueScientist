@@ -772,7 +772,7 @@ export class Lab {
         if (source === "user") s.unsent.push(text)
         throw new Error(failed)
       }
-      s.turnStartedAt = s.heardAt = Date.now()
+      s.turnStartedAt = s.heardAt = Date.now(); s.waitingOnJobs?.clear() // a wait a cancel cut short never said it ended
       this.listAtStart(s)
       // Wait for in-flight discovery, including model IDs, before telling a lead its choices.
       while (this.discoveryTask && !s.record.parentId && !s.record.runId) await this.discoveryTask
@@ -824,6 +824,11 @@ export class Lab {
    * come for `max_quiet_minutes` (no word, no tool output, no sign of a model call; a request waiting for the person
    * does not count) has most likely stopped answering, and is stopped, with the reason said. `max_turn_minutes`, when
    * set, stops a turn at that age whatever runs in it.
+   *
+   * A wait for jobs (wait_for_job) is quiet by its nature and is Rogue Scientist's own: it reads the jobs every half
+   * second and ends when they settle, a path's hour or the goal ends it, and nothing is asked of the model. Counted
+   * as the agent's quiet, a path's wait for a long Kaggle job was stopped at 20 minutes and said to be a fault of
+   * the connection (a live run, 2026-12-18).
    */
   private watchTurn(s: LiveSession) {
     clearInterval(s.turnTimer)
@@ -836,7 +841,7 @@ export class Lab {
       // time the computer slept is no time of the turn and no quiet of the agent (src/core/awake.ts)
       const awake = (since: number) => now - since - sleptBetween(since, now)
       const why = wall > 0 && s.turnStartedAt && awake(s.turnStartedAt) >= wall * 60_000 ? `the turn ran for ${wall} minutes, the most limits.max_turn_minutes allows`
-        : quiet > 0 && !s.pending.length && s.heardAt && awake(s.heardAt) >= quiet * 60_000 ? `nothing came from ${name} for ${quiet} minutes (limits.max_quiet_minutes): no word, no output, no model call`
+        : quiet > 0 && !s.pending.length && !s.waitingOnJobs?.size && s.heardAt && awake(s.heardAt) >= quiet * 60_000 ? `nothing came from ${name} for ${quiet} minutes (limits.max_quiet_minutes): no word, no output, no model call`
         : undefined
       if (!why) return
       clearInterval(s.turnTimer); s.turnTimer = undefined
@@ -928,7 +933,7 @@ export class Lab {
           const last = s.items.at(-1)
           s.turnBoundary = last ? { id: last.id, prompt: false } : undefined
           this.running++
-          s.turnStartedAt = s.heardAt = Date.now()
+          s.turnStartedAt = s.heardAt = Date.now(); s.waitingOnJobs?.clear()
           this.listAtStart(s)
           this.watchTurn(s)
           if (s.pending.length) this.touch(s, { status: "waiting" })
@@ -968,12 +973,14 @@ export class Lab {
         return
       }
       case "tool-start":
+        if (e.tool === "wait_for_job") (s.waitingOnJobs ??= new Set()).add(e.id)
         this.log(s, "tool.start", "agent", e.title, { tool: e.tool, input: e.input })
         break
       case "tool-update":
         if (e.job) jobEnd = this.jobEnding(s, e)
         break
       case "tool-end": {
+        s.waitingOnJobs?.delete(e.id)
         // what the tool actually returned: an observation, unlike the agent's prose
         const tool = s.items[findItem(s.items, "tool", e.id, s.connFrom)] as Extract<Item, { kind: "tool" }> | undefined
         this.log(s, "tool.end", "tool", `${tool?.title ?? e.id} → ${e.status}${e.exitCode !== undefined ? ` (exit ${e.exitCode})` : ""}`, { status: e.status, exitCode: e.exitCode, output: e.output?.slice(0, 4000) })

@@ -264,7 +264,9 @@ What to know about them:
 
 - **`max_quiet_minutes` is a detector of something broken, not a budget.** A
   turn in which nothing has come from the agent for that long is stopped,
-  and an agent kept at a goal is then asked to go on.
+  and an agent kept at a goal is then asked to go on. While the agent waits
+  on compute jobs (`wait_for_job`) the quiet is Rogue Scientist's own and is
+  not counted: the jobs end that wait, or a path's hour, or the goal.
 - **The longest time is 35791 minutes.** A time in minutes above 35791 (a
   little under 25 days, the longest a timer can run) is lowered to that with
   a warning.
