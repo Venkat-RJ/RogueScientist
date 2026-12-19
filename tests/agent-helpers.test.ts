@@ -10,8 +10,7 @@ import { join } from "node:path"
 import { pathAskKey, pathLine, pathPausedKey, pathReports, pathTimeKey, pathsNow, reportsOf, type PathAsk } from "../src/collab/reports"
 import { HELPER_TOOL, Helpers, MAX_HELPERS_PER_REQUEST } from "../src/collab/helpers"
 import { COMPUTE_MANAGER, ORCHESTRATE } from "../src/collab/prompts"
-import { NEED_FORM } from "../src/collab/manager"
-import { lightest } from "../src/collab/manager"
+import { NEED_FORM, decisionsOf, lightest } from "../src/collab/manager"
 import { MANAGER_TITLE, OWN_START, pathOf } from "../src/core/name"
 import { PATH_MINUTES, parseDelegates, pathName, presentHandoff, presentable, type HelperAsk } from "../src/core/handoff"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -368,16 +367,44 @@ describe("helpers on request", () => {
     // Compute is the compute manager's to give: a path asked for with none named starts with no machine, and is told
     // whom to ask. Compute that was named and cannot be read still holds the request back.
     t.helpers.gate = () => []
-    const bare = t.start('delegate @codex#grow!none "say hello"')
+    t.helpers.machine = () => "MACHINE FACTS Standing idle: This Mac has about 14 of its 15 processor cores free."
+    // in the Laboratory, where a compute manager gives the machines
+    const bare = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    void t.lab.send(bare.record.id, 'delegate @codex#grow!none "say hello"')
     await until(() => t.children(bare).length === 1, 6000)
     const grown = t.children(bare)[0]!
     expect(shareOf(t.lab.store, grown.id)).toMatchObject({ owner: grown.id, share: { path: "grow", machines: [] } })
     const grownTask = (t.lab.session(grown.id)!.items.find(i => i.kind === "user") as { text: string }).text
     // no machine at the start: it says what it has ready to run when it has it (compute/share.ts)
-    expect(grownTask).toContain('You hold no machine at the start. A compute manager, another agent, gives machines to work that is ready to run: when you have something to run, say what it is, roguescientist compute ask "what runs, how many at the same time, for about how long". It answers in seconds, for that piece of work and its length, and the next piece is asked for the same way. roguescientist compute mine says what you hold.')
+    expect(grownTask).toContain('You hold no machine at the start. A compute manager, another agent, gives machines to work that is ready to run: when a program is written and has run on a small case, say what is to run, roguescientist compute ask "what runs, how many at the same time, for about how long". It answers in seconds, for that piece of work and its length, and the next piece is asked for the same way. In an earlier run a path asked first, was given 14 cores, and wrote its program for 5 minutes while they stood unused. Programs you start in your own shell use this computer\'s cores as jobs do, so they are asked for too. No more of your jobs run on this computer at once than the cores you were given. While you write or read code, a longer run of your best program can go on beside it, and is asked for the same way: in the last runs this computer stood about half unused while every path was writing or reading code. roguescientist compute mine says what you hold.')
     expect(grownTask).not.toContain("keep it busy")
+    // what stands free is not said beside it: a path that read "about 14 of its 15 processor cores free" there started
+    // 14 programs in its own shell and asked nobody (a fresh live run, 2026-12-18)
+    expect(grownTask).toContain("Programs you start in your own shell use this computer's cores as jobs do, so they are asked for too.")
+    expect(grownTask).not.toContain("MACHINE FACTS")
+    // its reports reach the one that leads, which reads nothing of machines: two reports said "hold no machines" and
+    // "no machine since 00:26"; and a path stopped its programs with pkill NAME beside paths with programs of that name (r13)
+    expect(grownTask).toContain("Leave machines out of a report: they are the compute manager's to give, and the one that leads reads nothing of them. What you need to run is asked of the manager.")
+    expect(grownTask).toContain("Stop a program you started by its process id, never by name: other paths run programs of the same names.")
     const heldBack = (t.helpers as unknown as { held(lead: unknown, asks: unknown[]): string[] }).held(bare, [{ agent: "codex", path: "moonshot", task: "find what limits it", compute: "moon" }])
     expect(heldBack.join(" ")).toContain('"moonshot": "moon" names no machine')
+    // outside the Laboratory no manager gives the machines: the one that leads names each path's compute, as before, and
+    // a path started with none named was told of a compute manager that was not there (2026-12-18)
+    const general = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead" })
+    const unnamed = (t.helpers as unknown as { held(lead: unknown, asks: unknown[]): string[] }).held(t.lab.session(general.record.id), [{ agent: "codex", path: "sweep", task: "measure the sweep" }])
+    expect(unnamed.join(" ")).toContain('the compute each path may use, on its request as compute="..."')
+    expect(unnamed.join(" ")).toContain('"sweep": none was given')
+    // in the Laboratory, where the manager gives them, none named is the usual request
+    expect((t.helpers as unknown as { held(lead: unknown, asks: unknown[]): string[] }).held(t.lab.session(bare.record.id), [{ agent: "codex", path: "sweep", task: "measure the sweep" }])).toEqual([])
+    const named = t.start('delegate @codex#sweep "measure the sweep"')
+    await until(() => t.children(named).length === 1, 6000)
+    const namedTask = (t.lab.session(t.children(named)[0]!.id)!.items.find(i => i.kind === "user") as { text: string }).text
+    expect(namedTask).toContain('Yours for this path: this computer (4 cores), Kaggle. Run only there.')
+    expect(namedTask).toContain("asks the one that leads this work for other or more.")
+    expect(namedTask).not.toContain("compute manager")
+    expect(namedTask).not.toContain("Leave machines out of a report")
+    expect(namedTask).toContain("never by name")
+    expect(namedTask).toContain("MACHINE FACTS")
     // a task of one word is no task, since a path sees nothing of the conversation that asked (a live run, 2026-12-16:
     // four paths started on the task "TASK_PLACEHOLDER")
     const word = t.start('delegate @codex#grow "TASK_PLACEHOLDER"')
@@ -508,6 +535,8 @@ describe("helpers on request", () => {
     // the manager gives machines to work that is ready, for its length, and is told of no path that only started
     for (const has of ["A path holds no machine until it has something ready to run.", "roguescientist compute allot PATH MACHINES --minutes N gives a path machines for one piece of work.", "When the time is over the machines are free again by themselves", "A turn of yours begins with what a path asks for", "Your next turn comes with the next ask and with nothing else, not when machines are free again"]) expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).toContain(has)
     expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).not.toMatch(/paths that started|a path that ended/)
+    // what it did in a live run, said as a fact: it left 4 cores with a path that ran nothing on them twice (Santa, r13)
+    expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).toContain('In the last run you answered "no change" to a path that asked for 9 processes while another path had held 4 cores for 5 minutes and started nothing on them')
     for (const has of ["roguescientist compute now", "roguescientist compute shares", "roguescientist compute allot PATH MACHINES", "You start no path and change no task.", "## Known model drawbacks", "do not wait, sleep or look again inside a turn", "REPLY", "WHY is NEEDS.", "and no other word of yours"]) expect(COMPUTE_MANAGER("FORM", "REPLY", "NEEDS")).toContain(has)
     // the reason names the work: the first live replies gave the machines as the reason for the machines
     expect(NEED_FORM).toContain("It names the work and never the machines")
@@ -1723,11 +1752,14 @@ describe("the compute manager", () => {
     // answered when that turn ends, so that the path which waits for it reads that nothing changed
     const ask = 'Path "anneal" asks you for compute: 6 solver runs at the same time, about 50 minutes each. It has: none.\nHow the paths stand now:\nanneal (at work): has none; runs now no job'
     changeAsks(t.lab.store, lead.record.id, asks => [...asks, { id: "ask-1", from: "p-anneal", path: "anneal", text: "6 solver runs at the same time, about 50 minutes each", at: Date.now() }, { id: "ask-2", from: "p-tilt", path: "tilt", text: "came while it worked", at: Date.now() }])
+    // with every machine there is, what each has and suits: it knew Kaggle, Colab and Hugging Face by name only (r12)
+    t.helpers.manager.machines = () => "Compute there is to plan with:\n- Kaggle (--runtime kaggle): signed in and costs nothing. It starts in minutes, not seconds."
     expect(t.helpers.manager.tell(lead.record.id, ask, ["ask-1"])).toBe(true)
     await until(() => t.managed(lead).length === 1 && !!asksOf(t.lab.store, lead.record.id).find(a => a.id === "ask-1")?.answeredAt, 8000)
     expect(asksOf(t.lab.store, lead.record.id).find(a => a.id === "ask-2")?.answeredAt).toBeUndefined()
     const first = t.managed(lead)[0]!
     expect(first).toStartWith("## Compute manager\nYou give the machines of one research goal to the work that is ready to run.")
+    expect(first).toContain("\n\n## The machines\nCompute there is to plan with:\n- Kaggle (--runtime kaggle): signed in and costs nothing. It starts in minutes, not seconds.\n\n" + ask)
     expect(first).toEndWith(ask)
     // the one that leads heard of its paths and their reports, and nothing of machines or of models with no path
     const told = t.reports(lead)
@@ -1810,4 +1842,54 @@ describe("the compute manager", () => {
     expect(lightest(lab(["sim-1", "sim-2"]), "a")).toBeUndefined()
     expect(lightest(lab([]), "a")).toBeUndefined()
   })
+
+  test("decisionsOf handles markdown emphasis around path names and machines", () => {
+    expect(decisionsOf([
+      "- **hub-swap**: 4 solver runs, 10 min -> **local:4**",
+      "**anneal:** trains a model -> `kaggle`",
+      "no change",
+    ].join("\n"))).toEqual([
+      { path: "hub-swap", need: "4 solver runs, 10 min", machines: "local:4" },
+      { path: "anneal", need: "trains a model", machines: "kaggle" },
+      {},
+    ])
+  })
+
+  test("duplicate queued facts merge their ask IDs, thrown ask forwards in-flight facts, and unexpected cancellation unblocks asks and drains later facts", async () => {
+    const t = await setup({ permission_mode: "allow-all" })
+    const lead = t.lab.createSession({ target: { provider: "claude" }, cwd: t.dir, title: "lead", space: "laboratory" })
+    const origAsk = t.lab.ask.bind(t.lab)
+    const calls: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>(r => { releaseFirst = r })
+    let turn = 0
+    t.lab.ask = (async (sid: string, prompt: string, opts?: unknown) => {
+      if (sid !== t.helpers.manager.sessionOf(lead.record.id)) return origAsk(sid, prompt, opts as never)
+      calls.push(prompt)
+      const n = ++turn
+      if (n === 1) { await firstGate; return { reason: "cancelled" as const, items: [] } }
+      if (n === 2) return { reason: "completed" as const, items: [] }
+      throw new Error("socket closed")
+    }) as typeof t.lab.ask
+    const now = Date.now()
+    changeAsks(t.lab.store, lead.record.id, () => [
+      { id: "a1", from: "p1", path: "p1", text: "first", at: now },
+      { id: "a2", from: "p2", path: "p2", text: "dup", at: now + 1 },
+      { id: "a3", from: "p2", path: "p2", text: "dup", at: now + 2 },
+    ])
+    expect(t.helpers.manager.tell(lead.record.id, "first ask", ["a1"])).toBe(true)
+    await until(() => calls.length === 1, 5000)
+    // identical text queued twice while busy: both ask IDs must be preserved
+    expect(t.helpers.manager.tell(lead.record.id, "dup ask", ["a2"])).toBe(true)
+    expect(t.helpers.manager.tell(lead.record.id, "dup ask", ["a3"])).toBe(true)
+    releaseFirst()
+    // turn 1 cancelled outside end(): a1 gets answeredAt and turn 2 drains the merged dup ask (answering a2 and a3)
+    await until(() => asksOf(t.lab.store, lead.record.id).every(a => !!a.answeredAt), 5000)
+    expect(calls).toHaveLength(2)
+    // turn 3 throws: the in-flight fact must be forwarded to the lead, not dropped
+    expect(t.helpers.manager.tell(lead.record.id, "in-flight ask that threw")).toBe(true)
+    await until(() => t.reports(lead).some(r => r.includes("in-flight ask that threw")), 8000)
+    const fallback = t.reports(lead).find(r => r.includes("socket closed"))!
+    expect(fallback).toContain("in-flight ask that threw")
+  }, 30_000)
 })

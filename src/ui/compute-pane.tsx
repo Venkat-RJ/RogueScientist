@@ -231,9 +231,23 @@ export function ComputePane({ cwd, width, height, boxed }: { cwd: string; width:
     const timer = setInterval(look, 1200)
     return () => clearInterval(timer)
   }, [compute, cwd, lab])
-  // what the compute manager of this directory last decided, read again when a conversation changes
+  // what the compute manager of this directory last decided, read again when a conversation changes or shares/asks shift (including expiry)
   const sessionsAt = useSyncExternalStore(fn => lab?.bus.subscribe("sessions", fn) ?? (() => {}), () => lab?.bus.version("sessions") ?? 0)
-  const managed = useMemo(() => { try { return lab ? decidedNow(lab, cwd) : undefined } catch { return undefined } }, [lab, cwd, sessionsAt])
+  const [shareAt, setShareAt] = useState(0)
+  const managed = useMemo(() => { try { return lab ? decidedNow(lab, cwd) : undefined } catch { return undefined } }, [lab, cwd, sessionsAt, shareAt])
+  const managedSig = useRef("")
+  managedSig.current = managed ? JSON.stringify(managed) : ""
+  useEffect(() => {
+    if (!lab) return
+    const timer = setInterval(() => {
+      try {
+        const next = decidedNow(lab, cwd)
+        const sig = next ? JSON.stringify(next) : ""
+        if (sig !== managedSig.current) { managedSig.current = sig; setShareAt(n => n + 1) }
+      } catch { /* read again on the next look */ }
+    }, 1500)
+    return () => clearInterval(timer)
+  }, [lab, cwd])
   if (!compute) return <box padding={1}><text fg={c.muted}>Compute is unavailable.</text></box>
   if (!open) return <ComputeGlance key={cwd} service={compute} cwd={cwd} jobs={jobs} listError={listError} width={width} height={height} boxed={boxed} onOpen={(page, jobId) => setOpen({ page, jobId })}
     manager={managed} />

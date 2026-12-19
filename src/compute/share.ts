@@ -219,17 +219,19 @@ export function shareNews(store: Store, leadId: string, sessionId: string, share
   // the answer to its own ask is said by the ask command, which waits for it
   if (share.asked) return undefined
   if (share.asked === undefined && asks.some(a => a.from === sessionId && a.answeredAt !== undefined && Math.abs(a.answeredAt - share.changedAt!) < 3000)) return undefined
+  // It needs no answer: a path whose cores were cut ended its report to the one that leads with "I'll stay within the
+  // new limit of 8 cores" (Santa, r15, 2026-12-19), and that one reads nothing of machines.
   return {
-    text: `The compute manager changed this path's machines at ${clockAt(share.changedAt)}, and not on an ask of yours: it now has ${shareText(share.machines)}${share.until && share.machines.length ? ` until ${clockAt(share.until)}` : ""}.${share.say ? ` It says: ${share.say}` : ""} Run no more than that from now on, also in your own shell, where nobody sees what runs. roguescientist compute ask "what runs, how many at the same time, for about how long" asks for other or more.`,
+    text: `The compute manager changed this path's machines at ${clockAt(share.changedAt)}, and not on an ask of yours: it now has ${shareText(share.machines)}${share.until && share.machines.length ? ` until ${clockAt(share.until)}` : ""}.${share.say ? ` It says: ${share.say}` : ""} Run no more than that from now on, also in your own shell, outside Compute jobs. roguescientist compute ask "what runs, how many at the same time, for about how long" asks for other or more. This needs no answer, and your reports leave it out.`,
     told: () => store.set(heardKey, share.changedAt!),
   }
 }
 
 /** Every path of a lead that has a share, with it. `all` is the list of conversations, where the caller has read it. */
-export function sharesOf(store: Store, leadId: string, all = store.sessions(1_000_000)): Array<{ sessionId: string; status: string; share: Share }> {
+export function sharesOf(store: Store, leadId: string, all = store.sessions(1_000_000), now = Date.now()): Array<{ sessionId: string; status: string; share: Share }> {
   return all.filter(r => r.parentId === leadId).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).flatMap(r => {
     const share = store.get<Share | null>(shareKey(r.id), null)
-    return share && Array.isArray(share.machines) ? [{ sessionId: r.id, status: r.status, share: standsNow(share) }] : []
+    return share && Array.isArray(share.machines) ? [{ sessionId: r.id, status: r.status, share: standsNow(share, now) }] : []
   })
 }
 
@@ -243,8 +245,25 @@ export function changeAsks(store: Store, leadId: string, change: (asks: ShareAsk
 export function refusal(share: Share, runtimeId: string): string | undefined {
   const id = machineOf(runtimeId)
   if (share.machines.some(m => m.id === id)) return undefined
-  return `${NAMES[id] ?? id} is not in the compute this path ("${share.path}") was given: it has ${shareText(share.machines)}. roguescientist compute ask "what you need and why" asks for other or more. Nothing was started.`
+  return `${NAMES[id] ?? id} is not in the compute this path ("${share.path}") was given: it has ${shareText(share.machines)}. roguescientist compute ask "what runs, how many at the same time, for about how long" asks for other or more. Nothing was started.`
 }
+
+/**
+ * How many jobs a path runs on this computer against the cores it was given there, or nothing where its share names
+ * no count of cores. A job takes at least one core, so no more jobs run here at once than the cores given: in a run of
+ * 2026-12-19 (Santa, r16) a path given 8 cores started 12 jobs at once, was told so, and nothing held it to the 8. How
+ * many threads one job runs is not known before it runs, so a job of many threads is not held here.
+ */
+export function localRoom(store: Store, held: { share: Share; owner: string }, jobs: ShareJob[], now = Date.now()): { cores: number; running: number } | undefined {
+  const cores = held.share.machines.find(m => m.id === "local")?.cores
+  if (!cores) return undefined
+  const mine = sharesNow(store, held.share.lead, jobs, [], now).paths.find(p => p.sessionId === held.owner)
+  return { cores, running: mine?.running.local ?? 0 }
+}
+
+/** Why one more job of a path may not start on this computer: its jobs there already fill the cores it was given. */
+export const beyondCores = (path: string, cores: number, running: number) =>
+  `This path ("${path}") was given ${cores} ${cores === 1 ? "core" : "cores"} of this computer and ${running} of its jobs run here now: one more would run beyond them. Start it when one ends, or ask for more: roguescientist compute ask "what runs, how many at the same time, for about how long". Nothing was started.`
 
 /**
  * Where the conversation that runs a compute command stands: the share it works in, or that it leads work in the
@@ -313,6 +332,13 @@ export interface ShareUse {
   idleMs?: number
   /** Whether it has started any job at all. */
   never: boolean
+  /**
+   * That `idleMs` counts from when it was given what it holds, which came after it began and after its last job. Since
+   * machines are given when a path asks, a path given 14 cores a minute before was said to have "started none in the
+   * 5 min since it began", and the manager took 4 of them back with "no job has started in 5 min" (Santa, r12,
+   * 2026-12-18).
+   */
+  sinceGiven?: boolean
   /** Of its jobs on this computer that ended in the last quarter of an hour: the cores they used on average while they ran. */
   coresUsed?: number
   /** Measured now: what the programs started for it (and its own sub agents) keep busy, in jobs or in its own shell (busyBySession). */
@@ -346,13 +372,14 @@ export interface SharesNow {
 export function sharesNow(store: Store, leadId: string, jobs: ShareJob[], machines: string[], now = Date.now(), busy?: Map<string, { cores: number; programs: number; outsideCores: number; outside: number }>): SharesNow {
   const rows = store.sessions(1_000_000), kin = new Map(rows.map(r => [r.id, r.parentId]))
   const under = (id: string | undefined, owner: string) => { for (let x = id, n = 0; x && n < 8; x = kin.get(x), n++) if (x === owner) return true; return false }
-  const paths: ShareUse[] = sharesOf(store, leadId, rows).map(x => {
+  const paths: ShareUse[] = sharesOf(store, leadId, rows, now).map(x => {
     const mine = jobs.filter(j => under(j.sessionId, x.sessionId))
     const live = mine.filter(j => j.status === "running" || j.status === "queued"), running: Record<string, number> = {}
     for (const j of live) running[j.machine] = (running[j.machine] ?? 0) + 1
     const atWork = x.status === "working" || x.status === "waiting"
     const started = rows.find(r => r.id === x.sessionId)?.createdAt ?? x.share.at
     const lastEnd = mine.reduce((most, j) => Math.max(most, j.endedAt ?? 0), 0)
+    const given = x.share.machines.length ? x.share.at : 0
     const recent = mine.filter(j => j.machine === "local" && j.cores !== undefined && (j.endedAt ?? 0) > now - 15 * 60_000)
     const ended = mine.filter(j => (j.endedAt ?? 0) > now - 60 * 60_000 && j.status !== "running" && j.status !== "queued").sort((a, b) => a.endedAt! - b.endedAt!)
     let failed: ShareUse["failed"]
@@ -367,7 +394,7 @@ export function sharesNow(store: Store, leadId: string, jobs: ShareJob[], machin
     }
     return {
       path: x.share.path, sessionId: x.sessionId, atWork, share: x.share, running, never: !mine.length,
-      ...(atWork && !live.length && x.share.machines.length ? { idleMs: now - Math.max(started, lastEnd) } : {}),
+      ...(atWork && !live.length && x.share.machines.length ? { idleMs: now - Math.max(started, lastEnd, given), ...(given > Math.max(started, lastEnd) ? { sinceGiven: true } : {}) } : {}),
       ...(recent.length ? { coresUsed: recent.reduce((sum, j) => sum + j.cores!, 0) / recent.length } : {}),
       ...(measured ? { busy: measured } : {}),
       ...(failed ? { failed } : {}),
@@ -389,14 +416,18 @@ export function sharesNowLines(now: SharesNow, cores: number): string[] {
   // A path that has ended and runs nothing is a name in one line: with every ended path on a line of its own, the
   // one that leads read seven lines of "ended, runs now no job" before the four that were at work, each time it
   // asked, and the list grew with every path of the run (a live run, 2026-12-08).
-  const over = now.paths.filter(p => !p.atWork && !Object.keys(p.running).length)
-  const lines = now.paths.filter(p => !over.includes(p)).map(p => {
+  // A name at work is not said as ended too: a path that failed and was started again on another agent has the
+  // same name, and the manager read three names both at work and "Ended, and running nothing" (Santa, r12, 2026-12-18).
+  const atWork = new Set(now.paths.filter(p => p.atWork).map(p => p.path))
+  const done = (p: ShareUse) => !p.atWork && !Object.keys(p.running).length
+  const over = now.paths.filter(p => done(p) && !atWork.has(p.path))
+  const lines = now.paths.filter(p => !done(p)).map(p => {
     const runs = Object.entries(p.running).map(([m, n]) => `${m} ${n}`).join(", ")
     const use = p.coresUsed === undefined ? "" : `; its jobs here used about ${p.coresUsed.toFixed(1)} ${p.share.machines.find(m => m.id === "local")?.cores ? `of the ${p.share.machines.find(m => m.id === "local")!.cores} cores it was given` : "cores"} in the last quarter of an hour`
     // measured, beside what the jobs say: programs a path starts in its own shell are no jobs (busyBySession)
     const b = p.busy && p.busy.cores >= 0.05 ? `; measured now, the programs it started keep ${p.busy.cores.toFixed(1)} ${p.busy.cores >= 0.95 && p.busy.cores < 1.05 ? "core" : "cores"} busy${p.busy.outside && p.busy.outsideCores >= 0.05 ? `, ${p.busy.outsideCores.toFixed(1)} of them in ${p.busy.outside} ${p.busy.outside === 1 ? "program" : "programs"} of its own shell, outside jobs` : ""}` : ""
     const bad = Object.entries(p.failed ?? {}).map(([m, f]) => `${f.failed} of its ${f.of} ${NAMES[m] ?? m} ${f.of === 1 ? "job" : "jobs"} of the last hour failed${f.why ? `, the latest: ${f.why.replace(/\s*\(roguescientist compute logs [^)]*\)/, "").replace(/\s+/g, " ").trim().slice(0, 120)}` : ""}`).join("; ")
-    return `${p.path} (${p.atWork ? "at work" : "ended"}): has ${shareWritten(p.share.machines)}${p.share.until && p.share.machines.length ? ` until ${clockAt(p.share.until)}` : ""}; runs now ${runs || "no job"}${p.idleMs !== undefined ? (p.never ? `, and has started none in the ${mins(p.idleMs)} since it began` : `, none for ${mins(p.idleMs)}`) : ""}${use}${b}${bad ? `; ${bad}` : ""}`
+    return `${p.path} (${p.atWork ? "at work" : "ended"}): has ${shareWritten(p.share.machines)}${p.share.until && p.share.machines.length ? ` until ${clockAt(p.share.until)}` : ""}; runs now ${runs || "no job"}${p.idleMs !== undefined ? (p.sinceGiven ? `, and has started none in the ${mins(p.idleMs)} since it was given them` : p.never ? `, and has started none in the ${mins(p.idleMs)} since it began` : `, none for ${mins(p.idleMs)}`) : ""}${use}${b}${bad ? `; ${bad}` : ""}`
   })
   // counted, with the latest few named: the list grew with every path of the run, and the compute manager read 23
   // names of it with every ask (a live run, 2026-12-18)
@@ -404,7 +435,8 @@ export function sharesNowLines(now: SharesNow, cores: number): string[] {
   const working = now.paths.filter(p => p.atWork).length
   if (working) {
     const over = now.localCores - cores
-    lines.push(`This computer has ${cores} cores: ${now.localCores} are given to the ${working} ${working === 1 ? "path" : "paths"} at work${now.localOpen ? `, and ${now.localOpen} more ${now.localOpen === 1 ? "path has" : "paths have"} it with no number` : ""}${over > 0 ? `, ${over} more than it has` : now.localCores < cores && !now.localOpen ? `, ${cores - now.localCores} are given to none` : ""}.`)
+    const are = (n: number) => `${n} ${n === 1 ? "is" : "are"}`
+    lines.push(`This computer has ${cores} cores: ${are(now.localCores)} given to the ${working} ${working === 1 ? "path" : "paths"} at work${now.localOpen ? `, and ${now.localOpen} more ${now.localOpen === 1 ? "path has" : "paths have"} it with no number` : ""}${over > 0 ? `, ${over} more than it has` : now.localCores < cores && !now.localOpen ? `, ${are(cores - now.localCores)} given to none` : ""}.`)
     if (now.unallotted.length) lines.push(`Given to no path at work: ${now.unallotted.join(", ")}.`)
   }
   return lines
@@ -412,5 +444,5 @@ export function sharesNowLines(now: SharesNow, cores: number): string[] {
 /** For roguescientist goal: what is allotted and stands unused, in one line, or nothing. */
 export function unusedLine(now: SharesNow): string | undefined {
   if (!now.idle.length) return undefined
-  return `Allotted and running nothing now: ${now.idle.map(p => `${p.path} (${shareWritten(p.share.machines)}, ${p.never ? `no job in the ${mins(p.idleMs!)} since it began` : `none for ${mins(p.idleMs!)}`})`).join("; ")}.`
+  return `Allotted and running nothing now: ${now.idle.map(p => `${p.path} (${shareWritten(p.share.machines)}, ${p.sinceGiven ? `no job in the ${mins(p.idleMs!)} since it was given them` : p.never ? `no job in the ${mins(p.idleMs!)} since it began` : `none for ${mins(p.idleMs!)}`})`).join("; ")}.`
 }

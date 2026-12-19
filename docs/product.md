@@ -88,6 +88,7 @@ order, literature surveys (`roguescientist survey`) and outside views
 - A path is a sub agent on a model the lead chose, with a short name and a
   task. It holds no machine until it has work ready to run; then it asks the
   compute manager, another agent, which gives machines for that piece of work.
+  No more of its jobs run on this computer at once than the cores it was given.
 - Paths run in parallel, stay free to choose their own approach, announce each
   idea (`roguescientist ideas "..."`) while seeing what other paths are trying,
   and run multi-variant experiments together (`roguescientist compute batch`)

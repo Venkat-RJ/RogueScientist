@@ -361,3 +361,28 @@ test("a directory with no compute manager at work shows no row of one", async ()
     }, true, { lab } as never)
   } finally { rmSync(cwd, { recursive: true, force: true }) }
 })
+
+test("the Compute pane clears an expired allocation even when no session event fires", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "roguescientist-expire-"))
+  const now = Date.now()
+  const shares: Record<string, unknown> = {
+    "compute:manager:lead": "m1",
+    "compute:share:p1": { lead: "lead", path: "timed-path", machines: [{ id: "local", cores: 4 }], at: now - 5000, changedAt: now - 5000, until: now + 900 },
+  }
+  const rec = { id: "m1", title: MANAGER_TITLE, cwd, parentId: "lead", status: "idle", createdAt: 1, updatedAt: 2, provider: "sim" }
+  const lab = {
+    bus: { subscribe: () => () => {}, version: () => 0, emit: () => {} },
+    recentSessions: () => [rec, { id: "p1", title: "\u21b3 timed-path \u00b7 q", cwd, parentId: "lead", status: "working", createdAt: 10, updatedAt: 10, provider: "sim" }],
+    session: (id: string) => id === "m1" ? { record: rec, items: [{ kind: "assistant", id: "a1", ts: now - 5000, text: "timed-path: 4 runs -> local:4", streaming: false }] } : undefined,
+    store: { get: (key: string, or: unknown) => key in shares ? shares[key] : or },
+  }
+  try {
+    await draw({ discover: async () => [{ id: "local", label: "Apple Silicon Mac", status: "available", cpuCount: 10, memoryBytes: 16 * 2 ** 30 } as ComputeResource], listJobs: () => [], listRuntimes: () => [] }, cwd, async view => {
+      await view.step(() => Bun.sleep(250))
+      expect(view.screen()).toContain("timed-path")
+      // after `until` passes with zero bus events, the periodic check clears the expired row
+      await view.step(() => Bun.sleep(2600))
+      expect(view.screen()).not.toContain("timed-path")
+    }, true, { lab } as never)
+  } finally { rmSync(cwd, { recursive: true, force: true }) }
+})

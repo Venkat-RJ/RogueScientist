@@ -95,10 +95,10 @@ test("the compute manager allots, a path's job runs only inside its share, a pat
   const gave = (await command("dean", "allot", "strips", "local:8", "kaggle", "--minutes", "20", "--say", "Kaggle for the long runs")).out
   expect(gave).toMatch(/^"strips" may now use: this computer \(8 cores\), Kaggle, until \d\d:\d\d\.\nThis computer has \d+ cores: 8 are given to the 1 path at work/)
   const answered = await asking
-  expect(answered.exit).toBe(0); expect(answered.out).toMatch(/^You were given: this computer \(8 cores\), Kaggle, until \d\d:\d\d\. Written as: local:8 kaggle\. The compute manager says: Kaggle for the long runs\. Start this work as jobs/)
+  expect(answered.exit).toBe(0); expect(answered.out).toMatch(/^You were given: this computer \(8 cores\), Kaggle, until \d\d:\d\d\. Written as: local:8 kaggle\. The compute manager says: Kaggle for the long runs\. On Kaggle: Each job there has a machine of 4 processor cores to itself, and Kaggle runs at most 5 jobs on processors at once: more are refused \("Maximum batch CPU session count of 5 reached"\)\. Several runs can share one job's 4 cores\. Start this work as jobs/)
   // and it is told to start that work as jobs: a path given 12 cores ran 12 programs in its own shell, was listed as
   // running no job, and lost 6 of them to the next path that asked (a live run, 2026-12-18)
-  expect(answered.out).toEndWith("Start this work as jobs (roguescientist compute batch, or submit): what you start in your own shell is seen by nobody, and machines that look unused are given to the next path that asks.\n")
+  expect(answered.out).toEndWith("Start this work as jobs (roguescientist compute batch, or submit): what you start in your own shell is not tracked as a Compute job, and machines with no jobs running look idle to the next path that asks.\n")
   // the path that was answered has heard it; a change it did not ask for is said with its next command, once
   expect((await command("path", "jobs")).err).not.toContain("changed this path's compute")
   await command("lead", "allot", "strips", "kaggle")
@@ -229,11 +229,13 @@ test("a path at work hears at once what concerns its machines: a change it did n
     setShare(store, "cut", { lead: "lead", path: "register-bound", machines: [{ id: "local", cores: 6 }], at, changedAt: at, until: at + 12 * 60_000 })
     setShare(store, "asked", { lead: "lead", path: "near-cap", machines: [{ id: "local", cores: 6 }], at, changedAt: at, until: at + 15 * 60_000 })
     changeAsks(store, "lead", () => [{ id: "a1", from: "asked", path: "near-cap", text: "6 runs, 15 min", at: at - 6000, answeredAt: at }])
-    const cut = shareNews(store, "lead", "cut", shareOf(store, "cut")!.share, at + 1000)!
-    expect(cut.text).toBe('The compute manager changed this path\'s machines at 17:55, and not on an ask of yours: it now has this computer (6 cores) until 18:07. Run no more than that from now on, also in your own shell, where nobody sees what runs. roguescientist compute ask "what runs, how many at the same time, for about how long" asks for other or more.')
-    expect(shareNews(store, "lead", "asked", shareOf(store, "asked")!.share, at + 1000)).toBeUndefined()
+    // read as stored: shareOf reads it at the real time, and from 18:07 that day the time it was given for was over
+    const stored = (id: string) => store.get<Share>(`compute:share:${id}`, null as unknown as Share)
+    const cut = shareNews(store, "lead", "cut", stored("cut"), at + 1000)!
+    expect(cut.text).toBe('The compute manager changed this path\'s machines at 17:55, and not on an ask of yours: it now has this computer (6 cores) until 18:07. Run no more than that from now on, also in your own shell, outside Compute jobs. roguescientist compute ask "what runs, how many at the same time, for about how long" asks for other or more. This needs no answer, and your reports leave it out.')
+    expect(shareNews(store, "lead", "asked", stored("asked"), at + 1000)).toBeUndefined()
     cut.told()
-    expect(shareNews(store, "lead", "cut", shareOf(store, "cut")!.share, at + 2000)).toBeUndefined()
+    expect(shareNews(store, "lead", "cut", stored("cut"), at + 2000)).toBeUndefined()
     // and the end of its time, once: what it held is said, and that its jobs go on
     const over = standsNow(store.get("compute:share:cut", null as unknown as Share), at + 13 * 60_000)
     expect(over).toMatchObject({ machines: [], freedAt: at + 12 * 60_000, freed: [{ id: "local", cores: 6 }] })
@@ -272,11 +274,16 @@ test("the standing says what the programs of each path keep busy, measured, also
     "  13    11  45.0 /usr/bin/awk -f x.awk",
     "  20    10   3.0 /x/bin/roguescientist compute shares ROGUESCIENTIST_SESSION_ID=agent",
     "  21    20  40.0 /bin/ps -A -E",
+    "  22    20  25.0 /x/bun /x/src/cli.ts ROGUESCIENTIST_SESSION_ID=agent",
     "  30     1   1.0 /x/bun /x/src/compute/worker.ts ROGUESCIENTIST_SESSION_ID=agent",
     "  31    30  90.0 /bin/sh -c ./anneal",
+    "  35     1   2.0 /x/bun /x/src/main.tsx",
+    "  36    35   0.0 /bin/sh -c python3 search.py",
+    "  37    36  80.0 /usr/bin/python3 search.py ROGUESCIENTIST_SESSION_ID=built",
     "  40     1  70.0 /usr/bin/yes",
   ].join("\n"))
   expect(tree.get("agent")).toEqual({ cores: 2.33, programs: 3, outsideCores: 1.43, outside: 2 })
+  expect(tree.get("built")).toEqual({ cores: 0.8, programs: 1, outsideCores: 0.8, outside: 1 })
   expect(busy.get("job")).toEqual({ cores: 1.015, programs: 2, outsideCores: 0.02, outside: 1 })
   const store = new Store(join(home, "roguescientist.db"))
   try {
@@ -284,7 +291,8 @@ test("the standing says what the programs of each path keep busy, measured, also
     store.saveSession(session("lead", { space: "laboratory", status: "idle" }))
     store.saveSession(session("cut", { parentId: "lead", title: "↳ register-bound · q", createdAt: now - 16 * 60_000 }))
     store.saveSession(session("nested", { parentId: "cut" }))
-    setShare(store, "cut", { lead: "lead", path: "register-bound", machines: [{ id: "local", cores: 6 }], at: now })
+    // given when it began, as in the run this was seen in
+    setShare(store, "cut", { lead: "lead", path: "register-bound", machines: [{ id: "local", cores: 6 }], at: now - 16 * 60_000 })
     for (const n of ["a", "b", "c", "d", "e"]) { store.saveSession(session(`old-${n}`, { parentId: "lead", status: "idle", title: `↳ old-${n} · q` })); setShare(store, `old-${n}`, { lead: "lead", path: `old-${n}`, machines: [], at: now }) }
     const lines = sharesNowLines(sharesNow(store, "lead", [], [], now, busy), 15)
     // a path running no job is not taken for idle: in a live run the manager gave away 6 of 12 cores that 12 programs used
@@ -423,6 +431,34 @@ test("how the paths use what they were given is said in numbers: what runs nothi
   } finally { store.close() }
 })
 
+// Santa, r12, 2026-12-18: a path given 14 cores 75 seconds before was said to have "started none in the 5 min since it
+// began", and the manager took 4 back with "no job has started in 5 min"; two paths that failed on one agent and were
+// started again on another were said both at work and ended; and "1 are given to none".
+test("what runs nothing is counted from when its machines were given, a name at work is not said as ended, and one core is", () => {
+  const store = new Store(join(home, "roguescientist.db")), now = Date.now(), min = 60_000
+  try {
+    store.saveSession(session("lead", { space: "laboratory", status: "idle" }))
+    store.saveSession(session("lns-old", { parentId: "lead", createdAt: now - 6 * min, status: "failed" }))
+    store.saveSession(session("lns", { parentId: "lead", createdAt: now - 5 * min }))
+    store.saveSession(session("scan", { parentId: "lead", createdAt: now - 5 * min }))
+    store.saveSession(session("gone", { parentId: "lead", createdAt: now - 9 * min, status: "idle" }))
+    setShare(store, "lns-old", { lead: "lead", path: "native-lns", machines: [], at: now - 6 * min })
+    setShare(store, "lns", { lead: "lead", path: "native-lns", machines: [{ id: "local", cores: 14 }], at: now - 75_000, asked: true })
+    setShare(store, "scan", { lead: "lead", path: "structure-analysis", machines: [], at: now - 5 * min })
+    setShare(store, "gone", { lead: "lead", path: "public-harvest", machines: [], at: now - 9 * min })
+    const used = sharesNow(store, "lead", [], ["local", "kaggle"], now)
+    expect(sharesNowLines(used, 15)).toEqual([
+      "native-lns (at work): has local:14; runs now no job, and has started none in the 1 min since it was given them",
+      "structure-analysis (at work): has none; runs now no job",
+      "Ended, and running nothing: public-harvest.",
+      "This computer has 15 cores: 14 are given to the 2 paths at work, 1 is given to none.",
+      "Given to no path at work: kaggle.",
+    ])
+    expect(unusedLine(used)).toBeUndefined()
+    expect(unusedLine(sharesNow(store, "lead", [], [], now + 2 * min))).toBe("Allotted and running nothing now: native-lns (local:14, no job in the 3 min since it was given them).")
+  } finally { store.close() }
+})
+
 test("what a request for paths leaves unused is said as facts: the models with no path and the machines given to none", () => {
   const store = new Store(join(home, "roguescientist.db")), now = Date.now(), min = 60_000
   try {
@@ -483,13 +519,15 @@ test("what the work was made of while the best stood: how long the jobs ran and 
     ]
     const said = standFacts(store, "lead", since, jobs, 60, now)
     // the machines given to no path and the GPU hours left are the compute manager's: the one that leads reads how the work was done
-    expect(said).toBe("5 jobs ended since then: half of them ran 1.3 s or less, and the longest ran 14 min. None of them asked for a GPU. 2 research paths were started since then, with 16 to 45 minutes each: a path may have 60.")
-    expect(said).not.toMatch(/This computer has|Given to no path|GPU hours/)
+    expect(said).toBe("5 runs ended since then: half of them ran 1.3 s or less, and the longest ran 14 min. 2 research paths were started since then, with 16 to 45 minutes each: a path may have 60.")
+    // nor whether a job asked for a GPU: "None of them asked for a GPU" reached it with a plateau (Santa, r13)
+    expect(said).not.toMatch(/This computer has|Given to no path|GPU|jobs?\b/)
     expect(said).not.toContain("—"); expect(said).not.toMatch(/should|try |consider|could/)
     // one job, one path with the whole of its time, a job that asked for a GPU, and nothing at all
-    expect(standFacts(store, "lead", now - 45 * min, [job("b", 95_000, 10 * min, { needs: "gpu" })], 60, now)).toStartWith("1 job ended since then, after 2 min, and it asked for a GPU. 1 research path was started since then, with 45 minutes: a path may have 60.")
-    expect(standFacts(store, "lead", now - min, [], 60, now)).toStartWith("No job ended since then.")
-    expect(standFacts(store, "lead", now - 400 * min, [job("a", 3 * 3600_000, 10 * min), job("a", 20_000, 9 * min)], 60, now)).toStartWith("2 jobs ended since then: half of them ran 20 s or less, and the longest ran 3 h. None of them asked for a GPU. 3 research paths were started since then, with 16 to 60 minutes each: a path may have 60.")
+    expect(standFacts(store, "lead", now - 45 * min, [job("b", 95_000, 10 * min, { needs: "gpu" })], 60, now)).not.toContain("GPU")
+    expect(standFacts(store, "lead", now - 45 * min, [job("b", 95_000, 10 * min, { needs: "gpu" })], 60, now)).toStartWith("1 run ended since then, after 2 min. 1 research path was started since then, with 45 minutes: a path may have 60.")
+    expect(standFacts(store, "lead", now - min, [], 60, now)).toStartWith("No run ended since then.")
+    expect(standFacts(store, "lead", now - 400 * min, [job("a", 3 * 3600_000, 10 * min), job("a", 20_000, 9 * min)], 60, now)).toStartWith("2 runs ended since then: half of them ran 20 s or less, and the longest ran 3 h. 3 research paths were started since then, with 16 to 60 minutes each: a path may have 60.")
   } finally { store.close() }
 })
 
@@ -531,3 +569,68 @@ test("the paths at work are counted without the survey and the views Rogue Scien
   expect(exploringSaid([...own, ...four, ...ended])).toBe("At work now: 4 of the 7 paths started. Their paths ended, and they have none now: glm-5.3.")
   expect(exploringSaid([...own, ...four, ended[1]!])).toBe("At work now: 4 of the 5 paths started.")
 })
+
+test("sharesNow uses its explicit now for expiring shares, and goal/modelsLeft exclude the compute manager", async () => {
+  const store = new Store(join(home, "roguescientist.db"))
+  const t0 = Date.now()
+  try {
+    store.saveSession(session("lead", { space: "laboratory", status: "idle", provider: "claude", model: "opus", createdAt: t0 - 60_000 }))
+    store.saveSession(session("mgr", { parentId: "lead", title: MANAGER_TITLE, provider: "claude", model: "haiku", status: "working", createdAt: t0 - 30_000 }))
+    store.saveSession(session("p1", { parentId: "lead", title: "↳ strips · try strips", provider: "codex", model: "gpt-a", status: "working", createdAt: t0 - 20_000 }))
+    setManager(store, "lead", "mgr")
+    setShare(store, "p1", { lead: "lead", path: "strips", machines: [{ id: "local", cores: 4 }], at: t0, until: t0 + 10 * 60_000 })
+    store.set("offered:lead", [
+      { id: "claude", name: "Claude", models: ["opus", "haiku"] },
+      { id: "codex", name: "Codex", models: ["gpt-a"] },
+    ])
+    store.set("kept:lead", { objective: "lower score", since: t0 - 60_000, until: t0 + 60 * 60_000 })
+    // deterministic expiry relative to explicit `now`
+    expect(sharesNow(store, "lead", [], [], t0 + 5 * 60_000).localCores).toBe(4)
+    expect(sharesNow(store, "lead", [], [], t0 + 15 * 60_000).localCores).toBe(0)
+    // modelsLeft does not count the compute manager's provider/model as having had a path
+    expect(modelsLeft(store, "lead", t0 - 60_000, t0)).toEqual(["Signed in and with no path: claude."])
+  } finally { store.close() }
+  // roguescientist goal hides compute-manager from Sub agents and does not count it as a claude path
+  const goal = await roguescientist("lead", "goal")
+  expect(goal.exit).toBe(0)
+  expect(goal.out).toContain("No path yet in this goal for: claude.")
+  expect(goal.out).toContain("Sub agents: strips (codex gpt-a) at work.")
+  expect(goal.out).not.toContain("compute-manager")
+  // when the compute manager is given up (fallback), compute mine and ask truthfully say the lead allots
+  const fb = new Store(join(home, "roguescientist.db"))
+  try { setManager(fb, "lead", undefined); setManagerNone(fb, "lead", true) } finally { fb.close() }
+  expect((await command("lead", "mine")).out).toContain("You lead this work: compute is yours to allot")
+  expect((await command("lead", "ask", "more")).err).toContain("You lead this work: compute is yours to allot")
+}, 30_000)
+
+// A path given 8 cores started 12 jobs at once (Santa, r16, 2026-12-19): it was told so at submit, and nothing held it
+// to the 8. No more of a path's jobs run on this computer at once than the cores it was given.
+test("a path runs no more jobs on this computer at once than the cores it was given: one more is refused, and a batch starts what fits", async () => {
+  const store = new Store(join(home, "roguescientist.db"))
+  try {
+    store.saveSession(session("lead", { space: "laboratory", status: "idle" }))
+    store.saveSession(session("path", { parentId: "lead", title: "↳ strips · try strips" }))
+    store.saveSession(session("other", { parentId: "lead", title: "↳ frames · try frames" }))
+    setShare(store, "path", { lead: "lead", path: "strips", machines: [{ id: "local", cores: 2 }], at: Date.now() - 1000 })
+    setShare(store, "other", { lead: "lead", path: "frames", machines: [{ id: "local", cores: 1 }], at: Date.now() - 1000 })
+  } finally { store.close() }
+  const long = [process.execPath, "-e", "await Bun.sleep(20000)"]
+  // two of three experiments fit in 2 cores: those two start, and the third is refused with why
+  const batch = await command("path", "batch", "--name", "seeds", "--json", "--seconds", "1", "--vary", "s=1,2,3", "--", ...long, "{s}")
+  const rows = JSON.parse(batch.out)
+  expect(rows.experiments).toHaveLength(2)
+  expect(rows.refused).toEqual([{ label: expect.any(String), why: expect.stringContaining("beyond the cores this path was given here") }])
+  // with both cores in use, one more job is refused and nothing is started
+  const more = await command("path", "submit", "--", ...long)
+  expect(more.exit).not.toBe(0)
+  expect(more.err).toContain('This path ("strips") was given 2 cores of this computer and 2 of its jobs run here now: one more would run beyond them.')
+  expect(more.err).toContain("roguescientist compute ask"); expect(more.err).toContain("Nothing was started.")
+  // another path's jobs are its own: its one core is free
+  const theirs = await command("other", "submit", "--json", "--", process.execPath, "-e", "console.log(1)")
+  expect(theirs.exit).toBe(0)
+  // given more, the path starts more
+  const again = new Store(join(home, "roguescientist.db"))
+  try { setShare(again, "path", { lead: "lead", path: "strips", machines: [{ id: "local", cores: 4 }], at: Date.now() }) } finally { again.close() }
+  expect((await command("path", "submit", "--json", "--", process.execPath, "-e", "console.log(1)")).exit).toBe(0)
+  for (const id of rows.experiments.map((e: { id: string }) => e.id)) await command("path", "stop", id)
+}, 60_000)

@@ -33,7 +33,10 @@ export function busyBySession(table?: string): Map<string, SessionBusy> {
   let text = table
   if (text === undefined) {
     try {
-      const read = Bun.spawnSync(["/bin/ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pcpu=,command="], { env: { ...toolEnv(), LC_ALL: "C" }, timeout: 5000, stdout: "pipe", stderr: "ignore" })
+      const cmd = process.platform === "linux"
+        ? ["ps", "aeww", "-o", "pid=,ppid=,pcpu=,args="]
+        : ["/bin/ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pcpu=,command="]
+      const read = Bun.spawnSync(cmd, { env: { ...toolEnv(), LC_ALL: "C" }, timeout: 5000, stdout: "pipe", stderr: "ignore" })
       if (!read.success) return out
       text = read.stdout.toString()
     } catch { return out }
@@ -53,15 +56,17 @@ export function busyBySession(table?: string): Map<string, SessionBusy> {
   const agent = (r: Row) => /^(claude|codex|opencode|gemini|antigravity)$/.test(r.program.split("/").at(-1) ?? "")
   const worker = (r: Row) => /compute\/worker\.ts/.test(r.all)
   const ours = (r: Row) => /\/bin\/roguescientist|src\/main\.tsx/.test(r.all)
+  const cli = (r: Row) => /\/bin\/roguescientist\b/.test(r.all) && !!r.session
   for (const r of rows) {
     if (!(r.cpu > 0) || agent(r) || worker(r) || ours(r)) continue
     // whose it is: its own, or that of the nearest process above it that says, through a job's program or the worker
     let session = r.session, job = r.job, mine = true
-    for (let up = r.ppid ? byPid.get(r.ppid) : undefined, n = 0; !session && up && n < 64; up = up.ppid ? byPid.get(up.ppid) : undefined, n++) {
+    for (let up = r.ppid ? byPid.get(r.ppid) : undefined, n = 0; up && n < 64; up = up.ppid ? byPid.get(up.ppid) : undefined, n++) {
       if (up.job || worker(up)) job = true
       // started by a command of Rogue Scientist, such as the process table read for compute shares: not the path's work
-      if (ours(up) && !job) { mine = false; break }
-      session = up.session
+      if ((!session ? ours(up) : cli(up)) && !job) { mine = false; break }
+      if (!session && up.session) session = up.session
+      if (session && (job || agent(up))) break
     }
     if (!session || !mine) continue
     const was = out.get(session) ?? { cores: 0, programs: 0, outsideCores: 0, outside: 0 }
@@ -110,6 +115,9 @@ const clockAt = (ms: number) => { const d = new Date(ms); return `${String(d.get
  * All the compute there is, for the agent that plans who runs where: each machine with what it has, what it costs,
  * how a job is sent to it, and for this computer what it is doing now. Facts in a list; which path gets which
  * machine and how much of it is the orchestrator's plan, made from this before the paths start.
+ * No agent is given it since 2026-12-18: the one that leads was, and sent jobs to Kaggle itself as it showed how,
+ * where a compute manager gives the paths their machines (src/boot.ts). The manager reads what stands from
+ * roguescientist compute shares and now.
  */
 /**
  * Where a problem and its data can be looked up from here, for an agent that was told only the problem's name: the
@@ -126,6 +134,13 @@ export function lookups(resources: ComputeResource[]): string {
 }
 
 const hoursWords = (n: number) => (Math.round(n * 10) / 10).toString()
+/**
+ * How many runs a Kaggle job holds and how many jobs run there at once: said where Kaggle is given. Measured: 30 Kaggle
+ * jobs of earlier runs each reported 4 processor cores, and a path given Kaggle sent 14 jobs of one core each at once,
+ * of which Kaggle refused 5 with "Maximum batch CPU session count of 5 reached" (Santa, r14, 2026-12-19). The
+ * compute manager had been told neither, and gave Kaggle for 14 single-core shards.
+ */
+export const KAGGLE_AT_ONCE = 'Each job there has a machine of 4 processor cores to itself, and Kaggle runs at most 5 jobs on processors at once: more are refused ("Maximum batch CPU session count of 5 reached"). Several runs can share one job\'s 4 cores.'
 export function computeMap(resources: ComputeResource[], leases: ComputeRuntime[], now?: MachineNow, at = Date.now(), hfHeld = 0, colab: { held: number; rates: Record<string, number> } = { held: 0, rates: {} }): string {
   const lines: string[] = []
   const gpusOf = (r: ComputeResource) => (r.accelerators ?? []).filter(a => a.id !== "cpu" && a.eligible !== false).map(a => a.label)
@@ -138,7 +153,7 @@ export function computeMap(resources: ComputeResource[], leases: ComputeRuntime[
     if (r.status !== "available") { lines.push(`- ${r.label}: ${r.status === "connect" ? "not signed in, so not usable now" : "not set up"}.`); continue }
     const held = leases.filter(l => l.provider === r.id && (l.status === "ready" || l.status === "allocating") && l.deadlineAt > at)
     const gpus = gpusOf(r)
-    if (r.id === "kaggle") lines.push(`- Kaggle (--runtime kaggle): signed in and costs nothing. A machine apart from this one, ${gpus.length ? `with a GPU when the job asks for one (--needs gpu, ${r.gpuHoursLeft !== undefined && r.gpuHoursAllowed !== undefined ? `from the account's weekly GPU hours: ${hoursWords(r.gpuHoursLeft)} of ${hoursWords(r.gpuHoursAllowed)} hours are left this week` : "within the account's weekly GPU hours"})` : "processors only"}. The job's files are sent there (name them with --input, up to 1 GB) and what it writes comes back (--output). Data that Kaggle holds already need not be sent: --competition NAME attaches a competition's own files and --dataset OWNER/NAME a dataset, under /kaggle/input (the job's log begins with the path of each file). It has no network, so it has what Kaggle's Python image has. It starts in minutes, not seconds: it suits long runs beside the work here, not a quick try. roguescientist compute stop ends a job there by removing its notebook, so nothing of a stopped job comes back.`)
+    if (r.id === "kaggle") lines.push(`- Kaggle (--runtime kaggle): signed in and costs nothing. ${KAGGLE_AT_ONCE} A machine apart from this one, ${gpus.length ? `with a GPU when the job asks for one (--needs gpu, ${r.gpuHoursLeft !== undefined && r.gpuHoursAllowed !== undefined ? `from the account's weekly GPU hours: ${hoursWords(r.gpuHoursLeft)} of ${hoursWords(r.gpuHoursAllowed)} hours are left this week` : "within the account's weekly GPU hours"})` : "processors only"}. The job's files are sent there (name them with --input, up to 1 GB) and what it writes comes back (--output). Data that Kaggle holds already need not be sent: --competition NAME attaches a competition's own files and --dataset OWNER/NAME a dataset, under /kaggle/input (the job's log begins with the path of each file). It has no network, so it has what Kaggle's Python image has. It starts in minutes, not seconds: it suits long runs beside the work here, not a quick try. roguescientist compute stop ends a job there by removing its notebook, so nothing of a stopped job comes back.`)
     else if (r.id === "hf") {
       const usd = (n: number) => "$" + (n > 0 && n < 0.01 ? n.toFixed(4) : n.toFixed(2))
       const how = "(--runtime hf --flavor NAME --image IMAGE --minutes N)"

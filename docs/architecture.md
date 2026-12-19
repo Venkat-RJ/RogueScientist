@@ -107,7 +107,9 @@ gated only by structural preconditions in
   the paths. It gives machines to work that is ready: its turns begin with
   what a path asks for (`compute ask`), and it answers for that piece of work
   and its length (`compute allot --minutes`). It is told nothing when a path
-  starts or ends. The lead hears none of that. It is
+  starts or ends. A path runs no more jobs on this computer at once than the
+  cores it was given (`localRoom` in `src/compute/share.ts`); one more is
+  refused, and a batch starts what fits. The lead hears none of that. It is
   not listed among the sub agents, and it writes no prose: its commands are
   its record.
 - Lead turns wake on actionable events: path end/failure, real

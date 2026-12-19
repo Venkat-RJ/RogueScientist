@@ -51,7 +51,9 @@ run several jobs in parallel with `roguescientist compute batch`. Agents with
 `wait_for_job` can wait for multiple job IDs in one call. Other agents can use
 `roguescientist compute wait ID [ID ...]`.
 
-The lead decides what is studied and writes no machines into a task. The
+The lead decides what is studied and writes no machines into a task. It is
+given no list of the machines and is told to start no compute job itself:
+work that needs machines goes to a path. The
 compute manager gives machines to work that is ready to run
 (`src/collab/manager.ts`, `src/compute/share.ts`). It is one conversation of
 the lead's agent, on that agent's model with the lowest list price.
@@ -63,6 +65,10 @@ the lead's agent, on that agent's model with the lowest list price.
   --minutes N`: machines for that piece of work and its length. When the time
   is over the machines are free again by themselves; a job that runs then
   goes on to its end, and the next piece of work is asked for.
+- Its first turn holds the list of every machine: what each has, costs and
+  suits, and for Kaggle that each job has a machine of 4 processor cores and
+  at most 5 run on processors at once. A path given Kaggle is told the same
+  with its answer.
 - The manager's turns begin with an ask and with nothing else. It is there
   from the first path on and is not told when a path starts or ends. Each ask
   comes with how every path stands, including what each path's programs keep

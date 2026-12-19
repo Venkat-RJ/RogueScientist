@@ -688,10 +688,14 @@ export class Helpers {
   private held(lead: LiveSession, asks: HelperAsk[]): string[] {
     let missing: string[] = []
     try { missing = this.gate?.(lead, asks) ?? [] } catch { /* a gate that cannot look holds nothing back */ }
-    // Compute is the compute manager's to give (collab/manager.ts), so a path may be asked for with none named. A
-    // share that was named and cannot be read still holds the request back: started with it, the path would run nowhere.
-    const unshared = asks.filter(a => a.path && a.compute).flatMap(a => { const read = parseShare(a.compute); return "error" in read ? [`"${a.path}": ${read.error}`] : [] })
-    if (unshared.length) missing.push(`compute that can be read where a request names it (${SHARE_FORM}), or none named. ${unshared.join(" ")}`)
+    // Where a compute manager gives the machines (collab/manager.ts) a path may be asked for with none named. Where
+    // none does (outside the Laboratory, or its manager was given up) the one that leads names each path's compute, as
+    // before: started with none named, a path there was told of a compute manager that was not there (2026-12-18). A
+    // share that was named and cannot be read holds the request back either way: started with it, the path would run nowhere.
+    let managed = false
+    try { managed = !!this.manager.takes(lead.record.id) } catch { /* as where none is */ }
+    const unshared = asks.filter(a => a.path && (a.compute || !managed)).flatMap(a => { const read = parseShare(a.compute); return "error" in read ? [`"${a.path}": ${a.compute ? read.error : "none was given"}`] : [] })
+    if (unshared.length) missing.push(managed ? `compute that can be read where a request names it (${SHARE_FORM}), or none named. ${unshared.join(" ")}` : `the compute each path may use, on its request as compute="..." (${SHARE_FORM}). ${unshared.join(" ")}`)
     // a task of one word is no task: a path sees nothing of the conversation that asked (core/handoff.ts)
     const bare = asks.filter(a => a.path && oneWordTask(a.task))
     if (bare.length) missing.push(`a task for ${list(bare.map(a => `"${a.path}"`))}: ${bare.length > 1 ? "each was" : "it was"} given one word (${list([...new Set(bare.map(a => `"${oneLine(a.task, 40)}"`))])}), and a path sees nothing of this conversation, so its task is all it is told`)
@@ -754,6 +758,9 @@ export class Helpers {
     const further = this.depth(lead) === 0
     let share: Share | undefined
     try { share = shareOf(this.lab.store, selfId)?.share } catch { /* told without it */ }
+    // where a compute manager gives this work its machines
+    let managed = false
+    try { managed = !!this.manager.takes(lead.record.id) } catch { /* told as where none is */ }
     // a path of the one that leads, while its goal is open, goes on after each report (goesOn)
     const goesOn = !!ask.path && !lead.record.parentId && this.lab.spaceOf(lead) === "laboratory" && !!kept.get(lead.record.id)?.objective
     return [
@@ -765,17 +772,29 @@ export class Helpers {
         `Before running an idea, use roguescientist ideas "question or idea" --as ${selfId}. This shows other paths and related attempts. Whether yours is the same experiment or another is yours to judge. No approval is needed.`,
         "## Experiments",
         KEEP_TOGETHER,
-        ...(machine ? [machine] : []),
+        // what stands free on the machines is for one that has no share to keep to: a path that holds none at the start
+        // read "Standing idle: This Mac has about 14 of its 15 processor cores free" beside it, started 14 programs in
+        // its own shell and asked nobody (a fresh live run, 2026-12-18)
+        ...(machine && !(share && !share.machines.length && managed) ? [machine] : []),
         // Until 2026-12-18 it ended "keep it busy while work waits", and half of 981 jobs of one run ended within 1.3
         // seconds: a path asked to keep its machines busy runs something. What its work needs is its own to say.
         ...(share ? [share.machines.length
-          ? `Yours for this path: ${shareText(share.machines)}. Run only there. roguescientist compute mine says what you have, and roguescientist compute ask "what you need and why" asks the compute manager, another agent, for other or more.`
+          ? `Yours for this path: ${shareText(share.machines)}. Run only there. roguescientist compute mine says what you have, and roguescientist compute ask "what runs, how many at the same time, for about how long" asks ${managed ? "the compute manager, another agent," : "the one that leads this work"} for other or more.`
           // No machine at the start where a manager works: it gives machines to work that is ready (compute/share.ts).
-          : `You hold no machine at the start. A compute manager, another agent, gives machines to work that is ready to run: when you have something to run, say what it is, roguescientist compute ask "what runs, how many at the same time, for about how long". It answers in seconds, for that piece of work and its length, and the next piece is asked for the same way. roguescientist compute mine says what you hold.`] : []),
-        `Run searches longer than a few seconds through Compute. For scored work use roguescientist score add --path ${ask.path} --note "what changed" for every attempt. Include --score VALUE only for the shared measure.`,
+          // Ready means written and tried: in a run of 2026-12-18 (Santa, r12) a path asked for 14 cores, was given them in
+          // 4 seconds, and wrote and built its program for 5 minutes before it started anything on them. The other way
+          // round, in r13 to r16 (2026-12-19) this computer averaged 4 to 8 of its 15 cores busy, and nearly every sample
+          // with it idle had 3 to 9 paths at work writing or reading code: each stopped all runs while it wrote the next
+          // program. That is said as a fact; whether a run goes on beside the writing is the path's to decide.
+          : `You hold no machine at the start. A compute manager, another agent, gives machines to work that is ready to run: when a program is written and has run on a small case, say what is to run, roguescientist compute ask "what runs, how many at the same time, for about how long". It answers in seconds, for that piece of work and its length, and the next piece is asked for the same way. In an earlier run a path asked first, was given 14 cores, and wrote its program for 5 minutes while they stood unused. Programs you start in your own shell use this computer's cores as jobs do, so they are asked for too. No more of your jobs run on this computer at once than the cores you were given. While you write or read code, a longer run of your best program can go on beside it, and is asked for the same way: in the last runs this computer stood about half unused while every path was writing or reading code. roguescientist compute mine says what you hold.`] : []),
+        // A path stopped its programs with pkill NAME, where other paths run programs of the same names (Santa, r13, 2026-12-19).
+        `Run searches longer than a few seconds through Compute. Stop a program you started by its process id, never by name: other paths run programs of the same names. For scored work use roguescientist score add --path ${ask.path} --note "what changed" for every attempt. Include --score VALUE only for the shared measure.`,
         ...(further ? [`In a decision file for roguescientist compute submit --decision, "session" is "${lead.record.id}" (the conversation that leads this research) and "helpers" is ["${selfId}"] (you).`] : []),
         "## Reporting",
         "Begin with what you learned, where to check it (rows or files) and what remains uncertain. Distinguish a failed test from evidence against an idea.",
+        // Reports reach the one that leads, which reads nothing of machines (decision 93); in a run of 2026-12-19 (Santa,
+        // r13) two said "hold no machines" and "this path has had no machine since 00:26".
+        ...(managed ? ["Leave machines out of a report: they are the compute manager's to give, and the one that leads reads nothing of them. What you need to run is asked of the manager."] : []),
         goesOn
           ? `Your first reply without tool requests ends this turn and records your report for ${asker}. Report new findings as you learn them. While the goal is open your path continues after reports. A turn that runs nothing can end it.`
           : "Your work continues while you use tools. The first reply without tools ends it. Report the result when done or nearly out of time.",
@@ -867,8 +886,11 @@ export class Helpers {
         target: { provider: provider.id, model: ask.model ?? this.lab.usualFor(provider.id, "paths") ?? (provider.kind === "model" ? this.defaultModel(provider.id) : undefined), ...(ask.effort ? { effort: ask.effort } : {}) }, cwd: lead.record.cwd, title: `↳ ${ask.path ? `${ask.path} · ` : ""}${titleFrom(own[i]!.startsWith("… ") ? own[i]! : ask.task)}`, parentId: leadId, role: "helper", permissionMode: lead.permissionMode,
       })
       // the share of a path is kept where its jobs are checked against it (roguescientist compute submit reads it)
-      // with no compute named it starts with no machine, and the compute manager gives it its share (saidStarted)
-      const read = ask.path && !lead.record.parentId ? (ask.compute ? parseShare(ask.compute) : { machines: [] }) : undefined
+      // with no compute named it starts with no machine where a compute manager gives it machines when it asks;
+      // elsewhere the one that leads names it (held)
+      let managed = false
+      try { managed = !!this.manager.takes(leadId) } catch { /* as where none is */ }
+      const read = ask.path && !lead.record.parentId ? (ask.compute || !managed ? parseShare(ask.compute) : { machines: [] }) : undefined
       // A path whose share could not be kept is not started: started all the same, its jobs were checked against
       // nothing and went to whatever machine was free (an outside review, 2026-12-15). The one that leads is told.
       if (read && !("error" in read)) {

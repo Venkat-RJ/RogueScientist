@@ -1974,7 +1974,7 @@ describe("the pane Rogue Scientist opens for a board", () => {
     await core.shutdown(); core.store.close()
   }, 90_000)
 
-  test("a pane of a board is kept across a restart, and one whose conversation is unknown is still a pane", () => {
+  test("a pane of a board is kept across a restart, and one whose conversation is unknown is still a pane", async () => {
     Object.assign(process.env, { ROGUESCIENTIST_HOME: tempDir("roguescientist-boot-"), ROGUESCIENTIST_PROVIDERS: "sim", ROGUESCIENTIST_DISCOVERY: "off", ROGUESCIENTIST_SIM_SPEED: "200" })
     const core = boot({ cwd: tempDir(), ui: true }), ws = core.workspace
     ws.bounds = { x: 0, y: 0, w: 160, h: 44 }
@@ -1982,7 +1982,7 @@ describe("the pane Rogue Scientist opens for a board", () => {
     expect("refused" in made).toBe(false)
     const saved = JSON.parse(JSON.stringify(ws.state))
     expect(JSON.stringify(saved)).toContain('"type":"board","sessionId":"s-gone"')
-    core.store.close()
+    await core.shutdown(); core.store.close()
   })
 })
 

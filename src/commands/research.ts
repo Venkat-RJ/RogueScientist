@@ -11,6 +11,7 @@ import { machineNow, standsIdle } from "../compute/now"
 import { ComputeService } from "../compute/service"
 import { limitWords, stillReached } from "../core/limits"
 import { agentMark } from "../core/marks"
+import { MANAGER_TITLE, OWN_START } from "../core/name"
 import type { Provider } from "../core/types"
 import { Store } from "../store/db"
 import { Stop, start } from "./errors"
@@ -407,7 +408,7 @@ export async function goalNow(json: boolean, as?: string, cwd?: string): Promise
     if ((await import("../compute/share")).readsMachines(store, found.r.id)) lines.push(...machineLines(running, idle))
     // The sub agents of this conversation, each as it stands. One that fails at its start (a used-up allowance,
     // four seconds in, on 2026-12-07) is otherwise heard of only when the others have finished.
-    const children = store.sessions(500).filter(r => r.parentId === found.r.id).sort((a, b) => a.createdAt - b.createdAt)
+    const children = store.sessions(500).filter(r => r.parentId === found.r.id && r.title !== MANAGER_TITLE).sort((a, b) => a.createdAt - b.createdAt)
     const subs = children.map(r => {
       const working = r.status === "working" || r.status === "waiting", failed = r.status === "error" || (!working && !!r.error)
       const path = /^↳\s*([^·]+?)\s*·/.exec(r.title ?? "")?.[1] ?? r.id
@@ -415,7 +416,7 @@ export async function goalNow(json: boolean, as?: string, cwd?: string): Promise
     })
     // the agents this conversation was offered and has given no path since its goal began
     const offered = store.get<Array<{ id: string; name: string; models?: string[]; router?: boolean }> | null>(`offered:${found.r.id}`, null) ?? []
-    const paths = store.sessions(500).filter(r => r.parentId === found.r.id && r.createdAt >= found.k.since)
+    const paths = store.sessions(500).filter(r => r.parentId === found.r.id && !OWN_START.test(r.title) && r.createdAt >= found.k.since)
     const used = new Set(paths.map(r => r.provider))
     const unused = offered.filter(a => !used.has(a.id)).map(a => {
       const l = store.get<import("../core/types").Limits | null>(`limits:${a.id}`, null)

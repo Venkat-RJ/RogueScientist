@@ -4,6 +4,7 @@ import type { LiveSession } from "./core/session-types"
 import { Collab } from "./collab/runner"
 import { Helpers } from "./collab/helpers"
 import { ORCHESTRATE } from "./collab/prompts"
+import { colabRates } from "./compute/colab"
 import { PATH_MINUTES, SAID_CANNOT, SAID_FINISHED } from "./core/handoff"
 import { clock, clockAt, precise, span } from "./core/format"
 import { ALIVE_MS, Away, closedFor, keepAwake, look, sleptSaid, watchSleep, type Slept } from "./core/awake"
@@ -22,7 +23,6 @@ import { LAB_HINT, REPLY_HINT, latestBoard, latestBrief } from "./core/blocks"
 import { computeCharts } from "./board/compute-scores"
 import { Feed } from "./board/feed"
 import { ComputeService } from "./compute/service"
-import { colabRates } from "./compute/colab"
 import { computeLeft, idleSaid, sharesSaid, standFacts, waitsNow } from "./collab/left"
 import { computeMap, jobsUsed, lookups, nowLine, ranWhere, runningHere, standsIdle, usedSince, type MachineNow, type UsageSample } from "./compute/now"
 import { watchUsage, type MachineUsage } from "./compute/usage"
@@ -108,6 +108,7 @@ export function boot(opts: { cwd: string; ui?: boolean }) {
   const jobsHaveUsed = (since: number, span?: string) => { try { const jobs = compute.listJobs(); return [jobsUsed(jobs, since, Date.now(), availableParallelism(), span), ranWhere(jobs, machines, since, Date.now(), span)].filter(Boolean).join(" ") || undefined } catch { return undefined } }
   /** The connected machines that run nothing now, and that the person requires them at work: said wherever an agent decides what runs next (compute/now.ts). */
   const idleNow = () => { try { return standsIdle(compute.listJobs(), machines, machineNowIs()) } catch { return undefined } }
+  /** Every machine with what it has, costs and suits: said to the compute manager with its first turn (collab/manager.ts), and to no one that runs the research. */
   const computeMapNow = () => {
     const now = machineNowIs()
     const colab = (() => { try { return { held: compute.colabHeld(), rates: colabRates() } } catch { return undefined } })()
@@ -198,7 +199,10 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
     // Entering Laboratory mid-conversation needs the same research rules as starting there.
     const leadInstructions = (id: string, cwd: string, history?: string) => [
       LAB_HINT, SCORE_HINT, experimentSkill, KNOWN_OF_THE_LEAD,
-      ...(helpers?.enabled ? [ORCHESTRATE, computeMapNow()] : []),
+      // No list of the machines with it: in a run of 2026-12-18 (Santa, r12) the one that leads sent two jobs to
+      // Kaggle itself as that list showed how, where a compute manager gives the paths their machines. The person:
+      // "lead shouldnt run jobs" (ORCHESTRATE says so).
+      ...(helpers?.enabled ? [ORCHESTRATE] : []),
       seenHint(boardDir(id)), lookups(machines), history, judgeHint(cwd),
     ].filter(Boolean).join("\n\n")
     // What an agent was told about earlier work is what it builds on, so the person sees it too: a line in the
@@ -540,6 +544,8 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
     }
     // a path that begins is told the same of the last half hour: its agent writes the programs that run here next
     if (helpers) helpers.jobsNow = () => compute.listJobs().filter(j => j.status === "running" || j.status === "queued").map(j => ({ id: j.id, sessionId: j.sessionId, machine: j.provider }))
+    // the compute manager is told every machine with its first turn, as found then (collab/manager.ts)
+    if (helpers) helpers.manager.machines = computeMapNow
     if (helpers) helpers.machine = since => {
       const now = machineNowIs()
       return [now && nowLine(now), since ? usedSince(usageSeen, since, Date.now(), "Since these agents were started") : undefined,
@@ -938,9 +944,10 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
       // not in the middle of a turn, as every ask did until 2026-12-18.
       const leads = leadsNow(ws.state.tabs.flatMap(tab => ws.allPanes(tab)) as Array<{ content: { type: string; sessionId?: string } }>, lab.activeSessions())
       for (const id of leads) {
-        const s = lab.session(id)
-        if (!s || s.record.parentId || s.record.runId || lab.spaceOf(s) !== "laboratory") continue
         try {
+          const s = lab.session(id)
+          // also outside the Laboratory, where no manager is and the ask reaches the one that leads: it reached nobody there
+          if (!s || s.record.parentId || s.record.runId) continue
           // told to a manager of an earlier Rogue Scientist and not answered: its turn ended with the closing, and the
           // ask is said again to this one (a live run: an ask said five seconds before a restart stood open after it)
           const { asks: open, ids, closed } = asksToTell(lab.store, id, bootAt)
@@ -963,10 +970,10 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
       // compute manager when it had not asked, or the time they were given for being over (shareNews). One that is
       // not in a turn reads it with its next compute command.
       for (const id of leads) {
-        const s = lab.session(id)
-        // where a manager gives the machines out, also before it has had a turn in this process (after a restart)
-        if (!s || s.record.parentId || s.record.runId || !helpers?.manager.takes(id)) continue
         try {
+          const s = lab.session(id)
+          // where a manager gives the machines out, also before it has had a turn in this process (after a restart)
+          if (!s || s.record.parentId || s.record.runId || !helpers?.manager.takes(id)) continue
           for (const x of sharesOf(lab.store, id)) {
             if (x.status !== "working") continue
             const news = shareNews(lab.store, id, x.sessionId, x.share)
@@ -978,7 +985,8 @@ Use '${launcher.replaceAll("'", "'\\''")}' for roguescientist commands. See comp
       }
       for (const tab of ws.state.tabs) for (const pane of ws.allPanes(tab)) {
         if (pane.content.type !== "session") continue
-        const id = pane.content.sessionId, s = lab.session(id)
+        let id: string, s: ReturnType<typeof lab.session>
+        try { id = pane.content.sessionId; s = lab.session(id) } catch { continue }
         if (!s || scored.has(id) || s.record.parentId || s.record.runId) continue
         let hasScores = false
         try {

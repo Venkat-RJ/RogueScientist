@@ -56,7 +56,8 @@ beforeEach(async () => {
   toManager = []; toAgent = []; sent = []; managerTakes = true
   // the manager is there, and what it is told is recorded in place of its model reading it
   const helpers = core.helpers!
-  helpers.manager.tell = (leadId: string, text: string, asks?: string[]) => { if (!managerTakes) return false; toManager.push({ lead: leadId, text, ...(asks ? { asks } : {}) }); return true }
+  // only where a real manager would take it: a Laboratory lead whose manager was not given up (takes)
+  helpers.manager.tell = (leadId: string, text: string, asks?: string[]) => { if (!managerTakes || !helpers.manager.takes(leadId)) return false; toManager.push({ lead: leadId, text, ...(asks ? { asks } : {}) }); return true }
   core.lab.tell = (sessionId: string, text: string, opts: { from?: string } = {}) => { toAgent.push({ to: sessionId, text, ...(opts.from ? { from: opts.from } : {}) }) }
   // a message that would begin a turn of an agent, recorded in place of that turn
   core.lab.send = async (sessionId: string, text: string, opts: { from?: string } = {}) => { sent.push({ to: sessionId, text, ...(opts.from ? { from: opts.from } : {}) }) }
@@ -113,6 +114,18 @@ describe("the compute manager's flow, as a live run goes", () => {
     expect(refused.exit).not.toBe(0)
     expect(refused.err).toContain('"scratch-build" is not at work: it has ended, and runs nothing.')
     expect(shareOf(core.store, ended)!.share.machines).toEqual([])
+  }, 40_000)
+
+  // Santa, r14, 2026-12-19: a path given Kaggle sent 14 jobs of one core each at once, and Kaggle refused 5 ("Maximum batch
+  // CPU session count of 5 reached"); each Kaggle job has 4 cores. Neither the path nor the manager had been told.
+  test("a path given Kaggle is told what one job there holds and how many run at once", async () => {
+    const hub = path("pool-lns")
+    const asking = compute(hub, "ask", "14 single-core shards, about 10 minutes", "--seconds", "20")
+    await until(() => toManager.length === 1, 10_000)
+    expect((await compute(manager, "allot", "pool-lns", "kaggle", "--minutes", "10")).exit).toBe(0)
+    const answer = (await asking).out
+    expect(answer).toStartWith("You were given: Kaggle")
+    expect(answer).toContain('On Kaggle: Each job there has a machine of 4 processor cores to itself, and Kaggle runs at most 5 jobs on processors at once: more are refused ("Maximum batch CPU session count of 5 reached").')
   }, 40_000)
 
   test("a path at work hears at once, and once, when the manager changes its machines unasked, and not when the manager repeats its answer", async () => {
@@ -272,6 +285,19 @@ describe("the compute manager's flow, as a live run goes", () => {
     expect(sent[0]).toEqual({ to: lead, text: 'Path "hub-swap" asks you for compute: 8 runs at once, about 10 minutes. It has: none.', from: "path hub-swap" })
     expect(asksOf(core.store, lead)[0]!.toldAt).toBeNumber()
     expect(toManager).toEqual([])
+  }, 40_000)
+
+  test("outside the Laboratory, where no manager is, a path's ask reaches the one that leads as a message from that path", async () => {
+    // it reached nobody there: the loop that passes asks on looked at Laboratory conversations only (2026-12-18)
+    const general = conversation("a plain chat", "idle")
+    core.lab.session(general)!.record.space = "general"; core.store.saveSession(core.lab.session(general)!.record)
+    const p = conversation("↳ sweep · sweep", "working", general)
+    setShare(core.store, p, { lead: general, path: "sweep", machines: [{ id: "local", cores: 2 }], at: Date.now() })
+    const asking = compute(p, "ask", "4 more runs, about 10 minutes", "--seconds", "6")
+    await until(() => sent.some(m => m.to === general), 10_000)
+    expect(sent.find(m => m.to === general)).toEqual({ to: general, text: 'Path "sweep" asks you for compute: 4 more runs, about 10 minutes. It has: local:2.', from: "path sweep" })
+    expect(toManager).toEqual([])
+    await asking
   }, 40_000)
 
   test.skipIf(process.platform !== "darwin")("programs a path runs in its own shell are measured and read by the manager with the next ask", async () => {

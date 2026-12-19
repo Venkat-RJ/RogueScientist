@@ -27,6 +27,7 @@ import { IdeasPane, ideasOfConversation } from "./ideas-pane"
 import { SpentPane } from "./spent-pane"
 import { ideasHead } from "./kit/ideas"
 import { agentMark } from "../core/marks"
+import { MANAGER_TITLE } from "../core/name"
 import { FRAME_MIN_H, FRAME_MIN_W, sectionBottom } from "./kit/section"
 
 /** Below this a pane's contents are not drawn at all: there is no room for them, and layout arithmetic must never go negative. */
@@ -106,8 +107,8 @@ function describe(app: ReturnType<typeof useApp>, pane: Pane, tab: Tab): { title
       return { title: title ?? s?.record.title ?? "", meta: title ? s?.record.title ?? "" : "", kind: "Board", glyph: "▦", tone: s?.record.status === "working" ? "agent" : "faint", busy: false, named: true }
     }
     case "others": {
-      // how many of the agents this conversation brought in are at work now
-      const lead = pane.content.type === "others" ? pane.content.sessionId : "", n = app.lab.activeSessions().filter(s => s.record.parentId === lead && (s.record.status === "working" || s.record.status === "waiting")).length
+      // how many of the agents this conversation brought in are at work now (the compute manager is no sub agent)
+      const lead = pane.content.type === "others" ? pane.content.sessionId : "", n = app.lab.activeSessions().filter(s => s.record.parentId === lead && s.record.title !== MANAGER_TITLE && (s.record.status === "working" || s.record.status === "waiting")).length
       return { title: "Sub agents", meta: n ? `${n} at work side by side` : "none at work", glyph: "◌", tone: n ? "agent" : "faint", busy: false, named: true }
     }
     case "ideas": {

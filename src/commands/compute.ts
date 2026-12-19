@@ -5,7 +5,7 @@ import { ComputeService, money } from "../compute/service"
 import { colabRates } from "../compute/colab"
 import { chooseMachine } from "../compute/choose"
 import { briefOwed } from "../compute/before-job"
-import { busyBySession, coresOf, jobUsed, machineNow, nowLine, standsIdle } from "../compute/now"
+import { KAGGLE_AT_ONCE, busyBySession, coresOf, jobUsed, machineNow, nowLine, standsIdle } from "../compute/now"
 import type { ComputeJob } from "../compute/types"
 import { Store } from "../store/db"
 import { availableParallelism } from "node:os"
@@ -13,7 +13,7 @@ import { pathNews } from "../board/memory"
 import { readScoreFile } from "../board/judge"
 import { lastLocalScore } from "../compute/metrics"
 import { clockAt } from "../core/format"
-import { asksOf, changeAsks, sameMachines, changedUnheard, pathEndedKey, type PathEnded, machineOf, overRefusal, parseShare, pathNamed, refusal, setShare, shareJob, shareOf, sharesNow, sharesNowLines, sharesOf, shareText, shareWritten, standing, SHARE_FORM, type ShareAsk } from "../compute/share"
+import { asksOf, beyondCores, changeAsks, localRoom, sameMachines, changedUnheard, pathEndedKey, type PathEnded, machineOf, overRefusal, parseShare, pathNamed, readsMachines, refusal, setShare, shareJob, shareOf, sharesNow, sharesNowLines, sharesOf, shareText, shareWritten, standing, SHARE_FORM, type ShareAsk } from "../compute/share"
 
 export const COMPUTE_HELP = `roguescientist compute <command> [options]
 
@@ -190,7 +190,7 @@ function parse(command: Command, args: string[]) {
  * 2026-12-18) a path given 12 cores started 12 programs in its own shell six seconds later; the manager read "runs
  * now no job, and has started none in the 8 min since it began" and gave 6 of them to the next path that asked.
  */
-export const AS_JOBS = "Start this work as jobs (roguescientist compute batch, or submit): what you start in your own shell is seen by nobody, and machines that look unused are given to the next path that asks."
+export const AS_JOBS = "Start this work as jobs (roguescientist compute batch, or submit): what you start in your own shell is not tracked as a Compute job, and machines with no jobs running look idle to the next path that asks."
 
 function numberOption(value: string | undefined, name: string): number | undefined {
   if (value === undefined) return undefined
@@ -345,6 +345,19 @@ export async function runComputeCli(args: string[]): Promise<number> {
         } else if (stands.leads && !runtimeId) {
           throw new Error("Name the machine with --runtime (local, kaggle, hf, or the id of a Colab machine): in the Laboratory no machine is chosen for you. roguescientist compute now says what is free. Nothing was started.")
         }
+        // A path's jobs on this computer are held to the cores it was given (localRoom, share.ts): what is left of
+        // them is counted here, and a batch starts as many of its experiments as fit.
+        let room: number | undefined
+        if (stands.held && runtimeId && machineOf(runtimeId) === "local") {
+          const store = new Store()
+          try {
+            const held = localRoom(store, stands.held, service.listJobs().map(j => shareJob(j, coresOf(j))))
+            if (held) {
+              if (held.running >= held.cores) throw new Error(beyondCores(stands.held.share.path, held.cores, held.running))
+              room = held.cores - held.running
+            }
+          } finally { store.close() }
+        }
         if (!runtimeId) {
           const minutes = numberOption(opt("minutes"), "minutes")
           const chosen = needs === "cpu" ? chooseMachine("cpu", minutes, [], []) : chooseMachine("gpu", minutes, await service.discover(project), service.listRuntimes())
@@ -362,6 +375,7 @@ export async function runComputeCli(args: string[]): Promise<number> {
           const idea = opt("name") ?? "batch", batch = `batch-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
           const began = Date.now(), started: Array<{ label: string; job: ComputeJob }> = [], refused: Array<{ label: string; why: string }> = []
           for (const v of variants) {
+            if (room !== undefined && started.length >= room) { refused.push({ label: v.label, why: `beyond the cores this path was given here: start it when one of its jobs ends, or ask for more with roguescientist compute ask` }); continue }
             try {
               started.push({ label: v.label, job: await service.submit({
                 project, argv: v.argv, name: `${idea} · ${v.label}`, runtimeId, batch: { id: batch, name: idea, label: v.label },
@@ -444,7 +458,12 @@ export async function runComputeCli(args: string[]): Promise<number> {
           const unknown = "Rogue Scientist cannot tell which conversation this is. Add --as with your conversation's id (it is in your task)."
           if (command === "mine") {
             if (stands.manages) { print("You manage the compute of this work: roguescientist compute shares says how every path stands, and roguescientist compute allot PATH MACHINES sets a path's share.\n"); return 0 }
-            if (stands.leads) { print("You lead this work. A compute manager, another agent, gives the paths their machines: roguescientist compute shares says how every path stands.\n"); return 0 }
+            if (stands.leads) {
+              print(readsMachines(store, stands.leads)
+                ? "You lead this work: compute is yours to allot (roguescientist compute shares, roguescientist compute allot PATH MACHINES).\n"
+                : "You lead this work. A compute manager, another agent, gives the paths their machines: roguescientist compute shares says how every path stands.\n")
+              return 0
+            }
             if (!stands.held) throw new Error(me ? "No compute was allotted to this conversation." : unknown)
             const { share } = stands.held
             // what stands given to no path is said with it: a path that knows only its own share sizes its work to
@@ -459,7 +478,11 @@ export async function runComputeCli(args: string[]): Promise<number> {
             return 0
           }
           if (command === "ask") {
-            if (!stands.held) throw new Error(stands.manages ? "You manage the compute of this work: it is yours to allot, and there is no one to ask." : stands.leads ? "You lead this work, and its paths ask the compute manager: there is nothing for you to ask." : me ? "No compute was allotted to this conversation, so there is no share to ask about." : unknown)
+            if (!stands.held) throw new Error(stands.manages
+              ? "You manage the compute of this work: it is yours to allot, and there is no one to ask."
+              : stands.leads
+                ? (readsMachines(store, stands.leads) ? "You lead this work: compute is yours to allot, and there is no one to ask." : "You lead this work, and its paths ask the compute manager: there is nothing for you to ask.")
+                : me ? "No compute was allotted to this conversation, so there is no share to ask about." : unknown)
             const { share } = stands.held
             const ask: ShareAsk = { id: "ask-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), from: stands.held.owner, path: share.path, text: ids.join(" ").replace(/\s+/g, " ").trim().slice(0, 600), at: Date.now() }
             changeAsks(store, share.lead, asks => [...asks, ask])
@@ -468,7 +491,7 @@ export async function runComputeCli(args: string[]): Promise<number> {
             while (Date.now() < until) {
               await Bun.sleep(1000)
               const now = shareOf(store, stands.held.owner)?.share
-              if (now && now.at > ask.at) { changedUnheard(store, me); print(`${now.machines.length ? `You were given: ${shareText(now.machines)}${now.until ? `, until ${clockOf(now.until)}` : ""}. Written as: ${shareWritten(now.machines)}.${now.say ? ` The compute manager says: ${now.say}` : ""} ${AS_JOBS}` : `You were given no machine for this now${now.say ? `. The compute manager says: ${now.say}` : ": what there is, is in use. Ask again when it matters, or size the work smaller."}`}\n`); return 0 }
+              if (now && now.at >= ask.at && (now.at > ask.at || now.at > share.at || (now.changedAt ?? 0) > (share.changedAt ?? 0))) { changedUnheard(store, me); print(`${now.machines.length ? `You were given: ${shareText(now.machines)}${now.until ? `, until ${clockOf(now.until)}` : ""}. Written as: ${shareWritten(now.machines)}.${now.say ? ` The compute manager says: ${now.say}` : ""}${now.machines.some(m => m.id === "kaggle") ? ` On Kaggle: ${KAGGLE_AT_ONCE}` : ""} ${AS_JOBS}` : `You were given no machine for this now${now.say ? `. The compute manager says: ${now.say}` : ": what there is, is in use. Ask again when it matters, or size the work smaller."}`}\n`); return 0 }
               // answered with no command: the manager's turn on it ended and it changed nothing (collab/manager.ts)
               if (asksOf(store, share.lead).find(a => a.id === ask.id)?.answeredAt) { print(`The compute manager changed nothing: you have ${shareText(now?.machines ?? share.machines)}${now?.until && now.machines.length ? `, until ${clockOf(now.until)}` : ""}.\n`); return 0 }
             }
@@ -478,7 +501,7 @@ export async function runComputeCli(args: string[]): Promise<number> {
           // the standing of every path is open to a path too, to read: what concerns it is how the others stand
           // ("everything needs to know what is going on, at least have the ability to access it", the person, 2026-12-18)
           const reads = stands.leads ?? (command === "shares" ? stands.held?.share.lead : undefined)
-          if (!reads) throw new Error(stands.held ? "Compute is allotted by the compute manager of this work. roguescientist compute ask \"what you need and why\" asks it." : me ? "Only the conversation that leads work in the Laboratory allots compute." : unknown)
+          if (!reads) throw new Error(stands.held ? 'Compute is allotted by the compute manager of this work. roguescientist compute ask "what runs, how many at the same time, for about how long" asks it.' : me ? "Only the conversation that leads work in the Laboratory allots compute." : unknown)
           if (command === "allot") {
             if (!stands.leads) throw new Error("Compute is allotted by the compute manager of this work. roguescientist compute ask \"what runs, how many at the same time, for about how long\" asks it.")
             const found = pathNamed(store, stands.leads, id)

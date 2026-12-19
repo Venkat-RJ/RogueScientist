@@ -65,8 +65,8 @@ export function decisionsOf(text: string): Decided[] {
   for (const raw of text.split("\n")) {
     const line = raw.trim().replace(/^[-*\u2022]\s+/, "").replace(/^`+|`+$/g, "").trim()
     if (/^no change\.?$/i.test(line)) { out.push({}); continue }
-    const set = /^"?([\w.-]+)"?\s*:\s*(\S.*?)\s*(?:->|=>|\u2192)\s*(\S.*)$/.exec(line)
-    if (set) out.push({ path: set[1]!, need: set[2]!.trim(), machines: set[3]!.trim() })
+    const set = /^(?:\*\*|__)?["`]?([\w.-]+)["`]?(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*(\S.*?)\s*(?:->|=>|\u2192)\s*(\S.*)$/.exec(line)
+    if (set) out.push({ path: set[1]!, need: set[2]!.trim(), machines: set[3]!.trim().replace(/^(?:\*\*|__|`)+|(?:\*\*|__|`)+$/g, "").trim() })
   }
   return out
 }
@@ -122,6 +122,13 @@ export class ComputeManager {
   private at = new Map<string, Managing>()
   /** The conversations whose manager could not be started or failed twice: the one that leads allots there, and was told so. */
   private none = new Set<string>()
+  /**
+   * The machines there are, each with what it has, what it costs and what it suits (computeMap in compute/now.ts),
+   * said with its first turn. In the first runs it knew Kaggle, Colab and Hugging Face by name only ("Given to no path
+   * at work: colab, kaggle, hf"), its prompt said roguescientist compute now lists every machine where it says what
+   * this computer does, and it gave this computer to every ask (Santa, r12, 2026-12-18).
+   */
+  machines?: () => string | undefined
   constructor(
     private lab: Lab,
     private say: { toLead: (leadId: string, text: string) => void; log: (leadId: string, type: string, summary: string, data?: unknown) => void; changed: (leadId: string) => void },
@@ -145,7 +152,12 @@ export class ComputeManager {
   tell(leadId: string, text: string, asks?: string[]): boolean {
     const m = this.ready(leadId)
     if (!m) return false
-    if (!m.queue.some(f => f.text === text)) m.queue.push({ text, ...(asks?.length ? { asks } : {}) })
+    const same = m.queue.find(f => f.text === text)
+    if (same) {
+      if (asks?.length) same.asks = [...new Set([...(same.asks ?? []), ...asks])]
+    } else {
+      m.queue.push({ text, ...(asks?.length ? { asks } : {}) })
+    }
     if (!m.busy) void this.work(leadId, m)
     return true
   }
@@ -180,13 +192,24 @@ export class ComputeManager {
     }
   }
 
+  private machinesNow(): string | undefined {
+    try { const list = this.machines?.(); return list ? `## The machines\n${list}` : undefined } catch { return undefined }
+  }
+
   /** One turn at a time, with everything that came meanwhile said at the start of the next. */
   private async work(leadId: string, m: Managing) {
     m.busy = true
+    let facts = "", asked = new Set<string>()
+    const answerOpen = () => {
+      if (!asked.size) return
+      try { const at = Date.now(); changeAsks(this.lab.store, leadId, asks => asks.map(a => asked.has(a.id) && !a.answeredAt ? { ...a, answeredAt: at } : a)) } catch { /* it reads so when its wait is over */ }
+    }
     try {
       while (m.queue.length && this.at.get(leadId) === m) {
-        const taken = m.queue.splice(0), facts = taken.map(f => f.text).join("\n\n"), asked = new Set(taken.flatMap(f => f.asks ?? []))
-        const text = m.begun ? facts : `${COMPUTE_MANAGER(SHARE_FORM, REPLY_FORM, NEED_FORM)}\n\n${facts}`
+        const taken = m.queue.splice(0)
+        facts = taken.map(f => f.text).join("\n\n")
+        asked = new Set(taken.flatMap(f => f.asks ?? []))
+        const text = m.begun ? facts : [COMPUTE_MANAGER(SHARE_FORM, REPLY_FORM, NEED_FORM), this.machinesNow(), facts].filter(Boolean).join("\n\n")
         m.begun = true
         let end = await this.lab.ask(m.sessionId, text, { source: "collab", from: "Rogue Scientist" })
         while (this.at.get(leadId) === m && end.reason === "limit" && /tool rounds/i.test(end.error ?? "")) end = await this.lab.ask(m.sessionId, ROUNDS_GO_ON, { source: "collab", from: "Rogue Scientist" })
@@ -196,10 +219,16 @@ export class ComputeManager {
           m.failed = 0
           // an ask it set no share for is answered with that: the path that asked waits for an answer, and reads
           // that nothing changed (commands/compute.ts)
-          if (asked.size) { try { const at = Date.now(); changeAsks(this.lab.store, leadId, asks => asks.map(a => asked.has(a.id) && !a.answeredAt ? { ...a, answeredAt: at } : a)) } catch { /* it reads so when its wait is over */ } }
+          answerOpen()
+          facts = ""; asked = new Set()
           continue
         }
-        if (end.reason === "cancelled") return
+        if (end.reason === "cancelled") {
+          // cancelled outside end() while still the active manager: unblock waiting asks and keep draining later queued facts
+          answerOpen()
+          facts = ""; asked = new Set()
+          continue
+        }
         m.failed++
         if (m.failed >= 2) {
           const kept = m.queue.splice(0).map(f => f.text)
@@ -208,9 +237,11 @@ export class ComputeManager {
         }
         // said again with what comes next, once
         m.queue.unshift(...taken)
+        facts = ""; asked = new Set()
       }
     } catch (err) {
-      this.give(leadId, `it failed (${((err as Error)?.message || "no reason was given").replace(/\s+/g, " ").replace(/[.\s]+$/, "")})`, m.queue.splice(0).map(f => f.text))
+      const rest = [...(facts ? [facts] : []), ...m.queue.splice(0).map(f => f.text)]
+      this.give(leadId, `it failed (${((err as Error)?.message || "no reason was given").replace(/\s+/g, " ").replace(/[.\s]+$/, "")})`, rest)
     } finally { m.busy = false }
   }
 

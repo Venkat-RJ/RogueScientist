@@ -48,7 +48,7 @@ export function exploringSaid(subs: readonly { title: string; agent: string; mod
 /** The agents and models offered to a conversation that have had no path of it since `since`, each in a sentence. */
 export function modelsLeft(store: Store, leadId: string, since: number, now = Date.now()): string[] {
   const offered = store.get<Offered | null>(`offered:${leadId}`, null) ?? []
-  const paths = store.sessions(1000).filter(r => r.parentId === leadId && r.createdAt >= since)
+  const paths = store.sessions(1000).filter(r => r.parentId === leadId && !OWN_START.test(r.title) && r.createdAt >= since)
   const used = new Set(paths.map(r => r.provider)), lines: string[] = []
   const none = offered.filter(a => !used.has(a.id)).map(a => {
     const l = store.get<Limits | null>(`limits:${a.id}`, null)
@@ -103,7 +103,7 @@ export function computeLeft(store: Store, leadId: string, jobs: ComputeJob[], ma
 }
 
 const mins = (ms: number) => `${Math.max(1, Math.round(ms / 60_000))} min`
-const idleWords = (p: ShareUse) => `"${p.path}" has ${shareWritten(p.share.machines)} and ${p.never ? `has started no job in the ${mins(p.idleMs!)} since it began` : `has run no job for ${mins(p.idleMs!)}`}`
+const idleWords = (p: ShareUse) => `"${p.path}" has ${shareWritten(p.share.machines)} and ${p.sinceGiven ? `has started no job in the ${mins(p.idleMs!)} since it was given it` : p.never ? `has started no job in the ${mins(p.idleMs!)} since it began` : `has run no job for ${mins(p.idleMs!)}`}`
 
 /**
  * Compute that was given to a path and stands unused, in one sentence for the paths it is newly so of. `said`
@@ -148,7 +148,9 @@ const ran = (ms: number) => {
  * It is said with the plateau and at no other time. Nothing here says what to run or how long: these are counts,
  * and what follows from them stays with the one that leads. Until 2026-12-18 it ended with the machines given to no
  * path and the GPU hours left of the week: those are the compute manager's now (src/collab/manager.ts), and how long
- * the experiments ran stays, since that is how the work was done.
+ * the experiments ran stays, since that is how the work was done. Since the night of 2026-12-18 they are said as runs,
+ * and whether they asked for a GPU is not said: the one that leads read "None of them asked for a GPU" with a plateau
+ * (Santa, r13), where it starts no job and gives no machine.
  */
 export function standFacts(store: Store, leadId: string, since: number, jobs: ComputeJob[], pathMinutes: number, now = Date.now()): string {
   const rows = store.sessions(1000), kin = new Map(rows.map(r => [r.id, r.parentId]))
@@ -157,10 +159,10 @@ export function standFacts(store: Store, leadId: string, since: number, jobs: Co
   const ended = jobs.filter(j => under(j.sessionId) && j.startedAt !== undefined && j.endedAt !== undefined && j.endedAt >= since && j.endedAt <= now)
   const times = ended.map(j => j.endedAt! - j.startedAt!).filter(ms => ms >= 0).sort((a, b) => a - b)
   if (times.length) {
-    const half = times[Math.ceil(times.length / 2) - 1]!, gpu = ended.filter(j => j.needs === "gpu").length
-    out.push(times.length === 1 ? `1 job ended since then, after ${ran(times[0]!)}${gpu ? ", and it asked for a GPU" : ", and it asked for no GPU"}.`
-      : `${times.length.toLocaleString("en-US")} jobs ended since then: half of them ran ${ran(half)} or less, and the longest ran ${ran(times.at(-1)!)}. ${gpu ? `${gpu.toLocaleString("en-US")} of them` : "None of them"} asked for a GPU.`)
-  } else out.push("No job ended since then.")
+    const half = times[Math.ceil(times.length / 2) - 1]!
+    out.push(times.length === 1 ? `1 run ended since then, after ${ran(times[0]!)}.`
+      : `${times.length.toLocaleString("en-US")} runs ended since then: half of them ran ${ran(half)} or less, and the longest ran ${ran(times.at(-1)!)}.`)
+  } else out.push("No run ended since then.")
   let started: ReturnType<typeof pathsNow> = []
   try { started = pathsNow(store, leadId, undefined).filter(p => p.started >= since) } catch { /* said without the paths */ }
   if (started.length) {

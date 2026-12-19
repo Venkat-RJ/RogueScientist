@@ -320,6 +320,26 @@ describe("what an agent is told about content Rogue Scientist can draw", () => {
       expect(prompts[1]).not.toContain(LAB_HINT)
     } finally { await core.shutdown(); core.store.close() }
   }, 12_000)
+  // In a run of 2026-12-18 (Santa, r12) the one that leads sent two jobs to Kaggle itself, with public datasets, as the
+  // list of machines it was given at its start showed how (--dataset OWNER/NAME); both failed and it read their logs.
+  // The person: "lead shouldnt run jobs". Where research paths ask a compute manager for machines, the one that leads
+  // is told to start none and is given no list of machines.
+  test("in the Laboratory with research paths, the one that leads is told to start no compute job and is given no list of machines", async () => {
+    const core = start(undefined, true), cwd = core.workspace.tab.cwd
+    try {
+      const lead = core.lab.createSession({ target: { provider: "sim" }, cwd, space: "laboratory" })
+      // the machines are looked at once at the start, and the list was written from what was found
+      await new Promise(r => setTimeout(r, 400))
+      const told = core.lab.instructionsFor!(lead)!
+      expect(told).toContain("Start no compute job yourself (roguescientist compute submit or batch), on this computer or another: work that needs machines goes to a path, which asks the manager for them.")
+      expect(told).not.toContain("--runtime local")
+      expect(told).not.toContain("processor cores")
+      // the list goes to the compute manager, which gives the machines and knew the others by name only (r12)
+      const list = core.helpers.manager.machines?.() ?? ""
+      expect(list).toStartWith("Compute there is to plan with")
+      expect(list).toContain("(the default, or --runtime local)")
+    } finally { await core.shutdown(); core.store.close() }
+  })
   test("switching into the Laboratory gives the same brief, scoring and verification rules, with delegation only if enabled", async () => {
     for (const enabled of [true, false]) {
       const core = start(enabled ? undefined : 'helpers: "off"\n', true)
